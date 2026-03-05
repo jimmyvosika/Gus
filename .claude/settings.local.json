@@ -1,0 +1,19 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(~/.zshrc)",
+      "Bash(source ~/.zshrc)",
+      "Bash(echo \"Done. CLAUDE_CODE_MAX_OUTPUT_TOKENS=$CLAUDE_CODE_MAX_OUTPUT_TOKENS\")",
+      "Bash(xcodegen generate)",
+      "Bash(xcodebuild -project FlowShift.xcodeproj -scheme FlowShift -destination 'platform=macOS' build)",
+      "Bash(mdfind \"kMDItemFSName == ''Xcode.app''\")",
+      "Bash(sudo xcode-select -s /Applications/Xcode.app/Contents/Developer)",
+      "Bash(xcode-select -p)",
+      "Bash(xcodebuild -project FlowShift.xcodeproj -scheme FlowShift -destination 'platform=macOS' test)",
+      "Bash(git init)",
+      "Bash(printf '.DS_Store\\\\nbuild/\\\\n*.xcodeproj/xcuserdata/\\\\n*.xcodeproj/project.xcworkspace/xcuserdata/\\\\nDerivedData/\\\\n')",
+      "Bash(git add -A)",
+      "Bash(git commit:*)"
+    ]
+  }
+}

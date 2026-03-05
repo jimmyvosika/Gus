@@ -1,0 +1,47 @@
+name: FlowShift
+options:
+  bundleIdPrefix: com.flowshift
+  deploymentTarget:
+    macOS: "15.0"
+  xcodeVersion: "16.0"
+  generateEmptyDirectories: true
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    MACOSX_DEPLOYMENT_TARGET: "15.0"
+targets:
+  FlowShift:
+    type: application
+    platform: macOS
+    sources:
+      - FlowShift
+    settings:
+      base:
+        INFOPLIST_FILE: FlowShift/Info.plist
+        PRODUCT_BUNDLE_IDENTIFIER: com.flowshift.app
+        CODE_SIGN_STYLE: Automatic
+        PRODUCT_NAME: FlowShift
+        COMBINE_HIDPI_IMAGES: YES
+        LD_RUNPATH_SEARCH_PATHS: "$(inherited) @executable_path/../Frameworks"
+    info:
+      path: FlowShift/Info.plist
+      properties:
+        LSUIElement: true
+        CFBundleName: FlowShift
+        CFBundleDisplayName: FlowShift
+        CFBundleShortVersionString: "1.0.0"
+        CFBundleVersion: "1"
+        LSMinimumSystemVersion: "15.0"
+  FlowShiftTests:
+    type: bundle.unit-test
+    platform: macOS
+    sources:
+      - FlowShiftTests
+    dependencies:
+      - target: FlowShift
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.flowshift.tests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/FlowShift.app/Contents/MacOS/FlowShift"
+        BUNDLE_LOADER: "$(TEST_HOST)"

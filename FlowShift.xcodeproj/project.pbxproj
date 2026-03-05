@@ -1,0 +1,454 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		C44FECC705683AEA310B2536 /* FlowShiftApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 773426899A15F536AE466C64 /* FlowShiftApp.swift */; };
+		E8897F9F80A540B0F2A09F97 /* FlowShiftTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4DFFA45A261FF57E228908F /* FlowShiftTests.swift */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		35D33D0206AA89BB3662E884 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 1C6B398A5FFB825B55C23F73 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 085075447AC56B444797524A;
+			remoteInfo = FlowShift;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXFileReference section */
+		2F055E5B0489D2839080AE72 /* FlowShiftTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = FlowShiftTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		42CA6AC848FDCEA10E95C8C7 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
+		773426899A15F536AE466C64 /* FlowShiftApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FlowShiftApp.swift; sourceTree = "<group>"; };
+		AD365EAA77256F9BF5CDA67B /* FlowShift.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = FlowShift.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		F4DFFA45A261FF57E228908F /* FlowShiftTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FlowShiftTests.swift; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXGroup section */
+		1235D2A984A290F25EF5E819 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				AD365EAA77256F9BF5CDA67B /* FlowShift.app */,
+				2F055E5B0489D2839080AE72 /* FlowShiftTests.xctest */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		14F368FE98A4D06BF7557148 /* Services */ = {
+			isa = PBXGroup;
+			children = (
+			);
+			path = Services;
+			sourceTree = "<group>";
+		};
+		185479816020ABF37ACA885B /* Resources */ = {
+			isa = PBXGroup;
+			children = (
+			);
+			path = Resources;
+			sourceTree = "<group>";
+		};
+		1C9C7398B6B8F748136E8487 /* Views */ = {
+			isa = PBXGroup;
+			children = (
+				479C5BB37A5F1C658B743D2E /* MainWindow */,
+				F5DC071258B14A857104A23A /* MenuBar */,
+				8E455F22F4C2363C8EBF43E7 /* Widget */,
+			);
+			path = Views;
+			sourceTree = "<group>";
+		};
+		3C1EBAAB973C2BB19A3B8AD9 /* Utilities */ = {
+			isa = PBXGroup;
+			children = (
+			);
+			path = Utilities;
+			sourceTree = "<group>";
+		};
+		45AC88CD0776733BA2434BDA /* FlowShiftTests */ = {
+			isa = PBXGroup;
+			children = (
+				F4DFFA45A261FF57E228908F /* FlowShiftTests.swift */,
+			);
+			path = FlowShiftTests;
+			sourceTree = "<group>";
+		};
+		479C5BB37A5F1C658B743D2E /* MainWindow */ = {
+			isa = PBXGroup;
+			children = (
+			);
+			path = MainWindow;
+			sourceTree = "<group>";
+		};
+		6326A8B029EEF4ACC39EABF8 = {
+			isa = PBXGroup;
+			children = (
+				BB033F5B320BE9AB08725ED1 /* FlowShift */,
+				45AC88CD0776733BA2434BDA /* FlowShiftTests */,
+				1235D2A984A290F25EF5E819 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		7ED806A97ACC539105481EE0 /* Models */ = {
+			isa = PBXGroup;
+			children = (
+			);
+			path = Models;
+			sourceTree = "<group>";
+		};
+		7EE7728945DAA610545785E6 /* ViewModels */ = {
+			isa = PBXGroup;
+			children = (
+			);
+			path = ViewModels;
+			sourceTree = "<group>";
+		};
+		8E455F22F4C2363C8EBF43E7 /* Widget */ = {
+			isa = PBXGroup;
+			children = (
+			);
+			path = Widget;
+			sourceTree = "<group>";
+		};
+		BB033F5B320BE9AB08725ED1 /* FlowShift */ = {
+			isa = PBXGroup;
+			children = (
+				773426899A15F536AE466C64 /* FlowShiftApp.swift */,
+				42CA6AC848FDCEA10E95C8C7 /* Info.plist */,
+				7ED806A97ACC539105481EE0 /* Models */,
+				185479816020ABF37ACA885B /* Resources */,
+				14F368FE98A4D06BF7557148 /* Services */,
+				3C1EBAAB973C2BB19A3B8AD9 /* Utilities */,
+				7EE7728945DAA610545785E6 /* ViewModels */,
+				1C9C7398B6B8F748136E8487 /* Views */,
+			);
+			path = FlowShift;
+			sourceTree = "<group>";
+		};
+		F5DC071258B14A857104A23A /* MenuBar */ = {
+			isa = PBXGroup;
+			children = (
+			);
+			path = MenuBar;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		085075447AC56B444797524A /* FlowShift */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 97A00AE0C85885CA42A44B40 /* Build configuration list for PBXNativeTarget "FlowShift" */;
+			buildPhases = (
+				D49B5428352BE943B6F763FD /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = FlowShift;
+			packageProductDependencies = (
+			);
+			productName = FlowShift;
+			productReference = AD365EAA77256F9BF5CDA67B /* FlowShift.app */;
+			productType = "com.apple.product-type.application";
+		};
+		9B3EB58F506B0C7E7D3CFF37 /* FlowShiftTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = DA9BD681A3AC8DBAC822D125 /* Build configuration list for PBXNativeTarget "FlowShiftTests" */;
+			buildPhases = (
+				30D4F89152D32311163AADC9 /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				8FFD1BAE7195D19E24314F5D /* PBXTargetDependency */,
+			);
+			name = FlowShiftTests;
+			packageProductDependencies = (
+			);
+			productName = FlowShiftTests;
+			productReference = 2F055E5B0489D2839080AE72 /* FlowShiftTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		1C6B398A5FFB825B55C23F73 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = YES;
+				LastUpgradeCheck = 1600;
+				TargetAttributes = {
+					085075447AC56B444797524A = {
+						ProvisioningStyle = Automatic;
+					};
+				};
+			};
+			buildConfigurationList = 99AD19B63C1BDE15D165BD8A /* Build configuration list for PBXProject "FlowShift" */;
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				Base,
+				en,
+			);
+			mainGroup = 6326A8B029EEF4ACC39EABF8;
+			minimizedProjectReferenceProxies = 1;
+			preferredProjectObjectVersion = 77;
+			productRefGroup = 1235D2A984A290F25EF5E819 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				085075447AC56B444797524A /* FlowShift */,
+				9B3EB58F506B0C7E7D3CFF37 /* FlowShiftTests */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXSourcesBuildPhase section */
+		30D4F89152D32311163AADC9 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				E8897F9F80A540B0F2A09F97 /* FlowShiftTests.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		D49B5428352BE943B6F763FD /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				C44FECC705683AEA310B2536 /* FlowShiftApp.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		8FFD1BAE7195D19E24314F5D /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 085075447AC56B444797524A /* FlowShift */;
+			targetProxy = 35D33D0206AA89BB3662E884 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
+/* Begin XCBuildConfiguration section */
+		3948A0591E4CE1B32D27E5DC /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"$(inherited)",
+					"DEBUG=1",
+				);
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				MACOSX_DEPLOYMENT_TARGET = 15.0;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				MTL_FAST_MATH = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = macosx;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 6.0;
+			};
+			name = Debug;
+		};
+		44547E7DBF1B5EF16870CDD3 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				COMBINE_HIDPI_IMAGES = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+					"@loader_path/../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.flowshift.tests;
+				SDKROOT = macosx;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/FlowShift.app/Contents/MacOS/FlowShift";
+			};
+			name = Release;
+		};
+		559C460EA7DF9354F44A9A24 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_STYLE = Automatic;
+				COMBINE_HIDPI_IMAGES = YES;
+				INFOPLIST_FILE = FlowShift/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/../Frameworks";
+				PRODUCT_BUNDLE_IDENTIFIER = com.flowshift.app;
+				PRODUCT_NAME = FlowShift;
+				SDKROOT = macosx;
+			};
+			name = Debug;
+		};
+		5DC62D904CAA426380604D49 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				COMBINE_HIDPI_IMAGES = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+					"@loader_path/../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.flowshift.tests;
+				SDKROOT = macosx;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/FlowShift.app/Contents/MacOS/FlowShift";
+			};
+			name = Debug;
+		};
+		6757D7F78C6DE3FF083426B6 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_STYLE = Automatic;
+				COMBINE_HIDPI_IMAGES = YES;
+				INFOPLIST_FILE = FlowShift/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/../Frameworks";
+				PRODUCT_BUNDLE_IDENTIFIER = com.flowshift.app;
+				PRODUCT_NAME = FlowShift;
+				SDKROOT = macosx;
+			};
+			name = Release;
+		};
+		FB0D3F94A6DCF75AE2A579AC /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				MACOSX_DEPLOYMENT_TARGET = 15.0;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				MTL_FAST_MATH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = macosx;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 6.0;
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		97A00AE0C85885CA42A44B40 /* Build configuration list for PBXNativeTarget "FlowShift" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				559C460EA7DF9354F44A9A24 /* Debug */,
+				6757D7F78C6DE3FF083426B6 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		99AD19B63C1BDE15D165BD8A /* Build configuration list for PBXProject "FlowShift" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				3948A0591E4CE1B32D27E5DC /* Debug */,
+				FB0D3F94A6DCF75AE2A579AC /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		DA9BD681A3AC8DBAC822D125 /* Build configuration list for PBXNativeTarget "FlowShiftTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				5DC62D904CAA426380604D49 /* Debug */,
+				44547E7DBF1B5EF16870CDD3 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = 1C6B398A5FFB825B55C23F73 /* Project object */;
+}
