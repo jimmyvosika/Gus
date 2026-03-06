@@ -166,6 +166,26 @@ enum WeekendDefinition: Int, Codable, CaseIterable, Sendable {
     }
 }
 
+// MARK: - Task Filter
+
+enum TaskFilter: String, CaseIterable, Sendable {
+    case active
+    case snoozed
+    case waitingOn
+    case completed
+    case all
+
+    var label: String {
+        switch self {
+        case .active: "Active"
+        case .snoozed: "Snoozed"
+        case .waitingOn: "Waiting"
+        case .completed: "Completed"
+        case .all: "All"
+        }
+    }
+}
+
 // MARK: - Default Project Colors
 
 enum ProjectColor {

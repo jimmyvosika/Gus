@@ -7,25 +7,21 @@ struct MainWindowView: View {
 
     var body: some View {
         TabView {
-            TodayView(viewModel: TodayViewModel(
+            DashboardView(
                 modelContext: modelContext,
+                weekVM: WeekViewModel(
+                    modelContext: modelContext,
+                    weekService: menuBarVM.weekService
+                ),
+                projectsVM: ProjectsViewModel(modelContext: modelContext),
                 planner: menuBarVM.planner,
                 runner: menuBarVM.runner
-            ))
-            .tabItem { Label("Today", systemImage: "calendar.day.timeline.left") }
-
-            WeekView(viewModel: WeekViewModel(
-                modelContext: modelContext,
-                weekService: menuBarVM.weekService
-            ))
-            .tabItem { Label("Week", systemImage: "chart.bar") }
-
-            ProjectsView(viewModel: ProjectsViewModel(modelContext: modelContext))
-                .tabItem { Label("Projects", systemImage: "folder") }
+            )
+            .tabItem { Label("Dashboard", systemImage: "square.grid.2x2") }
 
             HistoryView(viewModel: HistoryViewModel(modelContext: modelContext))
                 .tabItem { Label("History", systemImage: "clock") }
         }
-        .frame(minWidth: 600, minHeight: 450)
+        .frame(minWidth: 700, minHeight: 700)
     }
 }

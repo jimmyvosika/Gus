@@ -12,6 +12,7 @@ final class ModelsTests: XCTestCase {
         container = try! ModelContainer(
             for: Project.self, ProjectRules.self, Week.self,
                  WeeklyOverride.self, Session.self, PlanQueueItem.self,
+                 ProjectTask.self,
             configurations: config
         )
         context = ModelContext(container)

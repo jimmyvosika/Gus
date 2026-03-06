@@ -53,6 +53,24 @@ final class WeekService {
         return totalSeconds / 60
     }
 
+    /// Total minutes logged for a project TODAY only
+    func minutesLoggedToday(for project: Project, at date: Date = Date()) -> Int {
+        let cal = Calendar.current
+        let todayStart = cal.startOfDay(for: date)
+        let projectID = project.id
+
+        let descriptor = FetchDescriptor<Session>(
+            predicate: #Predicate<Session> {
+                $0.project?.id == projectID &&
+                $0.startTimestamp >= todayStart
+            }
+        )
+
+        let sessions = (try? modelContext.fetch(descriptor)) ?? []
+        let totalSeconds = sessions.reduce(0) { $0 + $1.activeSeconds }
+        return totalSeconds / 60
+    }
+
     /// Effective goal for a project in a week (base + carryover + adjusted)
     func effectiveGoal(for project: Project, in week: Week) -> Int {
         let base = project.weeklyGoalMinutes
@@ -117,6 +135,36 @@ final class WeekService {
 
         try? modelContext.save()
         return newWeek
+    }
+
+    /// Reset recurring tasks that were completed before the current week
+    func resetRecurringTasks() {
+        var cal = Calendar.current
+        cal.firstWeekday = weekStartDay
+        let weekStart = Date().startOfWeek(using: cal)
+
+        // Fetch all recurring tasks that are completed
+        let descriptor = FetchDescriptor<ProjectTask>(
+            predicate: #Predicate<ProjectTask> {
+                $0.isRecurring && $0.isCompleted
+            }
+        )
+        let tasks = (try? modelContext.fetch(descriptor)) ?? []
+
+        var didReset = false
+        for task in tasks {
+            // If completed before this week started, reset it
+            if let completedAt = task.completedAt, completedAt < weekStart {
+                task.isCompleted = false
+                task.completedAt = nil
+                didReset = true
+            }
+        }
+
+        if didReset {
+            try? modelContext.save()
+            NotificationCenter.default.post(name: .taskDataDidChange, object: nil)
+        }
     }
 
     /// Clear carryover for a week

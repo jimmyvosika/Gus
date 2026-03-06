@@ -32,9 +32,13 @@ struct HistoryView: View {
 
     private func sessionRow(_ session: Session) -> some View {
         HStack {
-            Circle()
-                .fill(Color(hex: session.project?.colorHex ?? "#888"))
-                .frame(width: 8, height: 8)
+            if let project = session.project {
+                ProjectIconView(project: project, size: 10)
+            } else {
+                Circle()
+                    .fill(Color(hex: "#888"))
+                    .frame(width: 10, height: 10)
+            }
             Text(session.project?.name ?? "Unknown")
                 .font(.body)
             Spacer()

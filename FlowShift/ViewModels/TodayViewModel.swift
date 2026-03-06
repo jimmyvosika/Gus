@@ -14,6 +14,7 @@ final class TodayViewModel {
     }
 
     var queue: [BlockSuggestion] { planner.currentQueue }
+    var weekPlan: [DayPlan] { planner.weekPlan }
 
     func startBlock(_ suggestion: BlockSuggestion) {
         let targetID = suggestion.projectID

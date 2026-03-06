@@ -84,6 +84,11 @@ enum BucketService {
         return 0.90 // Allowed but not preferred
     }
 
+    /// Count total allowed days in a full week for a given day mask
+    static func totalAllowedDaysInWeek(dayMask: Int) -> Int {
+        Weekday.allCases.filter { $0.isIn(mask: dayMask) }.count
+    }
+
     /// Count remaining allowed days from a date through end of week
     static func allowedDaysLeft(
         dayMask: Int,

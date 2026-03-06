@@ -11,7 +11,8 @@ struct FlowShiftApp: App {
         do {
             container = try ModelContainer(
                 for: Project.self, ProjectRules.self, Week.self,
-                     WeeklyOverride.self, Session.self, PlanQueueItem.self
+                     WeeklyOverride.self, Session.self, PlanQueueItem.self,
+                     ProjectTask.self
             )
         } catch {
             fatalError("Failed to create ModelContainer: \(error)")
@@ -34,7 +35,11 @@ struct FlowShiftApp: App {
             }
         } label: {
             HStack(spacing: 4) {
-                Image(systemName: menuBarViewModel?.menuBarIcon ?? "circle")
+                if let nsImage = menuBarViewModel?.menuBarIconNSImage {
+                    Image(nsImage: nsImage)
+                } else {
+                    Image(systemName: menuBarViewModel?.menuBarIcon ?? "circle")
+                }
                 Text(menuBarViewModel?.menuBarTitle ?? "FlowShift")
             }
         }
@@ -45,6 +50,16 @@ struct FlowShiftApp: App {
                 MainWindowView(modelContext: container.mainContext, menuBarVM: vm)
             }
         }
+
+        WindowGroup("Project", id: "tasks", for: UUID.self) { $projectID in
+            if let id = projectID {
+                ProjectWindowView(
+                    modelContext: container.mainContext,
+                    projectID: id
+                )
+            }
+        }
+        .defaultSize(width: 480, height: 580)
 
         Window("FlowShift Widget", id: "widget") {
             if let vm = menuBarViewModel {
@@ -64,3 +79,4 @@ struct FlowShiftApp: App {
         .windowLevel(.floating)
     }
 }
+

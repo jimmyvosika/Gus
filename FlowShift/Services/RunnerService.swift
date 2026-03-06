@@ -139,6 +139,20 @@ final class RunnerService {
         state = .idle
     }
 
+    /// Cancel the current block without logging a session
+    func cancel() {
+        stopTimer()
+        currentProject = nil
+        blockStartedAt = nil
+        totalPausedSeconds = 0
+        pauseStartedAt = nil
+        targetEnd = nil
+        fiveMinuteWarningFired = false
+        blockCompleted = false
+        currentNote = ""
+        state = .idle
+    }
+
     /// Finish current and start new project
     func switchTo(project: Project, durationMinutes: Int) {
         if !state.isIdle {

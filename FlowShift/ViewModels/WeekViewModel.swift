@@ -5,6 +5,9 @@ struct ProjectProgress: Identifiable {
     let id: UUID
     let name: String
     let colorHex: String
+    let iconType: String
+    let iconEmoji: String
+    let logoData: Data?
     let doneMinutes: Int
     let goalMinutes: Int
 
@@ -43,6 +46,9 @@ final class WeekViewModel {
                 id: project.id,
                 name: project.name,
                 colorHex: project.colorHex,
+                iconType: project.iconType,
+                iconEmoji: project.iconEmoji,
+                logoData: project.logoData,
                 doneMinutes: done,
                 goalMinutes: goal
             )

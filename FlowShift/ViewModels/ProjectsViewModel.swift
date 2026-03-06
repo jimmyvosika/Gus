@@ -26,7 +26,8 @@ final class ProjectsViewModel {
         enforcementMode: EnforcementMode = .hard,
         minBlock: Int = 30,
         preferredBlock: Int = 60,
-        maxBlock: Int = 120
+        maxBlock: Int = 120,
+        logoData: Data? = nil
     ) {
         let project = Project(
             name: name,
@@ -36,6 +37,7 @@ final class ProjectsViewModel {
             preferredBlockMinutes: preferredBlock,
             maxBlockMinutes: maxBlock
         )
+        project.logoData = logoData
         modelContext.insert(project)
 
         let rules = ProjectRules(

@@ -13,6 +13,7 @@ final class RunnerServiceTests: XCTestCase {
         container = try! ModelContainer(
             for: Project.self, ProjectRules.self, Week.self,
                  WeeklyOverride.self, Session.self, PlanQueueItem.self,
+                 ProjectTask.self,
             configurations: config
         )
         context = ModelContext(container)
@@ -145,5 +146,26 @@ final class RunnerServiceTests: XCTestCase {
         let sessions = try! context.fetch(descriptor)
         XCTAssertEqual(sessions.count, 1)
         XCTAssertEqual(sessions.first?.project?.id, project.id)
+    }
+
+    func testCancelDoesNotCreateSession() {
+        let runner = RunnerService(modelContext: context)
+        runner.start(project: project, durationMinutes: 60)
+
+        Thread.sleep(forTimeInterval: 0.1)
+
+        runner.cancel()
+
+        XCTAssertTrue(runner.state.isIdle)
+
+        let descriptor = FetchDescriptor<Session>()
+        let sessions = try! context.fetch(descriptor)
+        XCTAssertEqual(sessions.count, 0)
+    }
+
+    func testCancelWhenIdleIsHarmless() {
+        let runner = RunnerService(modelContext: context)
+        runner.cancel()
+        XCTAssertTrue(runner.state.isIdle)
     }
 }

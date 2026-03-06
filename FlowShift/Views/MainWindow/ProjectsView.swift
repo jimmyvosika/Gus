@@ -1,9 +1,10 @@
 import SwiftUI
+import AppKit
 
 struct ProjectsView: View {
     @Bindable var viewModel: ProjectsViewModel
     @State private var showingEditor = false
-    @State private var editingProject: Project?
+    @Environment(\.openWindow) private var openWindow
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -34,8 +35,11 @@ struct ProjectsView: View {
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
-                        Button("Edit") { editingProject = project }
-                            .buttonStyle(.borderless)
+                        Button("Edit") {
+                            openWindow(id: "tasks", value: project.id)
+                            NSApp.activate(ignoringOtherApps: true)
+                        }
+                        .buttonStyle(.borderless)
                     }
                 }
             }
@@ -43,10 +47,7 @@ struct ProjectsView: View {
         .padding()
         .onAppear { viewModel.refresh() }
         .sheet(isPresented: $showingEditor) {
-            ProjectEditorView(viewModel: viewModel, project: nil)
-        }
-        .sheet(item: $editingProject) { project in
-            ProjectEditorView(viewModel: viewModel, project: project)
+            ProjectEditorView(viewModel: viewModel)
         }
     }
 }

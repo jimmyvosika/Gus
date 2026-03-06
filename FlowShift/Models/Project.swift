@@ -13,6 +13,12 @@ final class Project {
     var preferredBlockMinutes: Int
     var maxBlockMinutes: Int
     var priorityBoost: Double
+    var notes: String = ""
+    var logoData: Data? = nil
+    /// Icon display type: "circle", "emoji", or "logo"
+    var iconType: String = "circle"
+    /// Emoji character used when iconType == "emoji"
+    var iconEmoji: String = ""
     var createdAt: Date
     var updatedAt: Date
 
@@ -21,6 +27,9 @@ final class Project {
 
     @Relationship(deleteRule: .cascade, inverse: \Session.project)
     var sessions: [Session]?
+
+    @Relationship(deleteRule: .cascade, inverse: \ProjectTask.project)
+    var tasks: [ProjectTask]?
 
     init(
         name: String,
@@ -43,6 +52,7 @@ final class Project {
         self.preferredBlockMinutes = preferredBlockMinutes
         self.maxBlockMinutes = maxBlockMinutes
         self.priorityBoost = priorityBoost
+        self.notes = ""
         self.createdAt = Date()
         self.updatedAt = Date()
     }

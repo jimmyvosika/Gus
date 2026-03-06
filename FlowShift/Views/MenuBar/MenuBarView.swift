@@ -1,8 +1,37 @@
 import SwiftUI
 import SwiftData
 
+// MARK: - Hover Button Style
+
+struct MenuRowButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        MenuRowButtonContent(configuration: configuration)
+    }
+}
+
+private struct MenuRowButtonContent: View {
+    let configuration: ButtonStyleConfiguration
+    @State private var isHovered = false
+
+    var body: some View {
+        configuration.label
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 5)
+            .background(
+                RoundedRectangle(cornerRadius: 4)
+                    .fill(isHovered ? Color.accentColor.opacity(0.15) : Color.clear)
+            )
+            .contentShape(Rectangle())
+            .onHover { isHovered = $0 }
+    }
+}
+
+// MARK: - Menu Bar View
+
 struct MenuBarView: View {
     @Bindable var viewModel: MenuBarViewModel
+    @Environment(\.openWindow) private var openWindow
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -12,20 +41,28 @@ struct MenuBarView: View {
                 Divider()
             }
 
+            // Task timer header (when no focus block but a task timer is running)
+            if viewModel.runner.state.isIdle && viewModel.isTaskTimerRunning {
+                taskTimingSection
+                Divider()
+            }
+
             // Controls
             if viewModel.runner.state.isRunning || viewModel.runner.state.isPaused {
                 controlsSection
                 Divider()
             }
 
-            // Next suggestion (only when idle)
-            if let next = viewModel.planner.nextBlock, viewModel.runner.state.isIdle {
+            // Next suggestion (only when idle and no task timer)
+            if let next = viewModel.planner.nextBlock,
+               viewModel.runner.state.isIdle,
+               !viewModel.isTaskTimerRunning {
                 nextSuggestionSection(next)
                 Divider()
             }
 
-            // Switch/Start project
-            projectSwitchSection
+            // Projects (start/switch + today's remaining)
+            projectsSection
             Divider()
 
             // Footer
@@ -37,11 +74,40 @@ struct MenuBarView: View {
 
     // MARK: - Sections
 
-    private var currentBlockSection: some View {
+    private var taskTimingSection: some View {
         HStack {
-            Circle()
-                .fill(Color(hex: viewModel.currentProjectColor ?? "#888"))
-                .frame(width: 10, height: 10)
+            ProjectIconView(
+                iconType: viewModel.taskTimingIconType,
+                colorHex: viewModel.taskTimingProjectColorHex ?? "#888",
+                emoji: viewModel.taskTimingIconEmoji,
+                logoData: viewModel.taskTimingLogoData,
+                size: 14
+            )
+            VStack(alignment: .leading, spacing: 2) {
+                Text(viewModel.taskTimingProjectName ?? "Working")
+                    .font(.headline)
+                Text("Task timer")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            Spacer()
+            Text(TimeFormatting.countdown(seconds: viewModel.taskTimingElapsed))
+                .font(.system(.title2, design: .monospaced))
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+    }
+
+    private var currentBlockSection: some View {
+        let activeProject = viewModel.runner.state.currentProjectID.flatMap { viewModel.fetchProject(id: $0) }
+        return HStack {
+            if let project = activeProject {
+                ProjectIconView(project: project, size: 14)
+            } else {
+                Circle()
+                    .fill(Color(hex: viewModel.currentProjectColor ?? "#888"))
+                    .frame(width: 14, height: 14)
+            }
             Text(viewModel.currentProjectName ?? "Working")
                 .font(.headline)
             Spacer()
@@ -61,9 +127,7 @@ struct MenuBarView: View {
                     systemImage: viewModel.runner.state.isRunning ? "pause" : "play"
                 )
             }
-            .buttonStyle(.plain)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 4)
+            .buttonStyle(MenuRowButtonStyle())
 
             HStack(spacing: 8) {
                 Button("+10m") { viewModel.extend(minutes: 10) }
@@ -77,28 +141,18 @@ struct MenuBarView: View {
             Button(action: viewModel.finishBlock) {
                 Label("Finish & Log", systemImage: "checkmark.circle")
             }
-            .buttonStyle(.plain)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 4)
+            .buttonStyle(MenuRowButtonStyle())
 
-            Button(action: { viewModel.showingNoteField.toggle() }) {
-                Label("Quick Note...", systemImage: "note.text")
+            Button(action: viewModel.cancelBlock) {
+                Label("Cancel (no log)", systemImage: "xmark.circle")
             }
-            .buttonStyle(.plain)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 4)
-
-            if viewModel.showingNoteField {
-                TextField("Note", text: Bindable(viewModel.runner).currentNote)
-                    .textFieldStyle(.roundedBorder)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 4)
-            }
+            .buttonStyle(MenuRowButtonStyle())
         }
     }
 
     private func nextSuggestionSection(_ suggestion: BlockSuggestion) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
+        let suggestedProject = viewModel.fetchProject(id: suggestion.projectID)
+        return VStack(alignment: .leading, spacing: 4) {
             Text("Suggested next:")
                 .font(.caption)
                 .foregroundStyle(.secondary)
@@ -106,74 +160,135 @@ struct MenuBarView: View {
 
             Button(action: viewModel.startNextSuggestion) {
                 HStack {
-                    Circle()
-                        .fill(Color(hex: suggestion.projectColorHex))
-                        .frame(width: 8, height: 8)
+                    if let project = suggestedProject {
+                        ProjectIconView(project: project, size: 8)
+                    } else {
+                        Circle()
+                            .fill(Color(hex: suggestion.projectColorHex))
+                            .frame(width: 8, height: 8)
+                    }
                     Text(suggestion.projectName)
                     Text("(\(TimeFormatting.duration(minutes: suggestion.durationMinutes)))")
                         .foregroundStyle(.secondary)
                     Spacer()
                     Image(systemName: "play.fill")
+                        .foregroundStyle(.secondary)
                 }
             }
-            .buttonStyle(.plain)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 4)
+            .buttonStyle(MenuRowButtonStyle())
         }
         .padding(.vertical, 4)
     }
 
-    private var projectSwitchSection: some View {
+    private var projectsSection: some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(viewModel.runner.state.isIdle ? "Start:" : "Switch to:")
+            Text("Projects")
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, 12)
                 .padding(.top, 4)
 
             ForEach(viewModel.allProjects, id: \.id) { project in
-                Button(action: {
-                    if viewModel.runner.state.isIdle {
-                        viewModel.startBlock(project: project)
-                    } else {
-                        viewModel.switchProject(project)
-                    }
-                }) {
-                    HStack {
-                        Circle()
-                            .fill(Color(hex: project.colorHex))
-                            .frame(width: 8, height: 8)
-                        Text(project.name)
-                        Spacer()
-                    }
-                }
-                .buttonStyle(.plain)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 3)
+                let summary = viewModel.todaySummary(for: project.id)
+                projectRow(project: project, summary: summary)
             }
         }
     }
 
-    private var footerSection: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Button("Open FlowShift") {
+    private func projectRow(project: Project, summary: ProjectDaySummary?) -> some View {
+        let taskCount = viewModel.incompleteTaskCount(for: project)
+        let hasUrgent = viewModel.hasUrgentTasks(for: project)
+
+        return HStack(spacing: 6) {
+            // Clicking name/row opens tasks window
+            Button(action: {
+                openWindow(id: "tasks", value: project.id)
                 NSApp.activate(ignoringOtherApps: true)
-                for window in NSApp.windows {
-                    if window.title == "FlowShift" || window.identifier?.rawValue == "main" {
-                        window.makeKeyAndOrderFront(nil)
+            }) {
+                HStack(spacing: 6) {
+                    ProjectIconView(project: project, size: 10)
+                    Text(project.name)
+                    if taskCount > 0 {
+                        Text("(\(taskCount))")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    if hasUrgent {
+                        Text("🚨")
+                            .font(.caption2)
+                    }
+                    Spacer()
+                    if let summary {
+                        if summary.remainingMinutes > 0 {
+                            Text(TimeFormatting.duration(minutes: summary.remainingMinutes))
+                                .font(.system(.caption, design: .monospaced))
+                                .foregroundStyle(summary.isScheduledNow ? .primary : .tertiary)
+                            if summary.isScheduledNow {
+                                Circle()
+                                    .fill(.green)
+                                    .frame(width: 6, height: 6)
+                            }
+                        } else {
+                            Image(systemName: "checkmark.circle.fill")
+                                .foregroundStyle(.green)
+                                .font(.caption)
+                        }
                     }
                 }
             }
-            .buttonStyle(.plain)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 4)
+            .buttonStyle(MenuRowButtonStyle())
+            .help(viewModel.taskTooltip(for: project))
 
-            Button("Quit") {
-                NSApplication.shared.terminate(nil)
+            // Trailing action: context-sensitive
+            if viewModel.runner.state.isIdle {
+                // Idle: play button for all projects
+                Button(action: { viewModel.startBlock(project: project) }) {
+                    Image(systemName: "play.fill")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .frame(width: 24, height: 24)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.borderless)
+                .help("Start timer")
+            } else if viewModel.runner.state.currentProjectID == project.id {
+                // This is the running project: show active indicator
+                Image(systemName: "circle.fill")
+                    .font(.system(size: 6))
+                    .foregroundStyle(Color(hex: project.colorHex))
+                    .frame(width: 24, height: 24)
+            } else {
+                // Other project while running: swap icon in project color
+                Button(action: { viewModel.switchProject(project) }) {
+                    Image(systemName: "arrow.triangle.2.circlepath")
+                        .font(.caption)
+                        .foregroundStyle(Color(hex: project.colorHex))
+                        .frame(width: 24, height: 24)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.borderless)
+                .help("Switch to this project")
             }
-            .buttonStyle(.plain)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 4)
+        }
+        .padding(.trailing, 8)
+    }
+
+    private var footerSection: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Button(action: {
+                openWindow(id: "main")
+                NSApp.activate(ignoringOtherApps: true)
+            }) {
+                Label("Open FlowShift", systemImage: "macwindow")
+            }
+            .buttonStyle(MenuRowButtonStyle())
+
+            Button(action: {
+                NSApplication.shared.terminate(nil)
+            }) {
+                Label("Quit", systemImage: "power")
+            }
+            .buttonStyle(MenuRowButtonStyle())
         }
     }
 }

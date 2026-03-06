@@ -23,6 +23,23 @@ enum TimeFormatting {
         "\(duration(minutes: doneMinutes)) / \(duration(minutes: goalMinutes))"
     }
 
+    /// Compact duration from seconds: "8s", "47m", "1h 23m"
+    static func compactDuration(seconds: Int) -> String {
+        if seconds < 60 {
+            return "\(seconds)s"
+        }
+        let minutes = seconds / 60
+        let hours = minutes / 60
+        let remainingMinutes = minutes % 60
+        if hours > 0 {
+            if remainingMinutes > 0 {
+                return "\(hours)h \(remainingMinutes)m"
+            }
+            return "\(hours)h"
+        }
+        return "\(minutes)m"
+    }
+
     /// Round minutes up to nearest granularity
     static func roundToGranularity(minutes: Int, granularity: Int) -> Int {
         guard granularity > 0 else { return minutes }

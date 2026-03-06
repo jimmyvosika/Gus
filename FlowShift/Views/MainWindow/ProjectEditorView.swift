@@ -1,8 +1,9 @@
 import SwiftUI
+import AppKit
+import UniformTypeIdentifiers
 
 struct ProjectEditorView: View {
     @Bindable var viewModel: ProjectsViewModel
-    let project: Project?
     @Environment(\.dismiss) var dismiss
 
     @State private var name: String = ""
@@ -17,164 +18,194 @@ struct ProjectEditorView: View {
     @State private var preferredBlock: Int = 60
     @State private var maxBlock: Int = 120
     @State private var allowOverGoal: Bool = true
-    @State private var isActive: Bool = true
+    @State private var logoData: Data? = nil
 
     var body: some View {
-        Form {
-            Section("Project") {
-                TextField("Name", text: $name)
-                TextField("Color (hex)", text: $colorHex)
-                HStack {
-                    Circle().fill(Color(hex: colorHex)).frame(width: 20, height: 20)
-                    Text("Preview")
-                }
+        VStack(spacing: 0) {
+            // Header
+            HStack {
+                Circle()
+                    .fill(Color(hex: colorHex))
+                    .frame(width: 14, height: 14)
+                Text("New Project")
+                    .font(.headline)
+                Spacer()
             }
+            .padding(.horizontal, 24)
+            .padding(.top, 20)
+            .padding(.bottom, 12)
 
-            Section("Weekly Goal") {
-                Stepper("Hours: \(goalHours)", value: $goalHours, in: 0...80)
-                Stepper("Minutes: \(goalMinutes)", value: $goalMinutes, in: 0...55, step: 5)
-                Toggle("Allow over goal", isOn: $allowOverGoal)
-            }
+            Divider()
 
-            Section("Schedule") {
-                dayToggles
-                bucketToggles
-                preferBucketToggles
-                Picker("Enforcement", selection: $enforcementMode) {
-                    ForEach(EnforcementMode.allCases, id: \.self) { mode in
-                        Text(mode.label).tag(mode)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 20) {
+                    // Logo
+                    EditorSection("Logo") {
+                        LogoPickerSection(logoData: $logoData, colorHex: colorHex)
+                    }
+
+                    // Name & Color
+                    EditorSection("Project") {
+                        TextField("Project name", text: $name)
+                            .textFieldStyle(.roundedBorder)
+                            .font(.title3)
+
+                        ColorPickerSection(colorHex: $colorHex)
+                    }
+
+                    // Weekly Goal
+                    EditorSection("Weekly Goal", help: "Total time you want to spend on this project each week. Goals are pro-rated if you start mid-week.") {
+                        HStack(spacing: 16) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Hours")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                HStack(spacing: 4) {
+                                    Text("\(goalHours)")
+                                        .font(.title2.monospacedDigit())
+                                        .frame(width: 36, alignment: .trailing)
+                                    Stepper("", value: $goalHours, in: 0...80)
+                                        .labelsHidden()
+                                }
+                            }
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Minutes")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                HStack(spacing: 4) {
+                                    Text("\(goalMinutes)")
+                                        .font(.title2.monospacedDigit())
+                                        .frame(width: 36, alignment: .trailing)
+                                    Stepper("", value: $goalMinutes, in: 0...55, step: 5)
+                                        .labelsHidden()
+                                }
+                            }
+                            Spacer()
+                            Text("\(goalHours)h \(goalMinutes)m / week")
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                        }
+                        Toggle("Allow work beyond weekly goal", isOn: $allowOverGoal)
+                            .help("When enabled, this project can still appear in suggestions after reaching its weekly goal.")
+                    }
+
+                    // Schedule
+                    EditorSection("Schedule", help: "Allowed Days: which days this project can be scheduled. Time Slots: Daytime (9am-5pm), Evening (5pm-9am), Weekend. Preferred slots get a scoring boost. Hard enforcement blocks work outside allowed slots; Soft just deprioritizes it.") {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("Allowed Days")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            HStack(spacing: 4) {
+                                ForEach(Weekday.allCases, id: \.rawValue) { day in
+                                    Toggle(day.label, isOn: Binding(
+                                        get: { day.isIn(mask: dayMask) },
+                                        set: { on in
+                                            if on { dayMask |= day.rawValue }
+                                            else { dayMask &= ~day.rawValue }
+                                        }
+                                    ))
+                                    .toggleStyle(.button)
+                                    .controlSize(.small)
+                                }
+                            }
+                        }
+
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("Allowed Time Slots")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            HStack(spacing: 6) {
+                                ForEach(TimeBucket.allCases, id: \.rawValue) { bucket in
+                                    Toggle(bucket.label, isOn: Binding(
+                                        get: { bucket.isIn(mask: bucketMask) },
+                                        set: { on in
+                                            if on { bucketMask |= bucket.rawValue }
+                                            else { bucketMask &= ~bucket.rawValue }
+                                        }
+                                    ))
+                                    .toggleStyle(.button)
+                                    .controlSize(.small)
+                                }
+                            }
+                        }
+
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("Preferred Time Slots")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            HStack(spacing: 6) {
+                                ForEach(TimeBucket.allCases, id: \.rawValue) { bucket in
+                                    Toggle(bucket.label, isOn: Binding(
+                                        get: { bucket.isIn(mask: preferBucketMask) },
+                                        set: { on in
+                                            if on { preferBucketMask |= bucket.rawValue }
+                                            else { preferBucketMask &= ~bucket.rawValue }
+                                        }
+                                    ))
+                                    .toggleStyle(.button)
+                                    .controlSize(.small)
+                                }
+                            }
+                        }
+
+                        Picker("Enforcement", selection: $enforcementMode) {
+                            ForEach(EnforcementMode.allCases, id: \.self) { mode in
+                                Text(mode.label).tag(mode)
+                            }
+                        }
+                        .pickerStyle(.segmented)
+                    }
+
+                    // Block Size
+                    EditorSection("Block Duration", help: "Min: shortest block FlowShift will suggest. Preferred: default block length. Max: longest single block. Blocks auto-shrink when remaining time is less than preferred.") {
+                        HStack(spacing: 24) {
+                            BlockStepper(label: "Min", value: $minBlock, range: 5...120, step: 5)
+                            BlockStepper(label: "Preferred", value: $preferredBlock, range: 5...240, step: 5)
+                            BlockStepper(label: "Max", value: $maxBlock, range: 15...480, step: 15)
+                        }
                     }
                 }
+                .padding(.horizontal, 24)
+                .padding(.vertical, 16)
             }
 
-            Section("Block Size (minutes)") {
-                Stepper("Min: \(minBlock)", value: $minBlock, in: 5...120, step: 5)
-                Stepper("Preferred: \(preferredBlock)", value: $preferredBlock, in: 5...240, step: 5)
-                Stepper("Max: \(maxBlock)", value: $maxBlock, in: 15...480, step: 15)
-            }
+            Divider()
 
-            Section {
-                Toggle("Active", isOn: $isActive)
-            }
-
+            // Footer buttons
             HStack {
                 Button("Cancel") { dismiss() }
-                    .buttonStyle(.bordered)
+                    .keyboardShortcut(.cancelAction)
                 Spacer()
-                Button(project == nil ? "Create" : "Save") {
+                Button("Create Project") {
                     save()
                     dismiss()
                 }
                 .buttonStyle(.borderedProminent)
+                .keyboardShortcut(.defaultAction)
                 .disabled(name.isEmpty)
             }
+            .padding(.horizontal, 24)
+            .padding(.vertical, 14)
         }
-        .padding()
-        .frame(width: 400, height: 600)
-        .onAppear { loadProject() }
+        .frame(width: 520, height: 700)
     }
 
-    private var dayToggles: some View {
-        HStack {
-            ForEach(Weekday.allCases, id: \.rawValue) { day in
-                Toggle(day.label, isOn: Binding(
-                    get: { day.isIn(mask: dayMask) },
-                    set: { on in
-                        if on { dayMask |= day.rawValue }
-                        else { dayMask &= ~day.rawValue }
-                    }
-                ))
-                .toggleStyle(.button)
-                .controlSize(.small)
-            }
-        }
-    }
-
-    private var bucketToggles: some View {
-        HStack {
-            ForEach(TimeBucket.allCases, id: \.rawValue) { bucket in
-                Toggle(bucket.label, isOn: Binding(
-                    get: { bucket.isIn(mask: bucketMask) },
-                    set: { on in
-                        if on { bucketMask |= bucket.rawValue }
-                        else { bucketMask &= ~bucket.rawValue }
-                    }
-                ))
-                .toggleStyle(.button)
-                .controlSize(.small)
-            }
-        }
-    }
-
-    private var preferBucketToggles: some View {
-        HStack {
-            Text("Prefer:")
-            ForEach(TimeBucket.allCases, id: \.rawValue) { bucket in
-                Toggle(bucket.label, isOn: Binding(
-                    get: { bucket.isIn(mask: preferBucketMask) },
-                    set: { on in
-                        if on { preferBucketMask |= bucket.rawValue }
-                        else { preferBucketMask &= ~bucket.rawValue }
-                    }
-                ))
-                .toggleStyle(.button)
-                .controlSize(.small)
-            }
-        }
-    }
-
-    private func loadProject() {
-        guard let p = project else { return }
-        name = p.name
-        colorHex = p.colorHex
-        goalHours = p.weeklyGoalMinutes / 60
-        goalMinutes = p.weeklyGoalMinutes % 60
-        minBlock = p.minBlockMinutes
-        preferredBlock = p.preferredBlockMinutes
-        maxBlock = p.maxBlockMinutes
-        allowOverGoal = p.allowOverGoal
-        isActive = p.isActive
-        if let rules = p.rules {
-            dayMask = rules.dayMask
-            bucketMask = rules.bucketMask
-            preferBucketMask = rules.preferBucketMask
-            enforcementMode = rules.enforcementMode
-        }
-    }
+    // MARK: - Save
 
     private func save() {
         let totalMinutes = goalHours * 60 + goalMinutes
-
-        if let p = project {
-            p.name = name
-            p.colorHex = colorHex
-            p.weeklyGoalMinutes = totalMinutes
-            p.minBlockMinutes = minBlock
-            p.preferredBlockMinutes = preferredBlock
-            p.maxBlockMinutes = maxBlock
-            p.allowOverGoal = allowOverGoal
-            p.isActive = isActive
-            p.updatedAt = Date()
-            if let rules = p.rules {
-                rules.dayMask = dayMask
-                rules.bucketMask = bucketMask
-                rules.preferBucketMask = preferBucketMask
-                rules.enforcementMode = enforcementMode
-            }
-            viewModel.saveChanges()
-        } else {
-            viewModel.addProject(
-                name: name,
-                colorHex: colorHex,
-                weeklyGoalMinutes: totalMinutes,
-                dayMask: dayMask,
-                bucketMask: bucketMask,
-                preferBucketMask: preferBucketMask,
-                enforcementMode: enforcementMode,
-                minBlock: minBlock,
-                preferredBlock: preferredBlock,
-                maxBlock: maxBlock
-            )
-        }
+        viewModel.addProject(
+            name: name,
+            colorHex: colorHex,
+            weeklyGoalMinutes: totalMinutes,
+            dayMask: dayMask,
+            bucketMask: bucketMask,
+            preferBucketMask: preferBucketMask,
+            enforcementMode: enforcementMode,
+            minBlock: minBlock,
+            preferredBlock: preferredBlock,
+            maxBlock: maxBlock,
+            logoData: logoData
+        )
     }
 }
