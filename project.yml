@@ -1,6 +1,6 @@
-name: ShyftBlox
+name: Gus
 options:
-  bundleIdPrefix: com.shyftblox
+  bundleIdPrefix: com.gus
   deploymentTarget:
     macOS: "15.0"
   xcodeVersion: "16.0"
@@ -10,38 +10,38 @@ settings:
     SWIFT_VERSION: "6.0"
     MACOSX_DEPLOYMENT_TARGET: "15.0"
 targets:
-  ShyftBlox:
+  Gus:
     type: application
     platform: macOS
     sources:
-      - ShyftBlox
+      - Gus
     settings:
       base:
-        INFOPLIST_FILE: ShyftBlox/Info.plist
-        PRODUCT_BUNDLE_IDENTIFIER: com.shyftblox.app
+        INFOPLIST_FILE: Gus/Info.plist
+        PRODUCT_BUNDLE_IDENTIFIER: com.gus.app
         CODE_SIGN_STYLE: Automatic
-        PRODUCT_NAME: ShyftBlox
+        PRODUCT_NAME: Gus
         COMBINE_HIDPI_IMAGES: YES
         LD_RUNPATH_SEARCH_PATHS: "$(inherited) @executable_path/../Frameworks"
     info:
-      path: ShyftBlox/Info.plist
+      path: Gus/Info.plist
       properties:
         LSUIElement: true
-        CFBundleName: ShyftBlox
-        CFBundleDisplayName: ShyftBlox
+        CFBundleName: Gus
+        CFBundleDisplayName: Gus
         CFBundleShortVersionString: "1.0.0"
         CFBundleVersion: "1"
         LSMinimumSystemVersion: "15.0"
-  ShyftBloxTests:
+  GusTests:
     type: bundle.unit-test
     platform: macOS
     sources:
-      - ShyftBloxTests
+      - GusTests
     dependencies:
-      - target: ShyftBlox
+      - target: Gus
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.shyftblox.tests
+        PRODUCT_BUNDLE_IDENTIFIER: com.gus.tests
         GENERATE_INFOPLIST_FILE: YES
-        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/ShyftBlox.app/Contents/MacOS/ShyftBlox"
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/Gus.app/Contents/MacOS/Gus"
         BUNDLE_LOADER: "$(TEST_HOST)"

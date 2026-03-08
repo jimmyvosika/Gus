@@ -1,0 +1,205 @@
+import SwiftUI
+import SwiftData
+import Combine
+
+@main
+struct GusApp: App {
+    let container: ModelContainer
+
+    @State private var menuBarViewModel: MenuBarViewModel?
+    private var apiServer: APIServer?
+    private var workbenchManager: WorkbenchManager?
+    private var workGraphService: WorkGraphService?
+
+    private static let schema = Schema([
+        Project.self, ProjectRules.self, Week.self,
+        WeeklyOverride.self, Session.self, PlanQueueItem.self,
+        ProjectTask.self,
+        PolicyRule.self, PolicyAuditEntry.self, TrustPattern.self,
+        WorkbenchSession.self,
+        MeetingTranscript.self, WorkItem.self,
+        OvernightBatch.self,
+        TonightQueueEntry.self,
+        TokenUsageRecord.self
+    ])
+
+    // MARK: - Migration from ShyftBlox
+
+    /// Moves ~/.shyftblox → ~/.gus on first launch after rename
+    private static func migrateHomeDirectory() {
+        let fm = FileManager.default
+        let home = fm.homeDirectoryForCurrentUser
+        let oldDir = home.appendingPathComponent(".shyftblox")
+        let newDir = home.appendingPathComponent(".gus")
+        if fm.fileExists(atPath: oldDir.path) && !fm.fileExists(atPath: newDir.path) {
+            try? fm.moveItem(at: oldDir, to: newDir)
+        }
+    }
+
+    /// Copies UserDefaults from old bundle ID (com.shyftblox.app) to new (com.gus.app)
+    private static func migrateUserDefaults() {
+        let newDefaults = UserDefaults.standard
+        let migrationKey = "didMigrateFromShyftBlox"
+        guard !newDefaults.bool(forKey: migrationKey) else { return }
+        guard let oldDefaults = UserDefaults(suiteName: "com.shyftblox.app") else {
+            newDefaults.set(true, forKey: migrationKey)
+            return
+        }
+        let keys = ["overnight.enabled", "overnight.startHour", "overnight.endHour",
+                    "overnight.maxConcurrentSessions", "overnight.wakeEnabled",
+                    "settings.selectedSection"]
+        for k in keys {
+            if let val = oldDefaults.object(forKey: k) {
+                newDefaults.set(val, forKey: k)
+            }
+        }
+        newDefaults.set(true, forKey: migrationKey)
+    }
+
+    init() {
+        Self.migrateHomeDirectory()
+        Self.migrateUserDefaults()
+
+        // NEVER auto-delete the database. If migration fails, crash loudly
+        // so the developer can fix the schema issue rather than silently losing user data.
+        do {
+            container = try ModelContainer(for: Self.schema)
+        } catch {
+            fatalError("""
+            ❌ ModelContainer failed to initialize: \(error)
+
+            This likely means a schema migration issue. Fix the model change
+            to be compatible with lightweight migration (add default values
+            to new properties). DO NOT delete the user's database.
+            """)
+        }
+
+        // Create WorkbenchManager with its own ModelContext for concurrency safety
+        let wbContext = ModelContext(container)
+        let wb = WorkbenchManager(modelContext: wbContext)
+        self.workbenchManager = wb
+
+        // Create WorkGraphService with its own ModelContext
+        let wgContext = ModelContext(container)
+        let wg = WorkGraphService(modelContext: wgContext)
+        self.workGraphService = wg
+
+        // Start the local API server for agent integration
+        let server = APIServer(container: container)
+        server.workbenchManager = wb
+        server.workGraphService = wg
+        server.start()
+        apiServer = server
+    }
+
+    var body: some Scene {
+        MenuBarExtra {
+            if let vm = menuBarViewModel {
+                ZStack {
+                    MenuBarView(viewModel: vm)
+                    NudgeWindowController(nudgeService: vm.nudgeService)
+                }
+            } else {
+                Text("Loading...")
+                    .onAppear {
+                        let context = container.mainContext
+                        SeedDataService.seedIfNeeded(context: context)
+                        menuBarViewModel = MenuBarViewModel(modelContext: context, workbenchManager: workbenchManager, workGraphService: workGraphService)
+                        apiServer?.overnightScheduler = menuBarViewModel?.overnightScheduler
+                        menuBarViewModel?.requestNotificationPermission()
+                        menuBarViewModel?.refreshSuggestions()
+                    }
+            }
+        } label: {
+            HStack(spacing: 4) {
+                if let nsImage = menuBarViewModel?.menuBarIconNSImage {
+                    Image(nsImage: nsImage)
+                } else {
+                    Image(systemName: menuBarViewModel?.menuBarIcon ?? "circle")
+                }
+                Text(menuBarViewModel?.menuBarTitle ?? "Gus")
+            }
+        }
+        .menuBarExtraStyle(.window)
+
+        Window("Gus", id: "main") {
+            if let vm = menuBarViewModel {
+                MainWindowView(modelContext: container.mainContext, menuBarVM: vm)
+            }
+        }
+
+        WindowGroup("Project", id: "tasks", for: UUID.self) { $projectID in
+            if let id = projectID {
+                ProjectWindowView(
+                    modelContext: container.mainContext,
+                    projectID: id
+                )
+            }
+        }
+        .defaultSize(width: 480, height: 580)
+
+        Window("Gus Widget", id: "widget") {
+            if let vm = menuBarViewModel {
+                FloatingWidgetView(runner: vm.runner)
+            }
+        }
+        .windowStyle(.plain)
+        .windowResizability(.contentSize)
+        .defaultWindowPlacement { _, context in
+            let display = context.defaultDisplay.visibleRect
+            let position = CGPoint(
+                x: display.maxX - 200,
+                y: display.minY + 20
+            )
+            return WindowPlacement(.init(x: position.x, y: position.y))
+        }
+        .windowLevel(.floating)
+
+        Window("Nudge", id: "nudge") {
+            if let vm = menuBarViewModel {
+                NudgeView(nudgeService: vm.nudgeService) {
+                    vm.startNudgeSuggestion()
+                }
+            }
+        }
+        .windowStyle(.plain)
+        .windowResizability(.contentSize)
+        .defaultWindowPlacement { _, context in
+            let display = context.defaultDisplay.visibleRect
+            let position = CGPoint(
+                x: display.midX - 120,
+                y: display.minY + 80
+            )
+            return WindowPlacement(.init(x: position.x, y: position.y))
+        }
+        .windowLevel(.floating)
+
+        Settings {
+            SettingsView(
+                overnightScheduler: menuBarViewModel?.overnightScheduler,
+                whatsAppService: menuBarViewModel?.whatsAppService
+            )
+        }
+    }
+}
+
+// MARK: - Nudge Window Controller
+
+/// Hidden view inside MenuBarExtra that opens/closes the nudge window based on NudgeService state
+struct NudgeWindowController: View {
+    let nudgeService: NudgeService
+    @Environment(\.openWindow) private var openWindow
+    @Environment(\.dismissWindow) private var dismissWindow
+
+    var body: some View {
+        Color.clear
+            .frame(width: 0, height: 0)
+            .onChange(of: nudgeService.shouldShowNudge) { _, show in
+                if show {
+                    openWindow(id: "nudge")
+                } else {
+                    dismissWindow(id: "nudge")
+                }
+            }
+    }
+}

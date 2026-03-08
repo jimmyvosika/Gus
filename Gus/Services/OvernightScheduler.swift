@@ -1,0 +1,1077 @@
+import Foundation
+import SwiftData
+import Combine
+import os
+
+/// Orchestrates overnight batch execution of auto-execute WorkItems.
+/// Runs eligible items in isolated WorkbenchSessions during a configurable
+/// time window, gated by PolicyEngine overnight restrictions.
+@Observable
+final class OvernightScheduler: @unchecked Sendable {
+    private let modelContext: ModelContext
+    private let workbenchManager: WorkbenchManager
+    private let policyEngine: PolicyEngine
+    var whatsAppService: WhatsAppService?
+    private(set) var powerScheduler = PowerScheduler()
+    private let logger = Logger(subsystem: "com.gus", category: "OvernightScheduler")
+
+    // MARK: - Configuration (persisted via UserDefaults)
+
+    var isEnabled: Bool = false {
+        didSet {
+            UserDefaults.standard.set(isEnabled, forKey: "overnight.enabled")
+            updatePowerSchedule()
+        }
+    }
+    var startHour: Int = 2 {
+        didSet {
+            UserDefaults.standard.set(startHour, forKey: "overnight.startHour")
+            if isEnabled && powerScheduler.wakeEnabled {
+                powerScheduler.scheduleNextWake(startHour: startHour)
+            }
+        }
+    }
+    var endHour: Int = 6 {
+        didSet { UserDefaults.standard.set(endHour, forKey: "overnight.endHour") }
+    }
+    var maxConcurrentSessions: Int = 2 {
+        didSet { UserDefaults.standard.set(maxConcurrentSessions, forKey: "overnight.maxConcurrent") }
+    }
+
+    // MARK: - Runtime State
+
+    private(set) var batchState: OvernightBatchStatus = .idle
+    private(set) var currentBatchID: UUID? = nil
+    private var activeBatchSessionIDs: Set<UUID> = []
+    private var executionQueue: [WorkItem] = []
+    private var tonightEntryQueue: [TonightQueueEntry] = [] // Tonight's manual queue entries
+    private var itemToSessionMap: [UUID: UUID] = [:] // WorkItem ID → Session ID
+    private var entryToSessionMap: [UUID: UUID] = [:] // TonightQueueEntry ID → Session ID
+    private var timer: AnyCancellable?
+    private var sessionObserver: Any?
+    private var queueRequestObserver: Any?
+
+    // MARK: - Init
+
+    init(modelContext: ModelContext, workbenchManager: WorkbenchManager) {
+        self.modelContext = modelContext
+        self.workbenchManager = workbenchManager
+        self.policyEngine = PolicyEngine(modelContext: modelContext)
+
+        // Load persisted config
+        let defaults = UserDefaults.standard
+        isEnabled = defaults.bool(forKey: "overnight.enabled")
+        let savedStart = defaults.integer(forKey: "overnight.startHour")
+        startHour = (defaults.object(forKey: "overnight.startHour") != nil) ? savedStart : 2
+        let savedEnd = defaults.integer(forKey: "overnight.endHour")
+        endHour = savedEnd > 0 ? savedEnd : 6
+        let savedMax = defaults.integer(forKey: "overnight.maxConcurrent")
+        maxConcurrentSessions = savedMax > 0 ? savedMax : 2
+
+        // Recover queue entries stuck at "running" from a previous app session
+        recoverOrphanedQueueEntries()
+
+        // Poll every 60 seconds (NudgeService pattern)
+        timer = Timer.publish(every: 60, on: .main, in: .common)
+            .autoconnect()
+            .sink { [weak self] _ in
+                self?.tick()
+            }
+
+        // Observe workbench session changes to detect completion
+        sessionObserver = NotificationCenter.default.addObserver(
+            forName: .workbenchSessionDidChange,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            self?.checkSessionCompletions()
+        }
+
+        // Observe queue requests from ProjectTasksView (which doesn't have scheduler access)
+        queueRequestObserver = NotificationCenter.default.addObserver(
+            forName: .queueTaskForTonightRequested,
+            object: nil,
+            queue: .main
+        ) { [weak self] notification in
+            self?.handleQueueTaskRequest(notification)
+        }
+
+        // Set up power scheduler for wake-from-sleep support
+        powerScheduler.startObservingWake { [weak self] in
+            self?.tick()
+        }
+        if isEnabled && powerScheduler.wakeEnabled {
+            powerScheduler.scheduleNextWake(startHour: startHour)
+        }
+    }
+
+    deinit {
+        timer?.cancel()
+        powerScheduler.stopObserving()
+        if let observer = sessionObserver {
+            NotificationCenter.default.removeObserver(observer)
+        }
+        if let observer = queueRequestObserver {
+            NotificationCenter.default.removeObserver(observer)
+        }
+    }
+
+    // MARK: - Time Window
+
+    /// Check if the given date falls within the overnight execution window.
+    func isWithinOvernightWindow(date: Date = Date()) -> Bool {
+        let hour = Calendar.current.component(.hour, from: date)
+        if startHour > endHour {
+            // Wraps midnight: e.g., 23-6 means hours 23,0,1,2,3,4,5
+            return hour >= startHour || hour < endHour
+        } else if startHour == endHour {
+            // Same hour: treat as a 1-hour window (e.g., 5 AM → runs at hour 5)
+            return hour == startHour
+        } else {
+            // Same-day window: e.g., 1-6
+            return hour >= startHour && hour < endHour
+        }
+    }
+
+    /// Next scheduled batch start time, or nil if disabled.
+    var nextScheduledRun: Date? {
+        guard isEnabled else { return nil }
+        let cal = Calendar.current
+        let now = Date()
+        var components = cal.dateComponents([.year, .month, .day], from: now)
+        components.hour = startHour
+        components.minute = 0
+        components.second = 0
+
+        guard var candidate = cal.date(from: components) else { return nil }
+        if candidate <= now {
+            candidate = cal.date(byAdding: .day, value: 1, to: candidate) ?? candidate
+        }
+        return candidate
+    }
+
+    // MARK: - Tick (called every 60s)
+
+    private func tick() {
+        guard isEnabled else { return }
+
+        switch batchState {
+        case .idle, .reviewed:
+            if isWithinOvernightWindow() {
+                startBatch()
+            }
+        case .running:
+            if !isWithinOvernightWindow() && executionQueue.isEmpty && tonightEntryQueue.isEmpty && activeBatchSessionIDs.isEmpty {
+                finalizeBatch(status: .completed)
+            } else {
+                fillConcurrencySlots()
+            }
+        default:
+            break // completed/failed: wait for review before next run
+        }
+    }
+
+    // MARK: - Batch Lifecycle
+
+    /// Start a new overnight batch with auto-execute WorkItems + tonight's queue entries.
+    func startBatch() {
+        // Reset Claude CLI cache so retries re-check the filesystem
+        ClaudeBinaryResolver.resetCache()
+
+        let eligible = fetchEligibleWorkItems()
+        let tonightEntries = fetchPendingQueueEntries()
+
+        guard !eligible.isEmpty || !tonightEntries.isEmpty else {
+            logger.info("No eligible work items or tonight queue entries for overnight batch")
+            return
+        }
+
+        let sorted = topologicalSort(items: eligible)
+        let totalCount = tonightEntries.count + sorted.count
+
+        let batch = OvernightBatch()
+        batch.startedAt = Date()
+        batch.status = .running
+        batch.totalItems = totalCount
+        batch.workItemIDs = sorted.map { $0.id }
+        modelContext.insert(batch)
+        try? modelContext.save()
+
+        currentBatchID = batch.id
+        batchState = .running
+        executionQueue = sorted
+        tonightEntryQueue = tonightEntries
+        activeBatchSessionIDs = []
+        itemToSessionMap = [:]
+        entryToSessionMap = [:]
+
+        logger.info("Started overnight batch \(batch.id) with \(sorted.count) auto-execute items + \(tonightEntries.count) tonight queue entries")
+
+        // Enable overnight mode on policy engine (stricter rules)
+        policyEngine.isOvernightMode = true
+
+        fillConcurrencySlots()
+
+        NotificationCenter.default.post(name: .overnightBatchDidChange, object: nil)
+    }
+
+    /// Fill available concurrency slots with tonight queue entries first, then auto-execute items.
+    private func fillConcurrencySlots() {
+        // Priority 1: Tonight queue entries (user-curated, run first)
+        while activeBatchSessionIDs.count < maxConcurrentSessions && !tonightEntryQueue.isEmpty {
+            let entry = tonightEntryQueue.removeFirst()
+            startQueueEntry(entry)
+        }
+
+        // Priority 2: Auto-execute WorkItems (round-robin by project)
+        while activeBatchSessionIDs.count < maxConcurrentSessions && !executionQueue.isEmpty {
+            let runningProjectIDs = runningProjectIDSet()
+
+            let nextIndex: Int
+            if !runningProjectIDs.isEmpty {
+                nextIndex = executionQueue.firstIndex { item in
+                    if let projectID = item.project?.id {
+                        return !runningProjectIDs.contains(projectID)
+                    }
+                    return true // unassigned items can always run
+                } ?? 0
+            } else {
+                nextIndex = 0
+            }
+
+            let item = executionQueue.remove(at: nextIndex)
+            startWorkItem(item)
+        }
+    }
+
+    /// Execute a single work item as a WorkbenchSession.
+    private func startWorkItem(_ item: WorkItem) {
+        guard !item.commandTemplate.isEmpty else {
+            logger.warning("WorkItem \(item.id) has empty commandTemplate, skipping")
+            markItemFailed(item)
+            return
+        }
+
+        // Policy check with overnight restrictions
+        let request = PolicyRequest(
+            sessionID: "overnight-\(item.id.uuidString.prefix(8))",
+            agent: "overnight-scheduler",
+            tool: "Bash",
+            arguments: ["command": item.commandTemplate],
+            cwd: item.project?.localFolderPath
+        )
+        let decision = policyEngine.evaluate(request: request)
+
+        guard decision.decision == "approve" else {
+            logger.warning("Policy denied overnight execution of \(item.title): \(decision.reason ?? "")")
+            markItemFailed(item)
+            return
+        }
+
+        let workingDir = item.project?.localFolderPath ?? ""
+        let session = workbenchManager.startSession(
+            command: item.commandTemplate,
+            workingDirectory: workingDir,
+            projectID: item.project?.id,
+            agent: .any,
+            label: "Overnight: \(item.title)"
+        )
+
+        activeBatchSessionIDs.insert(session.id)
+        itemToSessionMap[item.id] = session.id
+
+        // Update batch record with session ID
+        if let batch = fetchBatch(id: currentBatchID) {
+            var sids = batch.sessionIDs
+            sids.append(session.id)
+            batch.sessionIDs = sids
+            try? modelContext.save()
+        }
+
+        // Update work item status to in-progress
+        item.statusRaw = WorkItemStatus.inProgress.rawValue
+        try? modelContext.save()
+
+        logger.info("Started overnight session \(session.id) for item: \(item.title)")
+    }
+
+    /// Execute a tonight queue entry as a WorkbenchSession.
+    /// Tonight queue entries skip the PolicyEngine check because they are
+    /// user-curated — the user explicitly queued these tasks, which serves
+    /// as approval. Policy checks still apply to auto-execute WorkItems.
+    private func startQueueEntry(_ entry: TonightQueueEntry) {
+        var command = entry.command
+
+        // Resolve working directory: fall back to project folder if empty
+        if entry.workingDirectory.isEmpty, let pid = entry.projectID {
+            let descriptor = FetchDescriptor<Project>(predicate: #Predicate { $0.id == pid })
+            if let project = try? modelContext.fetch(descriptor).first,
+               !project.localFolderPath.isEmpty {
+                entry.workingDirectory = project.localFolderPath
+                logger.info("Resolved working directory from project: \(project.localFolderPath)")
+            }
+        }
+
+        // Validate working directory if set
+        if !entry.workingDirectory.isEmpty {
+            var isDir: ObjCBool = false
+            if !FileManager.default.fileExists(atPath: entry.workingDirectory, isDirectory: &isDir) || !isDir.boolValue {
+                let reason = "Working directory not found: \(entry.workingDirectory)"
+                logger.warning("Working directory not found: \(entry.workingDirectory)")
+                entry.status = .failed
+                entry.failureReason = reason
+                if let batch = fetchBatch(id: currentBatchID) { batch.failedItems += 1 }
+                try? modelContext.save()
+                return
+            }
+            if !FileManager.default.isWritableFile(atPath: entry.workingDirectory) {
+                let reason = "No write permission for: \(entry.workingDirectory)"
+                logger.warning("No write permission for: \(entry.workingDirectory)")
+                entry.status = .failed
+                entry.failureReason = reason
+                if let batch = fetchBatch(id: currentBatchID) { batch.failedItems += 1 }
+                try? modelContext.save()
+                return
+            }
+        }
+
+        // Build prompt with output format and user notes
+        var prompt = entry.command
+        let format = entry.outputFormat
+        if entry.executionType == .agent {
+            if format != .markdown {
+                prompt = "Output format: \(format.label) (.\(format.fileExtension)). Save files to the working directory.\n\n\(prompt)"
+            }
+            if !entry.notes.isEmpty {
+                prompt = "Context/Notes from user:\n\(entry.notes)\n\n\(prompt)"
+            }
+        }
+
+        // Route execution based on provider
+        let provider = entry.provider
+
+        if provider == .claudeCode || (entry.executionType == .shell) {
+            // CLI-based execution (Claude Code or shell commands)
+            if entry.executionType == .agent {
+                guard let agentCommand = ClaudeBinaryResolver.buildCommand(prompt: prompt, cwd: entry.workingDirectory) else {
+                    let reason = "Claude CLI not available — install Claude Code or check PATH"
+                    logger.warning("Claude CLI not available, skipping agent entry: \(entry.label)")
+                    entry.status = .failed
+                    entry.failureReason = reason
+                    if let batch = fetchBatch(id: currentBatchID) {
+                        batch.failedItems += 1
+                    }
+                    try? modelContext.save()
+                    if let service = whatsAppService, service.isEnabled {
+                        let label = entry.label
+                        Task { await service.sendPolicyAlert(tool: "Claude CLI", risk: "high", decision: "failed: \(label) — \(reason)") }
+                    }
+                    return
+                }
+                command = agentCommand
+            }
+
+            guard !command.isEmpty else {
+                let reason = "Empty command — edit the queue entry to add a command or prompt"
+                logger.warning("TonightQueueEntry \(entry.id) has empty command, skipping")
+                entry.status = .skipped
+                entry.failureReason = reason
+                if let batch = fetchBatch(id: currentBatchID) {
+                    batch.failedItems += 1
+                }
+                try? modelContext.save()
+                return
+            }
+
+            let session = workbenchManager.startSession(
+                command: command,
+                workingDirectory: entry.workingDirectory,
+                projectID: entry.projectID,
+                agent: entry.executionType == .agent ? .claudeCode : .any,
+                label: "Tonight: \(entry.label)"
+            )
+
+            entry.status = .running
+            entry.sessionID = session.id
+            activeBatchSessionIDs.insert(session.id)
+            entryToSessionMap[entry.id] = session.id
+
+            if let batch = fetchBatch(id: currentBatchID) {
+                var sids = batch.sessionIDs
+                sids.append(session.id)
+                batch.sessionIDs = sids
+            }
+
+            try? modelContext.save()
+            logger.info("Started tonight queue session \(session.id) for: \(entry.label)")
+
+        } else if provider.requiresAPIKey {
+            // API-based execution (OpenAI, Gemini, Grok)
+            guard let keychainKey = provider.apiKeychainKey,
+                  let apiKey = KeychainHelper.load(key: keychainKey), !apiKey.isEmpty else {
+                let reason = "\(provider.label) API key not configured"
+                logger.warning("\(provider.label) API key missing, skipping: \(entry.label)")
+                entry.status = .failed
+                entry.failureReason = reason
+                if let batch = fetchBatch(id: currentBatchID) {
+                    batch.failedItems += 1
+                }
+                try? modelContext.save()
+                return
+            }
+
+            // Create a WorkbenchSession for tracking (even though execution is via HTTP)
+            let session = workbenchManager.startSession(
+                command: "[\(provider.label)] \(String(prompt.prefix(100)))",
+                workingDirectory: entry.workingDirectory,
+                projectID: entry.projectID,
+                agent: .any,
+                label: "Tonight: \(entry.label) [\(provider.label)]"
+            )
+
+            entry.status = .running
+            entry.sessionID = session.id
+            activeBatchSessionIDs.insert(session.id)
+            entryToSessionMap[entry.id] = session.id
+
+            if let batch = fetchBatch(id: currentBatchID) {
+                var sids = batch.sessionIDs
+                sids.append(session.id)
+                batch.sessionIDs = sids
+            }
+
+            try? modelContext.save()
+            logger.info("Started API execution [\(provider.label)] session \(session.id) for: \(entry.label)")
+
+            // Execute asynchronously via API — capture only Sendable values
+            let outputPath = entry.workingDirectory
+            let outputFormat = entry.outputFormat
+            let entryLabel = entry.label
+            let sessionID = session.id
+            let logPath = session.logFilePath
+            let wm = workbenchManager
+
+            Task { @MainActor in
+                do {
+                    let result = try await APIProviderExecutor.execute(
+                        provider: provider,
+                        prompt: prompt,
+                        model: nil,
+                        apiKey: apiKey,
+                        outputPath: outputPath,
+                        outputFormat: outputFormat,
+                        label: entryLabel
+                    )
+
+                    // Write output to log file for the session
+                    try? result.output.write(toFile: logPath, atomically: true, encoding: .utf8)
+
+                    // Update session to reflect completion
+                    if let sess = wm.allSessions().first(where: { $0.id == sessionID }) {
+                        sess.exitCode = result.exitCode
+                        sess.outputBytes = result.output.utf8.count
+                        sess.statusRaw = result.exitCode == 0 ? WorkbenchStatus.stopped.rawValue : WorkbenchStatus.failed.rawValue
+                        sess.stoppedAt = Date()
+                    }
+                    NotificationCenter.default.post(name: .workbenchSessionDidChange, object: nil)
+                } catch {
+                    if let sess = wm.allSessions().first(where: { $0.id == sessionID }) {
+                        sess.exitCode = 1
+                        sess.statusRaw = WorkbenchStatus.failed.rawValue
+                        sess.stoppedAt = Date()
+                    }
+                    NotificationCenter.default.post(name: .workbenchSessionDidChange, object: nil)
+                }
+            }
+
+        } else {
+            let reason = "Unsupported provider: \(provider.label)"
+            logger.warning("Unsupported provider \(provider.rawValue) for entry: \(entry.label)")
+            entry.status = .failed
+            entry.failureReason = reason
+            if let batch = fetchBatch(id: currentBatchID) { batch.failedItems += 1 }
+            try? modelContext.save()
+        }
+    }
+
+    // MARK: - Session Completion Monitoring
+
+    private func checkSessionCompletions() {
+        guard batchState == .running else { return }
+
+        let sessions = workbenchManager.allSessions()
+        var completedSessionIDs: [UUID] = []
+
+        for sessionID in activeBatchSessionIDs {
+            guard let session = sessions.first(where: { $0.id == sessionID }) else { continue }
+            guard !session.isActive else { continue } // still running
+
+            completedSessionIDs.append(sessionID)
+
+            // Check if this is a tonight queue entry
+            if let (entryID, _) = entryToSessionMap.first(where: { $0.value == sessionID }) {
+                let entries = fetchTonightQueue()
+                if let entry = entries.first(where: { $0.id == entryID }) {
+                    if session.exitCode == 0 {
+                        entry.status = .completed
+                        if let batch = fetchBatch(id: currentBatchID) {
+                            batch.completedItems += 1
+                        }
+                        logger.info("Tonight queue entry completed: \(entry.label)")
+                    } else {
+                        entry.status = .failed
+                        if let batch = fetchBatch(id: currentBatchID) {
+                            batch.failedItems += 1
+                        }
+                        logger.warning("Tonight queue entry failed (exit \(session.exitCode)): \(entry.label)")
+                    }
+                }
+            }
+
+            // Check if this is a work item session
+            if let (itemID, _) = itemToSessionMap.first(where: { $0.value == sessionID }) {
+                let allItems = fetchAllWorkItems()
+                if let item = allItems.first(where: { $0.id == itemID }) {
+                    if session.exitCode == 0 {
+                        item.statusRaw = WorkItemStatus.completed.rawValue
+                        item.completedAt = Date()
+                        if let batch = fetchBatch(id: currentBatchID) {
+                            batch.completedItems += 1
+                        }
+                        logger.info("Overnight item completed: \(item.title)")
+                    } else {
+                        item.statusRaw = WorkItemStatus.open.rawValue // reset for retry
+                        if let batch = fetchBatch(id: currentBatchID) {
+                            batch.failedItems += 1
+                        }
+                        logger.warning("Overnight item failed (exit \(session.exitCode)): \(item.title)")
+                    }
+                }
+            }
+        }
+
+        for sid in completedSessionIDs {
+            activeBatchSessionIDs.remove(sid)
+        }
+
+        try? modelContext.save()
+
+        // Check if batch is done
+        if executionQueue.isEmpty && tonightEntryQueue.isEmpty && activeBatchSessionIDs.isEmpty {
+            let batchFailedCount = fetchBatch(id: currentBatchID)?.failedItems ?? 0
+            let status: OvernightBatchStatus = batchFailedCount > 0 ? .failed : .completed
+            finalizeBatch(status: status)
+        } else {
+            fillConcurrencySlots()
+        }
+    }
+
+    private func finalizeBatch(status: OvernightBatchStatus) {
+        let batch = fetchBatch(id: currentBatchID)
+        if let batch {
+            batch.completedAt = Date()
+            batch.status = status
+            try? modelContext.save()
+        }
+
+        batchState = status
+        policyEngine.isOvernightMode = false
+
+        logger.info("Overnight batch finalized with status: \(status.rawValue)")
+
+        // Send WhatsApp notification on batch completion
+        if let service = whatsAppService, service.isEnabled, let batch {
+            let completed = batch.completedItems
+            let failed = batch.failedItems
+            Task { await service.sendOvernightBatchCompleted(completed: completed, failed: failed) }
+        }
+
+        // Reschedule wake for next night
+        if isEnabled && powerScheduler.wakeEnabled {
+            powerScheduler.scheduleNextWake(startHour: startHour)
+        }
+
+        NotificationCenter.default.post(name: .overnightBatchDidChange, object: nil)
+    }
+
+    // MARK: - Dependency Resolution
+
+    /// Topological sort of work items by their dependency graph (DAG).
+    /// Items with no dependencies come first. Cycles are detected and broken.
+    func topologicalSort(items: [WorkItem]) -> [WorkItem] {
+        let itemMap = Dictionary(uniqueKeysWithValues: items.map { ($0.id, $0) })
+        var visited: Set<UUID> = []
+        var inStack: Set<UUID> = [] // cycle detection
+        var result: [WorkItem] = []
+
+        func visit(_ id: UUID) {
+            guard !visited.contains(id) else { return }
+            guard !inStack.contains(id) else {
+                logger.warning("Dependency cycle detected at item \(id), breaking")
+                return
+            }
+            guard let item = itemMap[id] else { return }
+
+            inStack.insert(id)
+
+            // Visit dependencies first
+            for depID in item.dependencyIDs {
+                if itemMap[depID] != nil {
+                    visit(depID)
+                }
+            }
+
+            inStack.remove(id)
+            visited.insert(id)
+            result.append(item)
+        }
+
+        for item in items {
+            visit(item.id)
+        }
+
+        return result
+    }
+
+    /// Fetch work items eligible for overnight execution:
+    /// isAutoExecute=true, status=open, non-empty commandTemplate, all dependencies completed.
+    func fetchEligibleWorkItems() -> [WorkItem] {
+        let descriptor = FetchDescriptor<WorkItem>()
+        let allItems = (try? modelContext.fetch(descriptor)) ?? []
+
+        let completedIDs = Set(allItems.filter { $0.status == .completed }.map { $0.id })
+
+        return allItems.filter { item in
+            item.isAutoExecute &&
+            item.status == .open &&
+            !item.commandTemplate.isEmpty &&
+            item.dependencyIDs.allSatisfy { completedIDs.contains($0) }
+        }
+    }
+
+    // MARK: - Tonight's Queue
+
+    /// Add a WorkItem to tonight's queue.
+    func queueForTonight(workItem: WorkItem, executionType: TonightExecutionType = .shell) {
+        let entry = TonightQueueEntry(workItem: workItem, executionType: executionType)
+        entry.sortOrder = (fetchTonightQueue().last?.sortOrder ?? -1) + 1
+        modelContext.insert(entry)
+        try? modelContext.save()
+        NotificationCenter.default.post(name: .tonightQueueDidChange, object: nil)
+    }
+
+    /// Queue all open items for a project — checks both ProjectTasks and WorkItems.
+    func queueProjectForTonight(projectID: UUID, executionType: TonightExecutionType = .shell) {
+        var baseOrder = (fetchTonightQueue().last?.sortOrder ?? -1) + 1
+        var queued = 0
+
+        // 1. Queue open ProjectTasks for this project
+        let taskDescriptor = FetchDescriptor<ProjectTask>()
+        let allTasks = (try? modelContext.fetch(taskDescriptor)) ?? []
+        let projectTasks = allTasks.filter { $0.project?.id == projectID && !$0.isCompleted }
+
+        // Fetch the project to get its working directory
+        let projDescriptor = FetchDescriptor<Project>()
+        let project = (try? modelContext.fetch(projDescriptor))?.first { $0.id == projectID }
+        let cwd = project?.localFolderPath ?? ""
+
+        for task in projectTasks {
+            let entry = TonightQueueEntry()
+            entry.label = task.title
+            // Always use the task title as the command/prompt — for shell with no
+            // explicit command, fall back to agent so the task actually runs.
+            let effectiveType: TonightExecutionType = (executionType == .shell) ? .agent : executionType
+            entry.command = task.title
+            entry.executionType = effectiveType
+            entry.projectID = projectID
+            entry.workingDirectory = cwd
+            entry.estimatedMinutes = task.estimatedMinutes > 0 ? task.estimatedMinutes : 5
+            entry.sortOrder = baseOrder
+            modelContext.insert(entry)
+            baseOrder += 1
+            queued += 1
+        }
+
+        // 2. Also queue any open WorkItems with a commandTemplate for this project
+        let workItems = fetchAllWorkItems().filter { item in
+            item.project?.id == projectID &&
+            item.status == .open &&
+            !item.commandTemplate.isEmpty
+        }
+        for item in workItems {
+            let entry = TonightQueueEntry(workItem: item, executionType: executionType)
+            entry.sortOrder = baseOrder
+            modelContext.insert(entry)
+            baseOrder += 1
+            queued += 1
+        }
+
+        if queued > 0 {
+            try? modelContext.save()
+            NotificationCenter.default.post(name: .tonightQueueDidChange, object: nil)
+            logger.info("Queued \(queued) items for project \(projectID) tonight")
+        } else {
+            logger.info("No open tasks or work items found for project \(projectID)")
+        }
+    }
+
+    /// Queue a single ProjectTask for tonight.
+    func queueTaskForTonight(task: ProjectTask, executionType: TonightExecutionType = .shell) {
+        let entry = TonightQueueEntry()
+        entry.label = task.title
+        // For ProjectTasks without an explicit shell command, fall back to agent
+        let effectiveType: TonightExecutionType = (executionType == .shell) ? .agent : executionType
+        entry.command = task.title
+        entry.executionType = effectiveType
+        entry.projectID = task.project?.id
+        entry.workingDirectory = task.project?.localFolderPath ?? ""
+        entry.estimatedMinutes = task.estimatedMinutes > 0 ? task.estimatedMinutes : 5
+        entry.sortOrder = (fetchTonightQueue().last?.sortOrder ?? -1) + 1
+        modelContext.insert(entry)
+        try? modelContext.save()
+        NotificationCenter.default.post(name: .tonightQueueDidChange, object: nil)
+    }
+
+    /// Handle a queue request notification from ProjectTasksView.
+    private func handleQueueTaskRequest(_ notification: Notification) {
+        guard let info = notification.userInfo,
+              let title = info["taskTitle"] as? String else { return }
+        let projectID = info["projectID"] as? UUID
+        let cwd = info["cwd"] as? String ?? ""
+        let typeRaw = info["executionType"] as? String ?? "agent"
+        let executionType = TonightExecutionType(rawValue: typeRaw) ?? .agent
+        let estimatedMinutes = info["estimatedMinutes"] as? Int ?? 5
+        let formatRaw = info["outputFormat"] as? String ?? "markdown"
+        let providerRaw = info["provider"] as? String ?? "claude-code"
+        let notes = info["notes"] as? String ?? ""
+
+        let entry = TonightQueueEntry()
+        entry.label = title
+        entry.command = title // use title as agent prompt
+        entry.executionType = executionType
+        entry.projectID = projectID
+        entry.workingDirectory = cwd
+        entry.estimatedMinutes = estimatedMinutes
+        entry.outputFormatRaw = formatRaw
+        entry.providerRaw = providerRaw
+        entry.notes = notes
+        entry.sortOrder = (fetchTonightQueue().last?.sortOrder ?? -1) + 1
+        modelContext.insert(entry)
+        try? modelContext.save()
+        NotificationCenter.default.post(name: .tonightQueueDidChange, object: nil)
+    }
+
+    /// Queue a custom command (not linked to a WorkItem).
+    func queueCustomCommand(label: String, command: String, executionType: TonightExecutionType = .shell, workingDirectory: String = "", projectID: UUID? = nil) {
+        let entry = TonightQueueEntry(label: label, command: command, executionType: executionType, workingDirectory: workingDirectory, projectID: projectID)
+        entry.sortOrder = (fetchTonightQueue().last?.sortOrder ?? -1) + 1
+        modelContext.insert(entry)
+        try? modelContext.save()
+        NotificationCenter.default.post(name: .tonightQueueDidChange, object: nil)
+    }
+
+    /// Fetch all tonight queue entries, sorted by sortOrder.
+    func fetchTonightQueue() -> [TonightQueueEntry] {
+        let descriptor = FetchDescriptor<TonightQueueEntry>(
+            sortBy: [SortDescriptor(\.sortOrder)]
+        )
+        return (try? modelContext.fetch(descriptor)) ?? []
+    }
+
+    /// Fetch only entries still waiting to run.
+    func fetchPendingQueueEntries() -> [TonightQueueEntry] {
+        fetchTonightQueue().filter { $0.status == .queued }
+    }
+
+    /// Remove an entry from the queue.
+    func removeFromQueue(id: UUID) {
+        let entries = fetchTonightQueue()
+        if let entry = entries.first(where: { $0.id == id }) {
+            modelContext.delete(entry)
+            try? modelContext.save()
+            NotificationCenter.default.post(name: .tonightQueueDidChange, object: nil)
+        }
+    }
+
+    /// Clear all non-running queue entries (queued, skipped, completed, failed).
+    func clearTonightQueue() {
+        let entries = fetchTonightQueue().filter { $0.status != .running }
+        for entry in entries {
+            modelContext.delete(entry)
+        }
+        try? modelContext.save()
+        NotificationCenter.default.post(name: .tonightQueueDidChange, object: nil)
+    }
+
+    /// Clear only finished entries (completed, failed, skipped). Leaves queued and running.
+    func clearFinishedQueueEntries() {
+        let finished: Set<TonightQueueStatus> = [.completed, .failed, .skipped]
+        let entries = fetchTonightQueue().filter { finished.contains($0.status) }
+        for entry in entries {
+            modelContext.delete(entry)
+        }
+        try? modelContext.save()
+        NotificationCenter.default.post(name: .tonightQueueDidChange, object: nil)
+    }
+
+    /// Stop all running entries and clear everything.
+    func stopAndClearAllQueueEntries() {
+        let entries = fetchTonightQueue()
+        for entry in entries {
+            if entry.status == .running, let sid = entry.sessionID {
+                workbenchManager.stopSession(id: sid)
+            }
+            modelContext.delete(entry)
+        }
+        try? modelContext.save()
+        NotificationCenter.default.post(name: .tonightQueueDidChange, object: nil)
+    }
+
+    /// Stop a running entry's workbench session and mark it as failed.
+    func stopEntry(id: UUID) {
+        let entries = fetchTonightQueue()
+        guard let entry = entries.first(where: { $0.id == id }), entry.status == .running else { return }
+        if let sid = entry.sessionID {
+            workbenchManager.stopSession(id: sid)
+        }
+        entry.status = .failed
+        entry.failureReason = "Stopped by user"
+        try? modelContext.save()
+        NotificationCenter.default.post(name: .tonightQueueDidChange, object: nil)
+    }
+
+    /// Reorder a queue entry.
+    func reorderQueue(id: UUID, newOrder: Int) {
+        let entries = fetchTonightQueue()
+        guard let entry = entries.first(where: { $0.id == id }) else { return }
+        entry.sortOrder = newOrder
+        try? modelContext.save()
+    }
+
+    /// Total estimated minutes for all queued entries.
+    var tonightQueueEstimate: Int {
+        fetchPendingQueueEntries().reduce(0) { $0 + $1.estimatedMinutes }
+    }
+
+    /// Count of queued entries.
+    var tonightQueueCount: Int {
+        fetchPendingQueueEntries().count
+    }
+
+    // MARK: - Manual Trigger
+
+    /// Manually start a batch (for testing or on-demand execution).
+    /// Resets any failed entries back to queued so they can be retried.
+    func runNow() {
+        guard batchState != .running else { return }
+
+        // Auto-review any previous batch so state can transition
+        if let batch = lastUnreviewedBatch() {
+            batch.status = .reviewed
+            try? modelContext.save()
+        }
+
+        // Reset failed entries so they're eligible for retry
+        let failedEntries = fetchTonightQueue().filter { $0.status == .failed }
+        for entry in failedEntries {
+            entry.status = .queued
+            entry.failureReason = ""
+            entry.sessionID = nil
+        }
+        if !failedEntries.isEmpty {
+            try? modelContext.save()
+            NotificationCenter.default.post(name: .tonightQueueDidChange, object: nil)
+        }
+
+        batchState = .idle
+        startBatch()
+    }
+
+    /// Run a single queue entry immediately.
+    func runSingleEntry(id: UUID) {
+        guard batchState != .running else { return }
+        let entries = fetchTonightQueue()
+        guard let entry = entries.first(where: { $0.id == id }) else { return }
+
+        // Reset if failed so it can be retried
+        if entry.status == .failed {
+            entry.status = .queued
+            entry.failureReason = ""
+            entry.sessionID = nil
+            try? modelContext.save()
+        }
+
+        guard entry.status == .queued else { return }
+
+        // Auto-review any previous batch
+        if let batch = lastUnreviewedBatch() {
+            batch.status = .reviewed
+            try? modelContext.save()
+        }
+
+        batchState = .idle
+        startBatch()
+    }
+
+    /// Reset a failed entry back to queued (without starting a batch).
+    func retryEntry(id: UUID) {
+        let entries = fetchTonightQueue()
+        guard let entry = entries.first(where: { $0.id == id }), entry.status == .failed else { return }
+        entry.status = .queued
+        entry.failureReason = ""
+        entry.sessionID = nil
+        try? modelContext.save()
+        NotificationCenter.default.post(name: .tonightQueueDidChange, object: nil)
+    }
+
+    // MARK: - Review
+
+    /// Mark the most recent unreviewed batch as reviewed, dismissing the morning review section.
+    func markBatchReviewed() {
+        // Use lastUnreviewedBatch() instead of currentBatchID, which is nil after app restart
+        guard let batch = lastUnreviewedBatch() else { return }
+        batch.status = .reviewed
+        if batch.id == currentBatchID {
+            batchState = .reviewed
+        }
+        try? modelContext.save()
+        NotificationCenter.default.post(name: .overnightBatchDidChange, object: nil)
+    }
+
+    /// Reset a failed item to open status for retry.
+    func retryFailedItem(_ item: WorkItem) {
+        item.statusRaw = WorkItemStatus.open.rawValue
+        try? modelContext.save()
+    }
+
+    // MARK: - Queries
+
+    /// Most recent batch that hasn't been reviewed yet.
+    func lastUnreviewedBatch() -> OvernightBatch? {
+        let descriptor = FetchDescriptor<OvernightBatch>(
+            sortBy: [SortDescriptor(\.createdAt, order: .reverse)]
+        )
+        let batches = (try? modelContext.fetch(descriptor)) ?? []
+        return batches.first { $0.isUnreviewed }
+    }
+
+    /// All batch records, most recent first.
+    func allBatches() -> [OvernightBatch] {
+        let descriptor = FetchDescriptor<OvernightBatch>(
+            sortBy: [SortDescriptor(\.createdAt, order: .reverse)]
+        )
+        return (try? modelContext.fetch(descriptor)) ?? []
+    }
+
+    // MARK: - Session Details (for morning review)
+
+    /// Fetch WorkbenchSessions associated with a batch.
+    func fetchSessionsForBatch(_ batch: OvernightBatch) -> [WorkbenchSession] {
+        let ids = Set(batch.sessionIDs)
+        return workbenchManager.allSessions().filter { ids.contains($0.id) }
+    }
+
+    /// Read the last N lines of a session's log file.
+    func readSessionLogTail(sessionID: UUID, lines: Int = 20) -> String {
+        let fullLog = workbenchManager.readFullLog(id: sessionID)
+        guard !fullLog.isEmpty else { return "" }
+        let allLines = fullLog.components(separatedBy: .newlines)
+        let tail = allLines.suffix(lines)
+        return tail.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// Read the full log content for a session.
+    func readSessionFullLog(sessionID: UUID) -> String {
+        workbenchManager.readFullLog(id: sessionID)
+    }
+
+    // MARK: - Orphaned Queue Recovery
+
+    /// On app launch, reset queue entries stuck at `.running` whose sessions are dead.
+    /// This happens when the app is quit/crashed while a batch was executing.
+    private func recoverOrphanedQueueEntries() {
+        let allEntries = fetchTonightQueue()
+        let runningEntries = allEntries.filter { $0.status == .running }
+        guard !runningEntries.isEmpty else { return }
+
+        let allSessions = workbenchManager.allSessions()
+        var recoveredCount = 0
+
+        for entry in runningEntries {
+            if let sessionID = entry.sessionID {
+                // Check if the session is still alive
+                let session = allSessions.first { $0.id == sessionID }
+                if session == nil || !session!.isActive {
+                    entry.status = .queued
+                    entry.sessionID = nil
+                    recoveredCount += 1
+                }
+            } else {
+                // No session was ever created — just reset
+                entry.status = .queued
+                recoveredCount += 1
+            }
+        }
+
+        if recoveredCount > 0 {
+            try? modelContext.save()
+            logger.info("Recovered \(recoveredCount) orphaned queue entries back to queued")
+        }
+    }
+
+    // MARK: - Power Schedule
+
+    /// Centralized method for the Settings UI to toggle wake scheduling.
+    func setWakeEnabled(_ enabled: Bool) {
+        powerScheduler.wakeEnabled = enabled
+        updatePowerSchedule()
+    }
+
+    private func updatePowerSchedule() {
+        if isEnabled && powerScheduler.wakeEnabled {
+            powerScheduler.scheduleNextWake(startHour: startHour)
+        } else if powerScheduler.nextScheduledWake != nil {
+            powerScheduler.cancelWake()
+        }
+    }
+
+    // MARK: - Helpers
+
+    private func markItemFailed(_ item: WorkItem) {
+        if let batch = fetchBatch(id: currentBatchID) {
+            batch.failedItems += 1
+            try? modelContext.save()
+        }
+    }
+
+    private func fetchBatch(id: UUID?) -> OvernightBatch? {
+        guard let id else { return nil }
+        let descriptor = FetchDescriptor<OvernightBatch>(
+            predicate: #Predicate { $0.id == id }
+        )
+        return try? modelContext.fetch(descriptor).first
+    }
+
+    private func fetchAllWorkItems() -> [WorkItem] {
+        let descriptor = FetchDescriptor<WorkItem>()
+        return (try? modelContext.fetch(descriptor)) ?? []
+    }
+
+    private func runningProjectIDSet() -> Set<UUID> {
+        let sessions = workbenchManager.allSessions()
+        return Set(activeBatchSessionIDs.compactMap { sessionID -> UUID? in
+            sessions.first(where: { $0.id == sessionID })?.projectID
+        })
+    }
+}
+
+// MARK: - Notification Name
+
+extension Notification.Name {
+    static let overnightBatchDidChange = Notification.Name("OvernightBatchDidChange")
+    static let tonightQueueDidChange = Notification.Name("TonightQueueDidChange")
+    /// Posted by ProjectTasksView to request queuing a task. userInfo: ["taskTitle": String, "projectID": UUID?, "cwd": String, "executionType": String]
+    static let queueTaskForTonightRequested = Notification.Name("QueueTaskForTonightRequested")
+    /// Posted by PolicyEngine when a trust pattern graduates to auto-approved. userInfo: ["signature": String]
+    static let trustPatternDidGraduate = Notification.Name("TrustPatternDidGraduate")
+}
