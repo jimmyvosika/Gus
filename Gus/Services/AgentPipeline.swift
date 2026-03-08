@@ -383,6 +383,170 @@ final class AgentPipeline: @unchecked Sendable {
 
     private func executeSteps() async {
         logger.info("Executing steps for task \(self.taskID)")
+
+        // 1. Fetch all AgentSteps for this task, sorted by stepNumber
+        let tid = taskID
+        let descriptor = FetchDescriptor<AgentStep>(
+            predicate: #Predicate { $0.taskID == tid },
+            sortBy: [SortDescriptor(\AgentStep.stepNumber)]
+        )
+        guard let steps = try? modelContext.fetch(descriptor), !steps.isEmpty else {
+            logger.warning("No steps found for task \(self.taskID)")
+            postMessage(content: "No execution steps found", type: .error)
+            phase = .failed
+            return
+        }
+
+        for step in steps {
+            // a. Check if paused
+            guard !isPaused else {
+                postMessage(content: "Pipeline paused at step: \(step.title)", type: .status)
+                return
+            }
+
+            // b. Check daily cost budget
+            if costGuard.isDailyOverBudget() {
+                isPaused = true
+                postMessage(content: "Daily cost budget exceeded — pipeline paused", type: .status)
+                return
+            }
+
+            // c. Check circuit breaker
+            if circuitBreaker.isTripped && !circuitBreaker.canProbe {
+                postMessage(content: "Circuit breaker tripped — skipping step: \(step.title)", type: .status)
+                step.status = .skipped
+                try? modelContext.save()
+                continue
+            }
+
+            // Skip already-completed or failed steps
+            guard step.status == .pending || step.status == .paused else { continue }
+
+            // d. Set step to running
+            step.status = .running
+            step.startedAt = Date()
+            try? modelContext.save()
+
+            postMessage(content: "Running step \(step.stepNumber): \(step.title)", type: .status)
+
+            // e. Resolve API key
+            let providerOrder: [(LLMProvider, KeychainHelper.Key)] = [
+                (.gemini, .geminiAPIKey),
+                (.openai, .openaiAPIKey),
+                (.grok, .grokAPIKey),
+            ]
+
+            var chosenProvider: LLMProvider?
+            var chosenAPIKey: String?
+
+            // If step has a specific provider, try that first
+            if let stepProvider = step.provider, let keychainKey = stepProvider.apiKeychainKey {
+                if let key = KeychainHelper.load(key: keychainKey), !key.isEmpty {
+                    chosenProvider = stepProvider
+                    chosenAPIKey = key
+                }
+            }
+
+            // Otherwise fall through provider order
+            if chosenProvider == nil {
+                for (provider, keychainKey) in providerOrder {
+                    if let key = KeychainHelper.load(key: keychainKey), !key.isEmpty {
+                        chosenProvider = provider
+                        chosenAPIKey = key
+                        break
+                    }
+                }
+            }
+
+            guard let provider = chosenProvider, let apiKey = chosenAPIKey else {
+                step.status = .failed
+                step.errorMessage = "No API key available"
+                step.completedAt = Date()
+                try? modelContext.save()
+                postMessage(content: "Step \(step.stepNumber) failed: no API key available", type: .error)
+                continue
+            }
+
+            // f. Execute with retry logic
+            var succeeded = false
+            let maxRetries = step.maxAttempts
+
+            while step.attemptCount < maxRetries {
+                step.attemptCount += 1
+                try? modelContext.save()
+
+                do {
+                    let result = try await APIProviderExecutor.execute(
+                        provider: provider,
+                        prompt: step.instruction,
+                        model: step.model.isEmpty ? nil : step.model,
+                        apiKey: apiKey,
+                        outputPath: "",
+                        outputFormat: .plain,
+                        label: "step-\(step.stepNumber)-\(tid.uuidString.prefix(8))"
+                    )
+
+                    if result.exitCode == 0 {
+                        // g. Success
+                        step.status = .completed
+                        step.completedAt = Date()
+                        step.output = result.output
+                        step.inputTokens = result.usage.inputTokens
+                        step.outputTokens = result.usage.outputTokens
+                        step.totalTokens = result.usage.totalTokens
+
+                        let costCents = TokenCost.estimateCents(
+                            provider: provider,
+                            model: step.model.isEmpty ? provider.defaultModel : step.model,
+                            inputTokens: result.usage.inputTokens,
+                            outputTokens: result.usage.outputTokens
+                        )
+                        step.estimatedCostCents = costCents
+                        try? modelContext.save()
+
+                        circuitBreaker.recordSuccess()
+                        costGuard.recordCost(taskID: taskID, cents: costCents)
+                        recordTokenUsage(provider: provider, usage: result.usage, label: "step-\(step.stepNumber)")
+
+                        postMessage(content: "Step \(step.stepNumber) completed: \(step.title)", type: .status)
+                        succeeded = true
+                        break
+                    } else {
+                        // Non-zero exit but no throw — treat as failure
+                        step.errorMessage = result.output
+                        circuitBreaker.recordFailure()
+                    }
+                } catch {
+                    step.errorMessage = error.localizedDescription
+                    circuitBreaker.recordFailure()
+                    logger.warning("Step \(step.stepNumber) attempt \(step.attemptCount) failed: \(error.localizedDescription)")
+                }
+
+                // h. Retry with exponential backoff if attempts remain
+                if step.attemptCount < maxRetries {
+                    let backoffSeconds = UInt64(pow(2.0, Double(step.attemptCount - 1)))
+                    try? await Task.sleep(nanoseconds: backoffSeconds * 1_000_000_000)
+                }
+            }
+
+            if !succeeded {
+                // i. Max retries exhausted
+                step.status = .failed
+                step.completedAt = Date()
+                try? modelContext.save()
+
+                let questionContent = "Step \(step.stepNumber) '\(step.title)' failed after \(step.attemptCount) attempts. Error: \(step.errorMessage). How should I proceed?"
+                let msg = TaskMessage(taskID: taskID, content: questionContent, sender: .ai, messageType: .question)
+                msg.awaitingReply = true
+                modelContext.insert(msg)
+                try? modelContext.save()
+
+                questionRouter.ask(taskID: taskID, messageID: msg.id, content: questionContent)
+                isPaused = true
+                postMessage(content: "Pipeline paused — step \(step.stepNumber) needs human help", type: .status)
+                return
+            }
+        }
     }
 
     private func deliver() async {
