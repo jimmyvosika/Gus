@@ -7,13 +7,13 @@ import os
 /// Runs eligible items in isolated WorkbenchSessions during a configurable
 /// time window, gated by PolicyEngine overnight restrictions.
 @Observable
-final class OvernightScheduler: @unchecked Sendable {
+final class AgentScheduler: @unchecked Sendable {
     private let modelContext: ModelContext
     private let workbenchManager: WorkbenchManager
     private let policyEngine: PolicyEngine
     var whatsAppService: WhatsAppService?
     private(set) var powerScheduler = PowerScheduler()
-    private let logger = Logger(subsystem: "com.gus", category: "OvernightScheduler")
+    private let logger = Logger(subsystem: "com.gus", category: "AgentScheduler")
 
     // MARK: - Configuration (persisted via UserDefaults)
 

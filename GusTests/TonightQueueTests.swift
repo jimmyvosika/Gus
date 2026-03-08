@@ -5,7 +5,7 @@ import SwiftData
 final class TonightQueueTests: XCTestCase {
     var container: ModelContainer!
     var context: ModelContext!
-    var scheduler: OvernightScheduler!
+    var scheduler: AgentScheduler!
     var workbenchManager: WorkbenchManager!
 
     override func setUp() {
@@ -25,7 +25,7 @@ final class TonightQueueTests: XCTestCase {
         context = ModelContext(container)
         workbenchManager = WorkbenchManager(modelContext: context)
         workbenchManager.tmuxAvailable = false
-        scheduler = OvernightScheduler(modelContext: context, workbenchManager: workbenchManager)
+        scheduler = AgentScheduler(modelContext: context, workbenchManager: workbenchManager)
     }
 
     override func tearDown() {
@@ -235,7 +235,7 @@ final class TonightQueueTests: XCTestCase {
     func testQueueAddRouteCustomCommand() {
         let router = APIRouter(modelContext: context, workbenchManager: workbenchManager)
         var routerWithScheduler = router
-        routerWithScheduler.overnightScheduler = scheduler
+        routerWithScheduler.agentScheduler = scheduler
 
         let body = #"{"label":"Test","command":"echo test","execution_type":"shell","cwd":"/tmp"}"#.data(using: .utf8)
         let response = routerWithScheduler.route(method: "POST", path: "/v1/batch/queue/add", body: body)
@@ -249,7 +249,7 @@ final class TonightQueueTests: XCTestCase {
 
     func testQueueAddRouteMissingCommand() {
         var router = APIRouter(modelContext: context, workbenchManager: workbenchManager)
-        router.overnightScheduler = scheduler
+        router.agentScheduler = scheduler
 
         let body = #"{"label":"No command"}"#.data(using: .utf8)
         let response = router.route(method: "POST", path: "/v1/batch/queue/add", body: body)
@@ -262,7 +262,7 @@ final class TonightQueueTests: XCTestCase {
         scheduler.queueCustomCommand(label: "B", command: "echo b")
 
         var router = APIRouter(modelContext: context, workbenchManager: workbenchManager)
-        router.overnightScheduler = scheduler
+        router.agentScheduler = scheduler
 
         let response = router.route(method: "GET", path: "/v1/batch/queue", body: nil)
 
@@ -276,7 +276,7 @@ final class TonightQueueTests: XCTestCase {
         XCTAssertEqual(scheduler.fetchTonightQueue().count, 1)
 
         var router = APIRouter(modelContext: context, workbenchManager: workbenchManager)
-        router.overnightScheduler = scheduler
+        router.agentScheduler = scheduler
 
         let response = router.route(method: "DELETE", path: "/v1/batch/queue/clear", body: nil)
 

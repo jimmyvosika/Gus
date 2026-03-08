@@ -15,7 +15,7 @@ final class APIServer: @unchecked Sendable {
     private(set) var isRunning: Bool = false
     var workbenchManager: WorkbenchManager?
     var workGraphService: WorkGraphService?
-    var overnightScheduler: OvernightScheduler?
+    var agentScheduler: AgentScheduler?
 
     private let logger = Logger(subsystem: "com.gus", category: "APIServer")
 
@@ -201,7 +201,7 @@ final class APIServer: @unchecked Sendable {
 
         // Route the request
         var router = APIRouter(modelContext: context, workbenchManager: workbenchManager, workGraphService: workGraphService)
-        router.overnightScheduler = overnightScheduler
+        router.agentScheduler = agentScheduler
         return router.route(method: request.method, path: request.path, body: request.body)
     }
 

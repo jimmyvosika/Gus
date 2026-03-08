@@ -2,7 +2,7 @@ import XCTest
 import SwiftData
 @testable import Gus
 
-final class OvernightSchedulerTests: XCTestCase {
+final class AgentSchedulerTests: XCTestCase {
     var container: ModelContainer!
     var context: ModelContext!
 
@@ -152,10 +152,10 @@ final class OvernightSchedulerTests: XCTestCase {
         XCTAssertEqual(item.commandTemplate, "npm test")
     }
 
-    // MARK: - OvernightScheduler Time Window Tests
+    // MARK: - AgentScheduler Time Window Tests
 
     func testTimeWindowMidnightWrap() {
-        let scheduler = OvernightScheduler(modelContext: context, workbenchManager: WorkbenchManager(modelContext: context))
+        let scheduler = AgentScheduler(modelContext: context, workbenchManager: WorkbenchManager(modelContext: context))
         scheduler.startHour = 23
         scheduler.endHour = 6
 
@@ -185,7 +185,7 @@ final class OvernightSchedulerTests: XCTestCase {
     }
 
     func testTimeWindowSameDay() {
-        let scheduler = OvernightScheduler(modelContext: context, workbenchManager: WorkbenchManager(modelContext: context))
+        let scheduler = AgentScheduler(modelContext: context, workbenchManager: WorkbenchManager(modelContext: context))
         scheduler.startHour = 1
         scheduler.endHour = 6
 
@@ -206,7 +206,7 @@ final class OvernightSchedulerTests: XCTestCase {
     }
 
     func testTimeWindowSameHour() {
-        let scheduler = OvernightScheduler(modelContext: context, workbenchManager: WorkbenchManager(modelContext: context))
+        let scheduler = AgentScheduler(modelContext: context, workbenchManager: WorkbenchManager(modelContext: context))
         scheduler.startHour = 5
         scheduler.endHour = 5
 
@@ -224,7 +224,7 @@ final class OvernightSchedulerTests: XCTestCase {
     // MARK: - Eligible Items Tests
 
     func testFetchEligibleWorkItems() {
-        let scheduler = OvernightScheduler(modelContext: context, workbenchManager: WorkbenchManager(modelContext: context))
+        let scheduler = AgentScheduler(modelContext: context, workbenchManager: WorkbenchManager(modelContext: context))
 
         // Create items with various eligibility
         let eligible = WorkItem(title: "Eligible")
@@ -261,7 +261,7 @@ final class OvernightSchedulerTests: XCTestCase {
     // MARK: - Topological Sort Tests
 
     func testTopologicalSortLinearChain() {
-        let scheduler = OvernightScheduler(modelContext: context, workbenchManager: WorkbenchManager(modelContext: context))
+        let scheduler = AgentScheduler(modelContext: context, workbenchManager: WorkbenchManager(modelContext: context))
 
         let a = WorkItem(title: "A")
         let b = WorkItem(title: "B")
@@ -276,7 +276,7 @@ final class OvernightSchedulerTests: XCTestCase {
     }
 
     func testTopologicalSortDiamond() {
-        let scheduler = OvernightScheduler(modelContext: context, workbenchManager: WorkbenchManager(modelContext: context))
+        let scheduler = AgentScheduler(modelContext: context, workbenchManager: WorkbenchManager(modelContext: context))
 
         let a = WorkItem(title: "A") // root
         let b = WorkItem(title: "B")
@@ -295,7 +295,7 @@ final class OvernightSchedulerTests: XCTestCase {
     }
 
     func testTopologicalSortCycleDetection() {
-        let scheduler = OvernightScheduler(modelContext: context, workbenchManager: WorkbenchManager(modelContext: context))
+        let scheduler = AgentScheduler(modelContext: context, workbenchManager: WorkbenchManager(modelContext: context))
 
         let a = WorkItem(title: "A")
         let b = WorkItem(title: "B")
@@ -310,7 +310,7 @@ final class OvernightSchedulerTests: XCTestCase {
     }
 
     func testTopologicalSortIndependentItems() {
-        let scheduler = OvernightScheduler(modelContext: context, workbenchManager: WorkbenchManager(modelContext: context))
+        let scheduler = AgentScheduler(modelContext: context, workbenchManager: WorkbenchManager(modelContext: context))
 
         let a = WorkItem(title: "A")
         let b = WorkItem(title: "B")
@@ -322,7 +322,7 @@ final class OvernightSchedulerTests: XCTestCase {
     }
 
     func testTopologicalSortEmptyInput() {
-        let scheduler = OvernightScheduler(modelContext: context, workbenchManager: WorkbenchManager(modelContext: context))
+        let scheduler = AgentScheduler(modelContext: context, workbenchManager: WorkbenchManager(modelContext: context))
         let sorted = scheduler.topologicalSort(items: [])
         XCTAssertTrue(sorted.isEmpty)
     }
@@ -330,7 +330,7 @@ final class OvernightSchedulerTests: XCTestCase {
     // MARK: - Batch Lifecycle Tests
 
     func testBatchStartCreatesRecord() {
-        let scheduler = OvernightScheduler(modelContext: context, workbenchManager: WorkbenchManager(modelContext: context))
+        let scheduler = AgentScheduler(modelContext: context, workbenchManager: WorkbenchManager(modelContext: context))
 
         // Create an eligible item
         let item = WorkItem(title: "Test Item")
@@ -354,7 +354,7 @@ final class OvernightSchedulerTests: XCTestCase {
     }
 
     func testBatchStartNoEligibleItems() {
-        let scheduler = OvernightScheduler(modelContext: context, workbenchManager: WorkbenchManager(modelContext: context))
+        let scheduler = AgentScheduler(modelContext: context, workbenchManager: WorkbenchManager(modelContext: context))
 
         // No items at all — startBatch should be a no-op
         scheduler.startBatch()
@@ -368,7 +368,7 @@ final class OvernightSchedulerTests: XCTestCase {
         context.insert(batch)
         try? context.save()
 
-        let scheduler = OvernightScheduler(modelContext: context, workbenchManager: WorkbenchManager(modelContext: context))
+        let scheduler = AgentScheduler(modelContext: context, workbenchManager: WorkbenchManager(modelContext: context))
         scheduler.startBatch() // won't start (no items), but we can test review manually
 
         // Manually set the batch state for testing
@@ -488,13 +488,13 @@ final class OvernightSchedulerTests: XCTestCase {
     // MARK: - Next Scheduled Run Tests
 
     func testNextScheduledRunDisabled() {
-        let scheduler = OvernightScheduler(modelContext: context, workbenchManager: WorkbenchManager(modelContext: context))
+        let scheduler = AgentScheduler(modelContext: context, workbenchManager: WorkbenchManager(modelContext: context))
         scheduler.isEnabled = false
         XCTAssertNil(scheduler.nextScheduledRun)
     }
 
     func testNextScheduledRunEnabled() {
-        let scheduler = OvernightScheduler(modelContext: context, workbenchManager: WorkbenchManager(modelContext: context))
+        let scheduler = AgentScheduler(modelContext: context, workbenchManager: WorkbenchManager(modelContext: context))
         scheduler.isEnabled = true
         scheduler.startHour = 23
         let nextRun = scheduler.nextScheduledRun
@@ -508,7 +508,7 @@ final class OvernightSchedulerTests: XCTestCase {
     // MARK: - Retry Failed Item Tests
 
     func testRetryFailedItem() {
-        let scheduler = OvernightScheduler(modelContext: context, workbenchManager: WorkbenchManager(modelContext: context))
+        let scheduler = AgentScheduler(modelContext: context, workbenchManager: WorkbenchManager(modelContext: context))
 
         let item = WorkItem(title: "Failed Task")
         item.statusRaw = WorkItemStatus.completed.rawValue // completed status

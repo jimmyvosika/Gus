@@ -9,7 +9,7 @@ final class WorkGraphViewModel {
     private let modelContext: ModelContext
     let workGraphService: WorkGraphService
     let workbenchManager: WorkbenchManager?
-    var overnightScheduler: OvernightScheduler?
+    var agentScheduler: AgentScheduler?
 
     // MARK: - Data
 
@@ -49,10 +49,10 @@ final class WorkGraphViewModel {
 
     // MARK: - Init
 
-    init(modelContext: ModelContext, workGraphService: WorkGraphService, overnightScheduler: OvernightScheduler? = nil, workbenchManager: WorkbenchManager? = nil) {
+    init(modelContext: ModelContext, workGraphService: WorkGraphService, agentScheduler: AgentScheduler? = nil, workbenchManager: WorkbenchManager? = nil) {
         self.modelContext = modelContext
         self.workGraphService = workGraphService
-        self.overnightScheduler = overnightScheduler
+        self.agentScheduler = agentScheduler
         self.workbenchManager = workbenchManager
         self.claudeAPIKey = KeychainHelper.load(key: .claudeAPIKey) ?? ""
         self.openaiAPIKey = KeychainHelper.load(key: .openaiAPIKey) ?? ""
@@ -312,23 +312,23 @@ final class WorkGraphViewModel {
     }
 
     func markBatchReviewed() {
-        overnightScheduler?.markBatchReviewed()
+        agentScheduler?.markBatchReviewed()
         refreshOvernightState()
     }
 
     func retryFailedItem(_ item: WorkItem) {
-        overnightScheduler?.retryFailedItem(item)
+        agentScheduler?.retryFailedItem(item)
         refresh()
     }
 
     /// Read the full log for a session (for expandable detail view).
     func readFullLog(sessionID: UUID) -> String {
-        overnightScheduler?.readSessionFullLog(sessionID: sessionID) ?? ""
+        agentScheduler?.readSessionFullLog(sessionID: sessionID) ?? ""
     }
 
     /// Fetch session details and failed queue entries for the current batch.
     private func fetchBatchSessionDetails() {
-        guard let batch = lastBatch, let scheduler = overnightScheduler else {
+        guard let batch = lastBatch, let scheduler = agentScheduler else {
             batchSessionDetails = []
             failedQueueEntries = []
             return
@@ -374,32 +374,32 @@ final class WorkGraphViewModel {
     }
 
     func queueForTonight(_ workItem: WorkItem, executionType: TonightExecutionType = .shell) {
-        overnightScheduler?.queueForTonight(workItem: workItem, executionType: executionType)
+        agentScheduler?.queueForTonight(workItem: workItem, executionType: executionType)
         refreshOvernightState()
     }
 
     func removeFromTonightQueue(id: UUID) {
-        overnightScheduler?.removeFromQueue(id: id)
+        agentScheduler?.removeFromQueue(id: id)
         refreshOvernightState()
     }
 
     func clearTonightQueue() {
-        overnightScheduler?.clearTonightQueue()
+        agentScheduler?.clearTonightQueue()
         refreshOvernightState()
     }
 
     func clearFinishedQueueEntries() {
-        overnightScheduler?.clearFinishedQueueEntries()
+        agentScheduler?.clearFinishedQueueEntries()
         refreshOvernightState()
     }
 
     func stopAndClearAllQueueEntries() {
-        overnightScheduler?.stopAndClearAllQueueEntries()
+        agentScheduler?.stopAndClearAllQueueEntries()
         refreshOvernightState()
     }
 
     func stopEntry(id: UUID) {
-        overnightScheduler?.stopEntry(id: id)
+        agentScheduler?.stopEntry(id: id)
         refreshOvernightState()
     }
 
@@ -409,19 +409,19 @@ final class WorkGraphViewModel {
     }
 
     func runSingleEntry(id: UUID) {
-        overnightScheduler?.runSingleEntry(id: id)
+        agentScheduler?.runSingleEntry(id: id)
         refreshOvernightState()
     }
 
     func retryEntry(id: UUID) {
-        overnightScheduler?.retryEntry(id: id)
+        agentScheduler?.retryEntry(id: id)
         refreshOvernightState()
     }
 
     /// Re-fetch overnight state (batch + queue + session details) to trigger SwiftUI re-render.
     func refreshOvernightState() {
-        lastBatch = overnightScheduler?.lastUnreviewedBatch()
-        tonightQueue = overnightScheduler?.fetchTonightQueue() ?? []
+        lastBatch = agentScheduler?.lastUnreviewedBatch()
+        tonightQueue = agentScheduler?.fetchTonightQueue() ?? []
         fetchBatchSessionDetails()
         fetchRecentJobs()
     }
@@ -445,7 +445,7 @@ final class WorkGraphViewModel {
             .prefix(20)
 
         // Look up tonight queue entries to find notes
-        let allEntries = overnightScheduler?.fetchTonightQueue() ?? []
+        let allEntries = agentScheduler?.fetchTonightQueue() ?? []
         let entryBySessionID = Dictionary(uniqueKeysWithValues: allEntries.compactMap { entry -> (UUID, TonightQueueEntry)? in
             guard let sid = entry.sessionID else { return nil }
             return (sid, entry)

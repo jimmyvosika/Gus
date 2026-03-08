@@ -18,7 +18,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
 
 struct SettingsView: View {
     @AppStorage("settings.selectedSection") private var selectedSectionRaw: String = SettingsSection.general.rawValue
-    var overnightScheduler: OvernightScheduler?
+    var agentScheduler: AgentScheduler?
     var whatsAppService: WhatsAppService?
 
     private var selectedSection: Binding<SettingsSection> {
@@ -39,7 +39,7 @@ struct SettingsView: View {
             Group {
                 switch selectedSection.wrappedValue {
                 case .general:
-                    GeneralSettingsPane(scheduler: overnightScheduler)
+                    GeneralSettingsPane(scheduler: agentScheduler)
                 case .aiProviders:
                     AIProvidersSettingsPane()
                 case .whatsApp:

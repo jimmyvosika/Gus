@@ -15,7 +15,7 @@ final class MenuBarViewModel {
     let whatsAppService: WhatsAppService
     let workbenchManager: WorkbenchManager
     let workGraphService: WorkGraphService
-    let overnightScheduler: OvernightScheduler
+    let agentScheduler: AgentScheduler
     private let modelContext: ModelContext
 
     /// Bumped when task data changes in another window, forcing re-evaluation of task queries
@@ -52,8 +52,8 @@ final class MenuBarViewModel {
         let wb = workbenchManager ?? WorkbenchManager(modelContext: modelContext)
         self.workbenchManager = wb
         self.workGraphService = workGraphService ?? WorkGraphService(modelContext: modelContext)
-        self.overnightScheduler = OvernightScheduler(modelContext: modelContext, workbenchManager: wb)
-        self.overnightScheduler.whatsAppService = self.whatsAppService
+        self.agentScheduler = AgentScheduler(modelContext: modelContext, workbenchManager: wb)
+        self.agentScheduler.whatsAppService = self.whatsAppService
 
         // Wire work graph into planner for urgency boost
         planner.workGraphService = self.workGraphService
@@ -120,10 +120,10 @@ final class MenuBarViewModel {
         ) { [weak self] _ in
             guard let self else { return }
             // Send WhatsApp notification when batch completes
-            if self.overnightScheduler.batchState == .completed || self.overnightScheduler.batchState == .failed,
+            if self.agentScheduler.batchState == .completed || self.agentScheduler.batchState == .failed,
                self.whatsAppService.isEnabled {
-                let completed = self.overnightScheduler.lastUnreviewedBatch()?.completedItems ?? 0
-                let failed = self.overnightScheduler.lastUnreviewedBatch()?.failedItems ?? 0
+                let completed = self.agentScheduler.lastUnreviewedBatch()?.completedItems ?? 0
+                let failed = self.agentScheduler.lastUnreviewedBatch()?.failedItems ?? 0
                 let service = self.whatsAppService
                 Task { @MainActor in
                     await service.sendOvernightBatchCompleted(completed: completed, failed: failed)
@@ -224,7 +224,7 @@ final class MenuBarViewModel {
         let behind = isFallingBehind ? "⏰ " : ""
         let bell = reminderService.hasActiveReminders ? "🔔 " : ""
         let autopilot = policyEngine.isEnabled ? "🤖 " : ""
-        let overnight = overnightScheduler.batchState == .running ? "🌙 " : ""
+        let overnight = agentScheduler.batchState == .running ? "🌙 " : ""
         switch runner.state {
         case .idle:
             if let projectName = taskTimingProjectName {

@@ -108,7 +108,7 @@ struct GusApp: App {
                         let context = container.mainContext
                         SeedDataService.seedIfNeeded(context: context)
                         menuBarViewModel = MenuBarViewModel(modelContext: context, workbenchManager: workbenchManager, workGraphService: workGraphService)
-                        apiServer?.overnightScheduler = menuBarViewModel?.overnightScheduler
+                        apiServer?.agentScheduler = menuBarViewModel?.agentScheduler
                         menuBarViewModel?.requestNotificationPermission()
                         menuBarViewModel?.refreshSuggestions()
                     }
@@ -179,7 +179,7 @@ struct GusApp: App {
 
         Settings {
             SettingsView(
-                overnightScheduler: menuBarViewModel?.overnightScheduler,
+                agentScheduler: menuBarViewModel?.agentScheduler,
                 whatsAppService: menuBarViewModel?.whatsAppService
             )
         }

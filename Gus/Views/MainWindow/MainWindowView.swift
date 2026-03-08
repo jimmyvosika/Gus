@@ -16,7 +16,7 @@ struct MainWindowView: View {
                 projectsVM: ProjectsViewModel(modelContext: modelContext),
                 planner: menuBarVM.planner,
                 runner: menuBarVM.runner,
-                overnightScheduler: menuBarVM.overnightScheduler
+                agentScheduler: menuBarVM.agentScheduler
             )
             .tabItem { Label("Dashboard", systemImage: "square.grid.2x2") }
 
@@ -40,7 +40,7 @@ struct MainWindowView: View {
                 viewModel: WorkGraphViewModel(
                     modelContext: modelContext,
                     workGraphService: menuBarVM.workGraphService,
-                    overnightScheduler: menuBarVM.overnightScheduler,
+                    agentScheduler: menuBarVM.agentScheduler,
                     workbenchManager: menuBarVM.workbenchManager
                 )
             )

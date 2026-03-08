@@ -8,7 +8,7 @@ struct DashboardView: View {
     @Bindable var projectsVM: ProjectsViewModel
     let planner: PlannerService
     let runner: RunnerService
-    var overnightScheduler: OvernightScheduler?
+    var agentScheduler: AgentScheduler?
 
     @State private var showingEditor = false
     @Environment(\.openWindow) private var openWindow
@@ -157,7 +157,7 @@ struct DashboardView: View {
                 Label("Open Project", systemImage: "pencil")
             }
 
-            if let scheduler = overnightScheduler {
+            if let scheduler = agentScheduler {
                 Divider()
 
                 Menu("Run Tonight") {

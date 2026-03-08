@@ -3,7 +3,7 @@ import SwiftUI
 /// Settings component for the overnight batch scheduler.
 /// Embedded as an EditorSection in WorkGraphView.
 struct OvernightSettingsView: View {
-    @Bindable var scheduler: OvernightScheduler
+    @Bindable var scheduler: AgentScheduler
 
     var body: some View {
         EditorSection("Overnight Execution") {

@@ -1,7 +1,7 @@
 import SwiftUI
 
 struct GeneralSettingsPane: View {
-    var scheduler: OvernightScheduler?
+    var scheduler: AgentScheduler?
 
     var body: some View {
         Form {

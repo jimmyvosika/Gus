@@ -455,7 +455,7 @@ struct ProjectTasksView: View {
         }
     }
 
-    /// Post a notification to queue a task for tonight (OvernightScheduler observes this).
+    /// Post a notification to queue a task for tonight (AgentScheduler observes this).
     private func postQueueRequest(task: ProjectTask, executionType: String, outputFormat: OutputFormat = .markdown, provider: LLMProvider = .claudeCode, notes: String = "") {
         NotificationCenter.default.post(
             name: .queueTaskForTonightRequested,

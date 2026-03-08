@@ -778,7 +778,7 @@ struct WorkGraphView: View {
     private var tonightQueueSection: some View {
         let entries = viewModel.tonightQueue
         return Group {
-            if !entries.isEmpty || viewModel.overnightScheduler != nil {
+            if !entries.isEmpty || viewModel.agentScheduler != nil {
                 EditorSection("Tonight's Queue") {
                     if entries.isEmpty {
                         HStack {

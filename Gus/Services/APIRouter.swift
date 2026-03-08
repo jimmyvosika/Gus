@@ -7,7 +7,7 @@ struct APIRouter {
     let modelContext: ModelContext
     var workbenchManager: WorkbenchManager?
     var workGraphService: WorkGraphService?
-    var overnightScheduler: OvernightScheduler?
+    var agentScheduler: AgentScheduler?
 
     init(modelContext: ModelContext, workbenchManager: WorkbenchManager? = nil, workGraphService: WorkGraphService? = nil) {
         self.modelContext = modelContext
@@ -766,7 +766,7 @@ struct APIRouter {
     // MARK: - Overnight Batch
 
     private func handleBatchStart() -> String {
-        guard let scheduler = overnightScheduler else {
+        guard let scheduler = agentScheduler else {
             return httpResponse(status: 500, body: #"{"error":"Overnight scheduler not available"}"#)
         }
         guard scheduler.batchState != .running else {
@@ -788,7 +788,7 @@ struct APIRouter {
     }
 
     private func handleBatchStatus() -> String {
-        guard let scheduler = overnightScheduler else {
+        guard let scheduler = agentScheduler else {
             return httpResponse(status: 500, body: #"{"error":"Overnight scheduler not available"}"#)
         }
 
@@ -816,7 +816,7 @@ struct APIRouter {
     }
 
     private func handleBatchReview() -> String {
-        guard let scheduler = overnightScheduler else {
+        guard let scheduler = agentScheduler else {
             return httpResponse(status: 500, body: #"{"error":"Overnight scheduler not available"}"#)
         }
 
@@ -825,7 +825,7 @@ struct APIRouter {
     }
 
     private func handleBatchHistory(query: [String: String]) -> String {
-        guard let scheduler = overnightScheduler else {
+        guard let scheduler = agentScheduler else {
             return httpResponse(status: 500, body: #"{"error":"Overnight scheduler not available"}"#)
         }
 
@@ -857,7 +857,7 @@ struct APIRouter {
     // MARK: - Tonight's Queue
 
     private func handleQueueAdd(body: Data?) -> String {
-        guard let scheduler = overnightScheduler else {
+        guard let scheduler = agentScheduler else {
             return httpResponse(status: 500, body: #"{"error":"Overnight scheduler not available"}"#)
         }
         guard let body,
@@ -902,7 +902,7 @@ struct APIRouter {
     }
 
     private func handleQueueList() -> String {
-        guard let scheduler = overnightScheduler else {
+        guard let scheduler = agentScheduler else {
             return httpResponse(status: 500, body: #"{"error":"Overnight scheduler not available"}"#)
         }
 
@@ -938,7 +938,7 @@ struct APIRouter {
     }
 
     private func handleQueueRemove(body: Data?) -> String {
-        guard let scheduler = overnightScheduler else {
+        guard let scheduler = agentScheduler else {
             return httpResponse(status: 500, body: #"{"error":"Overnight scheduler not available"}"#)
         }
         guard let body,
@@ -953,7 +953,7 @@ struct APIRouter {
     }
 
     private func handleQueueClear() -> String {
-        guard let scheduler = overnightScheduler else {
+        guard let scheduler = agentScheduler else {
             return httpResponse(status: 500, body: #"{"error":"Overnight scheduler not available"}"#)
         }
 
