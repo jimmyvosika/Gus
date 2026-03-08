@@ -531,6 +531,20 @@ final class MenuBarViewModel {
         )
     }
 
+    /// Number of active agent pipelines currently running
+    var activePipelineCount: Int {
+        agentScheduler.activePipelines.count
+    }
+
+    /// Summary of active pipeline phases (e.g., "2 investigating, 1 executing")
+    var activePipelineSummary: String? {
+        let pipelines = agentScheduler.activePipelines
+        guard !pipelines.isEmpty else { return nil }
+        let phases = pipelines.values.map { $0.phase.rawValue }
+        let counts = Dictionary(grouping: phases) { $0 }.mapValues { $0.count }
+        return counts.map { "\($0.value) \($0.key)" }.joined(separator: ", ")
+    }
+
     /// Whether a per-task timer is currently running (for menu bar dropdown)
     var isTaskTimerRunning: Bool {
         taskTimingProjectName != nil

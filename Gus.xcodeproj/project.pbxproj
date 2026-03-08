@@ -38,6 +38,7 @@
 		4358D898BC064599F8069090 /* EditorComponents.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1094E82FEE7A13E001B8D74 /* EditorComponents.swift */; };
 		478E17F9844A317348379117 /* Session.swift in Sources */ = {isa = PBXBuildFile; fileRef = 386AA1ADE34F498054C20A1B /* Session.swift */; };
 		4C6D510CDFBEBE1CEC911EB1 /* AppActivation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4CC26A4213C4AEBA5715E38E /* AppActivation.swift */; };
+		4D9654A8EBA8D3023689CDE0 /* AgentIntegrationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8A000CE3CC6BA4DD37225AD2 /* AgentIntegrationTests.swift */; };
 		4DEEAE6DB98201C9FB358C76 /* AgentChatView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 13FC9D39D281C7AFCA99AB43 /* AgentChatView.swift */; };
 		50C49C421DA334D0575C440A /* BucketServiceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E93B7813CA0A22053374A5F5 /* BucketServiceTests.swift */; };
 		555A16342BFAF0DEC3933787 /* ProjectTasksViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = B3A4283EE26BE2EA7EAEF6AF /* ProjectTasksViewModel.swift */; };
@@ -192,6 +193,7 @@
 		85FC89A056B10E4122852092 /* SeedDataService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SeedDataService.swift; sourceTree = "<group>"; };
 		88D338F5B96996D9B6D9AB2A /* RunnerService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RunnerService.swift; sourceTree = "<group>"; };
 		897D2B918FD80563C5A24DA2 /* NudgeService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NudgeService.swift; sourceTree = "<group>"; };
+		8A000CE3CC6BA4DD37225AD2 /* AgentIntegrationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentIntegrationTests.swift; sourceTree = "<group>"; };
 		8A7FF124A4ECAC778F6026A4 /* WhatsAppSettingsPane.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WhatsAppSettingsPane.swift; sourceTree = "<group>"; };
 		8C36D47F47174E2748BB4D96 /* FloatingWidgetView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FloatingWidgetView.swift; sourceTree = "<group>"; };
 		8E327FD84BDEC02FA1CC2F6A /* ProjectTask.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProjectTask.swift; sourceTree = "<group>"; };
@@ -312,6 +314,7 @@
 		88CFC5654464ECC44FEF37C8 /* GusTests */ = {
 			isa = PBXGroup;
 			children = (
+				8A000CE3CC6BA4DD37225AD2 /* AgentIntegrationTests.swift */,
 				A6E0CD8661F9A6900C2244B1 /* AgentPipelineTests.swift */,
 				37BA0B33B2A88375A0CD8607 /* AgentSchedulerTests.swift */,
 				6E5208E251914AA69681704C /* AutopilotViewModelTests.swift */,
@@ -564,6 +567,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				4D9654A8EBA8D3023689CDE0 /* AgentIntegrationTests.swift in Sources */,
 				6806408DE939C5F1C093AFEA /* AgentPipelineTests.swift in Sources */,
 				70C99CFED8685AAC259536EC /* AgentSchedulerTests.swift in Sources */,
 				78C73E2F3A273EC2C6C3D304 /* AutopilotViewModelTests.swift in Sources */,

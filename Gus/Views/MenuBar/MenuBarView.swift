@@ -57,6 +57,25 @@ struct MenuBarView: View {
                 Divider()
             }
 
+            // Active agent pipelines
+            if viewModel.activePipelineCount > 0 {
+                HStack {
+                    Image(systemName: "cpu")
+                        .foregroundStyle(.blue)
+                    Text("\(viewModel.activePipelineCount) agent\(viewModel.activePipelineCount == 1 ? "" : "s") running")
+                        .font(.caption)
+                    Spacer()
+                    if let summary = viewModel.activePipelineSummary {
+                        Text(summary)
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 4)
+                Divider()
+            }
+
             // Controls
             if viewModel.runner.state.isRunning || viewModel.runner.state.isPaused {
                 controlsSection
