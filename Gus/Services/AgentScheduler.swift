@@ -105,6 +105,9 @@ final class AgentScheduler: @unchecked Sendable {
         if isEnabled && powerScheduler.wakeEnabled {
             powerScheduler.scheduleNextWake(startHour: startHour)
         }
+
+        // Recover any agent pipelines that were interrupted by app quit/crash
+        recoverInterruptedPipelines()
     }
 
     deinit {
@@ -1043,6 +1046,76 @@ final class AgentScheduler: @unchecked Sendable {
             powerScheduler.scheduleNextWake(startHour: startHour)
         } else if powerScheduler.nextScheduledWake != nil {
             powerScheduler.cancelWake()
+        }
+    }
+
+    // MARK: - Pipeline Crash Recovery
+
+    /// On app launch, recover agent pipelines that were interrupted mid-execution.
+    /// Resets running AgentSteps to pending and restarts pipelines for interrupted tasks.
+    func recoverInterruptedPipelines() {
+        // 1. Reset any AgentSteps that were "running" when the app crashed → pending (so they retry)
+        let runningRaw = AgentStepStatus.running.rawValue
+        let runningStepsDescriptor = FetchDescriptor<AgentStep>(
+            predicate: #Predicate { $0.statusRaw == runningRaw }
+        )
+        if let runningSteps = try? modelContext.fetch(runningStepsDescriptor), !runningSteps.isEmpty {
+            for step in runningSteps {
+                step.statusRaw = AgentStepStatus.pending.rawValue
+                step.errorMessage = "Interrupted by app restart — will retry"
+                step.startedAt = nil
+                step.attemptCount = 0
+            }
+            try? modelContext.save()
+            logger.info("Reset \(runningSteps.count) interrupted agent step(s) to pending")
+        }
+
+        // 2. Find AI tasks that were in-progress or investigating (with existing AgentStep records)
+        let aiOwner = TaskOwner.ai.rawValue
+        let inProgress = TaskProgress.inProgress.rawValue
+        let investigating = TaskProgress.investigating.rawValue
+        let taskDescriptor = FetchDescriptor<ProjectTask>(
+            predicate: #Predicate {
+                $0.ownerRaw == aiOwner && ($0.progressRaw == inProgress || $0.progressRaw == investigating)
+            }
+        )
+        guard let interruptedTasks = try? modelContext.fetch(taskDescriptor), !interruptedTasks.isEmpty else {
+            return
+        }
+
+        for task in interruptedTasks {
+            let tid = task.id
+            // Check if this task has AgentStep records (meaning a pipeline was active)
+            let stepDescriptor = FetchDescriptor<AgentStep>(
+                predicate: #Predicate { $0.taskID == tid }
+            )
+            guard let steps = try? modelContext.fetch(stepDescriptor), !steps.isEmpty else {
+                continue // No steps = no pipeline was active for this task
+            }
+
+            // Find the last completed step number
+            let completedRaw = AgentStepStatus.completed.rawValue
+            let completedDescriptor = FetchDescriptor<AgentStep>(
+                predicate: #Predicate { $0.taskID == tid && $0.statusRaw == completedRaw },
+                sortBy: [SortDescriptor(\AgentStep.stepNumber, order: .reverse)]
+            )
+            let lastCompletedStep = try? modelContext.fetch(completedDescriptor).first
+
+            // Post a recovery status message
+            let resumeMessage: String
+            if let lastStep = lastCompletedStep {
+                resumeMessage = "I was interrupted. Resuming from step \(lastStep.stepNumber + 1)."
+            } else {
+                resumeMessage = "I was interrupted. Restarting."
+            }
+
+            let msg = TaskMessage(taskID: tid, content: resumeMessage, sender: .ai, messageType: .status)
+            modelContext.insert(msg)
+            try? modelContext.save()
+
+            // Restart the pipeline
+            startAgentPipeline(for: tid)
+            logger.info("Recovered interrupted pipeline for task \(tid): \(resumeMessage)")
         }
     }
 
