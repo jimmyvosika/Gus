@@ -4,6 +4,7 @@ import AppKit
 
 struct ProjectTasksView: View {
     @Bindable var viewModel: ProjectTasksViewModel
+    @Environment(\.openWindow) private var openWindow
     @State private var newTaskTitle: String = ""
     @State private var newTaskIsRecurring: Bool = false
     @State private var newTaskEstimatedMinutes: Int = 0
@@ -352,6 +353,17 @@ struct ProjectTasksView: View {
                         .buttonStyle(.borderless)
                         .help("Start timing this task")
                     }
+                }
+
+                // Open Chat button (only for AI-owned tasks)
+                if task.owner == .ai && !task.isCompleted {
+                    Button(action: { openChatForTask(task) }) {
+                        Image(systemName: "bubble.left.and.bubble.right")
+                            .foregroundStyle(Color(hex: viewModel.project.colorHex))
+                            .font(.caption)
+                    }
+                    .buttonStyle(.borderless)
+                    .help("Open agent chat")
                 }
 
                 // Action buttons for incomplete tasks
@@ -924,6 +936,18 @@ struct ProjectTasksView: View {
         }
         .padding(24)
         .frame(width: 380)
+    }
+
+    // MARK: - Chat
+
+    private func openChatForTask(_ task: ProjectTask) {
+        openWindow(id: "main")
+        AppActivation.showInDock()
+        NotificationCenter.default.post(
+            name: .openAgentChat,
+            object: nil,
+            userInfo: ["taskID": task.id]
+        )
     }
 
     // MARK: - Helpers

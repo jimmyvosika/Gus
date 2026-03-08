@@ -386,7 +386,19 @@ struct MenuBarView: View {
                 openWindow(id: "main")
                 AppActivation.bringAllWindowsToFront()
             }) {
-                Label("Dashboard", systemImage: "macwindow")
+                HStack {
+                    Label("Dashboard", systemImage: "macwindow")
+                    Spacer()
+                    let pendingCount = viewModel.pendingAgentQuestionCount
+                    if pendingCount > 0 {
+                        Text("\(pendingCount)")
+                            .font(.caption2.bold())
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(.red, in: Capsule())
+                    }
+                }
             }
             .buttonStyle(MenuRowButtonStyle())
 

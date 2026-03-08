@@ -6,6 +6,7 @@ extension Notification.Name {
     static let taskTimerDidChange = Notification.Name("TaskTimerDidChange")
     static let reminderFired = Notification.Name("ReminderFired")
     static let whatsAppReply = Notification.Name("WhatsAppReply")
+    static let openAgentChat = Notification.Name("openAgentChat")
 }
 
 @Observable

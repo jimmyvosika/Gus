@@ -504,6 +504,15 @@ final class MenuBarViewModel {
         return ProjectTasksViewModel.hasUrgentTasks(for: project, modelContext: modelContext)
     }
 
+    /// Count of pending agent questions awaiting human reply (for menu bar badge)
+    var pendingAgentQuestionCount: Int {
+        _ = taskDataVersion // trigger refresh
+        let descriptor = FetchDescriptor<TaskMessage>(
+            predicate: #Predicate { $0.awaitingReply == true }
+        )
+        return (try? modelContext.fetch(descriptor).count) ?? 0
+    }
+
     /// Whether any project has urgent tasks (for menu bar title indicator)
     var hasAnyUrgentTasks: Bool {
         _ = taskDataVersion
