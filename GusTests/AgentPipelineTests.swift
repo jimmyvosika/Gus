@@ -1,0 +1,40 @@
+import XCTest
+import SwiftData
+@testable import Gus
+
+final class AgentPipelineTests: XCTestCase {
+    func testPipelineStateTransitions() {
+        XCTAssertEqual(AgentPipeline.Phase.investigating.rawValue, "investigating")
+        XCTAssertEqual(AgentPipeline.Phase.decomposing.rawValue, "decomposing")
+        XCTAssertEqual(AgentPipeline.Phase.executing.rawValue, "executing")
+        XCTAssertEqual(AgentPipeline.Phase.delivering.rawValue, "delivering")
+        XCTAssertEqual(AgentPipeline.Phase.completed.rawValue, "completed")
+        XCTAssertEqual(AgentPipeline.Phase.paused.rawValue, "paused")
+        XCTAssertEqual(AgentPipeline.Phase.failed.rawValue, "failed")
+        XCTAssertEqual(AgentPipeline.Phase.awaitingHuman.rawValue, "awaiting_human")
+    }
+
+    func testCircuitBreakerTrips() {
+        let breaker = AgentPipeline.CircuitBreaker(maxFailures: 5, windowSize: 10, cooldownSeconds: 900)
+        for _ in 0..<6 { breaker.recordFailure() }
+        for _ in 0..<4 { breaker.recordSuccess() }
+        XCTAssertTrue(breaker.isTripped) // 6/10 > 50%
+    }
+
+    func testCircuitBreakerResets() {
+        let breaker = AgentPipeline.CircuitBreaker(maxFailures: 5, windowSize: 10, cooldownSeconds: 0)
+        for _ in 0..<6 { breaker.recordFailure() }
+        for _ in 0..<4 { breaker.recordSuccess() }
+        XCTAssertTrue(breaker.isTripped)
+        XCTAssertTrue(breaker.canProbe) // 0 cooldown = can probe immediately
+    }
+
+    func testCostGuardTrips() {
+        let guard_ = AgentPipeline.CostGuard(maxCentsPerTask: 500, maxDailyCents: 5000)
+        let taskID = UUID()
+        guard_.recordCost(taskID: taskID, cents: 400)
+        XCTAssertFalse(guard_.isTaskOverBudget(taskID: taskID, maxCents: 500))
+        guard_.recordCost(taskID: taskID, cents: 200)
+        XCTAssertTrue(guard_.isTaskOverBudget(taskID: taskID, maxCents: 500))
+    }
+}
