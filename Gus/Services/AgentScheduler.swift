@@ -159,7 +159,8 @@ final class AgentScheduler: @unchecked Sendable {
 
     private func tick() {
         guard isEnabled else {
-            // Even when overnight batch is disabled, check escalations and cleanup pipelines
+            // Even when overnight batch is disabled, pick up agent tasks and check escalations
+            pickUpAgentTasks()
             questionRouter?.checkEscalations()
             cleanupCompletedPipelines()
             return
@@ -180,9 +181,57 @@ final class AgentScheduler: @unchecked Sendable {
             break // completed/failed: wait for review before next run
         }
 
-        // Always check question escalations and pipeline cleanup on every tick
+        // Always pick up eligible AI tasks and check escalations
+        pickUpAgentTasks()
         questionRouter?.checkEscalations()
         cleanupCompletedPipelines()
+    }
+
+    // MARK: - Agent Task Auto-Pickup
+
+    /// Discover AI-owned tasks eligible for autonomous pipeline execution and start pipelines.
+    private func pickUpAgentTasks() {
+        let availableSlots = maxConcurrentSessions - activePipelines.count - activeBatchSessionIDs.count
+        guard availableSlots > 0 else { return }
+
+        // Query AI-owned tasks that are not completed and are fresh or in-progress
+        let aiOwner = TaskOwner.ai.rawValue
+        let freshRaw = TaskProgress.fresh.rawValue
+        let inProgressRaw = TaskProgress.inProgress.rawValue
+        let descriptor = FetchDescriptor<ProjectTask>(
+            predicate: #Predicate {
+                $0.ownerRaw == aiOwner && !$0.isCompleted &&
+                ($0.progressRaw == freshRaw || $0.progressRaw == inProgressRaw)
+            }
+        )
+        guard let candidates = try? modelContext.fetch(descriptor), !candidates.isEmpty else { return }
+
+        // Filter out tasks already in active pipelines
+        let activePipelineTaskIDs = Set(activePipelines.keys)
+        let eligible = candidates.filter { !activePipelineTaskIDs.contains($0.id) }
+        guard !eligible.isEmpty else { return }
+
+        // Score candidates with TaskScorer and sort descending
+        let scored: [(ProjectTask, Double)] = eligible.map { task in
+            let scorable = TaskScorer.ScorableTask(
+                taskID: task.id,
+                isUrgent: task.isUrgent,
+                createdAt: task.createdAt,
+                estimatedMinutes: task.estimatedMinutes,
+                projectPriorityBoost: task.project?.priorityBoost ?? 1.0,
+                resourceWeight: .lightweight, // default for pickup scoring
+                ownerRaw: task.ownerRaw,
+                progressRaw: task.progressRaw
+            )
+            return (task, TaskScorer.score(scorable))
+        }.sorted { $0.1 > $1.1 }
+
+        // Start pipelines for top N candidates within available slots
+        let toStart = scored.prefix(availableSlots)
+        for (task, _) in toStart {
+            startAgentPipeline(for: task.id)
+            logger.info("Auto-picked up AI task for pipeline: \(task.title) (\(task.id))")
+        }
     }
 
     // MARK: - Batch Lifecycle
