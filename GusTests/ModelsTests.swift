@@ -157,4 +157,32 @@ final class ModelsTests: XCTestCase {
         XCTAssertEqual(step.estimatedMinutes, 15)
         XCTAssertEqual(step.executionType, "cli")
     }
+
+    // MARK: - TaskMessage Tests
+
+    func testTaskMessageDefaults() {
+        let msg = TaskMessage(taskID: UUID(), content: "Hello")
+        XCTAssertEqual(msg.senderRaw, "ai")
+        XCTAssertEqual(msg.content, "Hello")
+        XCTAssertEqual(msg.messageTypeRaw, "text")
+        XCTAssertFalse(msg.isRead)
+        XCTAssertFalse(msg.awaitingReply)
+        XCTAssertNil(msg.stepID)
+        XCTAssertNil(msg.replyDeadline)
+    }
+
+    func testTaskMessageComputedProperties() {
+        let msg = TaskMessage(taskID: UUID(), content: "Q?", sender: .ai, messageType: .question)
+        XCTAssertEqual(msg.sender, .ai)
+        XCTAssertEqual(msg.messageType, .question)
+        XCTAssertEqual(msg.senderRaw, "ai")
+        XCTAssertEqual(msg.messageTypeRaw, "question")
+    }
+
+    func testTaskMessageArtifactPaths() {
+        let msg = TaskMessage(taskID: UUID(), content: "file")
+        msg.artifactPaths = ["/tmp/out.md", "/tmp/data.csv"]
+        XCTAssertEqual(msg.artifactPaths.count, 2)
+        XCTAssertEqual(msg.artifactPaths[0], "/tmp/out.md")
+    }
 }
