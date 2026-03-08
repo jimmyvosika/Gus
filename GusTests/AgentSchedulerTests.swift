@@ -485,6 +485,35 @@ final class AgentSchedulerTests: XCTestCase {
         XCTAssertNotEqual(decision.decision, "deny")
     }
 
+    // MARK: - Time-of-Day Gating Tests
+
+    func testTimeOfDayGating() {
+        let scheduler = AgentScheduler(modelContext: context, workbenchManager: WorkbenchManager(modelContext: context))
+
+        // Verify overnight window detection works as expected for gating logic
+        scheduler.startHour = 2
+        scheduler.endHour = 6
+
+        let cal = Calendar.current
+        var components = cal.dateComponents([.year, .month, .day], from: Date())
+
+        // 3 AM should be within overnight window (heavyweight tasks allowed)
+        components.hour = 3
+        XCTAssertTrue(scheduler.isWithinOvernightWindow(date: cal.date(from: components)!))
+
+        // 12 PM should NOT be within overnight window (heavyweight tasks deferred)
+        components.hour = 12
+        XCTAssertFalse(scheduler.isWithinOvernightWindow(date: cal.date(from: components)!))
+
+        // 1 AM should NOT be within overnight window (before start)
+        components.hour = 1
+        XCTAssertFalse(scheduler.isWithinOvernightWindow(date: cal.date(from: components)!))
+
+        // 5 AM should be within overnight window
+        components.hour = 5
+        XCTAssertTrue(scheduler.isWithinOvernightWindow(date: cal.date(from: components)!))
+    }
+
     // MARK: - Resource Weight Capacity Units
 
     func testResourceWeightCapacityUnits() {

@@ -215,6 +215,22 @@ final class AgentScheduler: @unchecked Sendable {
         return step.weight
     }
 
+    // MARK: - Time-of-Day Gating
+
+    /// During daytime, tasks with heavyweight pending steps are deferred to overnight.
+    private func isEligibleByTimeOfDay(task: ProjectTask) -> Bool {
+        if isWithinOvernightWindow() { return true }
+
+        let tid = task.id
+        let pendingRaw = AgentStepStatus.pending.rawValue
+        let heavyRaw = ResourceWeight.heavyweight.rawValue
+        let descriptor = FetchDescriptor<AgentStep>(predicate: #Predicate {
+            $0.taskID == tid && $0.statusRaw == pendingRaw && $0.resourceWeight == heavyRaw
+        })
+        let heavySteps = (try? modelContext.fetch(descriptor)) ?? []
+        return heavySteps.isEmpty
+    }
+
     // MARK: - Agent Task Auto-Pickup
 
     /// Discover AI-owned tasks eligible for autonomous pipeline execution and start pipelines.
@@ -234,9 +250,11 @@ final class AgentScheduler: @unchecked Sendable {
         )
         guard let candidates = try? modelContext.fetch(descriptor), !candidates.isEmpty else { return }
 
-        // Filter out tasks already in active pipelines
+        // Filter out tasks already in active pipelines and those ineligible by time of day
         let activePipelineTaskIDs = Set(activePipelines.keys)
-        let eligible = candidates.filter { !activePipelineTaskIDs.contains($0.id) }
+        let eligible = candidates.filter {
+            !activePipelineTaskIDs.contains($0.id) && isEligibleByTimeOfDay(task: $0)
+        }
         guard !eligible.isEmpty else { return }
 
         // Score candidates with TaskScorer and sort descending
