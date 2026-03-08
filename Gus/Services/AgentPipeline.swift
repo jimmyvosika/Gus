@@ -249,6 +249,136 @@ final class AgentPipeline: @unchecked Sendable {
 
     private func decompose() async {
         logger.info("Decomposing task \(self.taskID)")
+
+        // 1. Fetch task
+        let tid = taskID
+        let taskDescriptor = FetchDescriptor<ProjectTask>(
+            predicate: #Predicate { $0.id == tid }
+        )
+        guard let task = try? modelContext.fetch(taskDescriptor).first else {
+            logger.error("Task not found for decomposition: \(self.taskID)")
+            phase = .failed
+            postMessage(content: "Decomposition failed: task not found", type: .error)
+            return
+        }
+
+        // 2. Gather context from investigation messages
+        let msgDescriptor = FetchDescriptor<TaskMessage>(
+            predicate: #Predicate { $0.taskID == tid && $0.messageTypeRaw == "summary" },
+            sortBy: [SortDescriptor(\TaskMessage.createdAt, order: .reverse)]
+        )
+        let investigationContext = (try? modelContext.fetch(msgDescriptor).first?.content) ?? ""
+
+        // 3. Find an API key
+        let providerOrder: [(LLMProvider, KeychainHelper.Key)] = [
+            (.gemini, .geminiAPIKey),
+            (.openai, .openaiAPIKey),
+            (.grok, .grokAPIKey),
+        ]
+
+        var chosenProvider: LLMProvider?
+        var chosenAPIKey: String?
+        for (provider, keychainKey) in providerOrder {
+            if let key = KeychainHelper.load(key: keychainKey), !key.isEmpty {
+                chosenProvider = provider
+                chosenAPIKey = key
+                break
+            }
+        }
+
+        guard let provider = chosenProvider, let apiKey = chosenAPIKey else {
+            // Fallback: create a single default step
+            createFallbackStep(for: task)
+            return
+        }
+
+        // 4. Build decomposition prompt
+        let prompt = """
+        Break the following task into executable steps.
+        Return a JSON array with this exact format:
+        [{"title": "Step title", "instruction": "Detailed instruction for this step", "resourceWeight": "lightweight", "estimatedMinutes": 5, "executionType": "api"}]
+
+        Valid resourceWeight values: "lightweight", "moderate", "heavyweight"
+        Valid executionType values: "api", "cli"
+
+        Keep it practical — typically 2-6 steps. Each step should be independently executable.
+
+        Task: \(task.title)
+        Investigation context: \(investigationContext)
+        """
+
+        // 5. Call LLM
+        do {
+            let result = try await APIProviderExecutor.execute(
+                provider: provider,
+                prompt: prompt,
+                model: nil,
+                apiKey: apiKey,
+                outputPath: "",
+                outputFormat: .plain,
+                label: "decompose-\(tid.uuidString.prefix(8))"
+            )
+
+            guard result.exitCode == 0 else {
+                logger.warning("Decomposition LLM call returned non-zero exit")
+                createFallbackStep(for: task)
+                recordTokenUsage(provider: provider, usage: result.usage, label: "decompose")
+                return
+            }
+
+            // 6. Parse JSON steps
+            var steps: [AgentStep] = []
+
+            if let jsonData = result.output.data(using: .utf8),
+               let jsonArray = try? JSONSerialization.jsonObject(with: jsonData) as? [[String: Any]] {
+                for (index, stepDict) in jsonArray.enumerated() {
+                    let title = stepDict["title"] as? String ?? "Step \(index + 1)"
+                    let instruction = stepDict["instruction"] as? String ?? ""
+                    let weightRaw = stepDict["resourceWeight"] as? String ?? "lightweight"
+                    let weight = ResourceWeight(rawValue: weightRaw) ?? .lightweight
+                    let minutes = stepDict["estimatedMinutes"] as? Int ?? 5
+                    let execType = stepDict["executionType"] as? String ?? "api"
+
+                    let step = AgentStep(
+                        taskID: taskID,
+                        stepNumber: index + 1,
+                        title: title,
+                        instruction: instruction,
+                        resourceWeight: weight,
+                        estimatedMinutes: minutes,
+                        executionType: execType
+                    )
+                    modelContext.insert(step)
+                    steps.append(step)
+                }
+            }
+
+            // If parsing yielded no steps, create fallback
+            if steps.isEmpty {
+                createFallbackStep(for: task)
+            } else {
+                try? modelContext.save()
+
+                // 7. Post plan summary
+                let planLines = steps.enumerated().map { "\($0.offset + 1). \($0.element.title)" }
+                let planMessage = "Plan:\n" + planLines.joined(separator: "\n")
+                postMessage(content: planMessage, type: .status)
+            }
+
+            // 8. Set task progress
+            task.progressRaw = TaskProgress.inProgress.rawValue
+            try? modelContext.save()
+
+            // 9. Record token usage
+            recordTokenUsage(provider: provider, usage: result.usage, label: "decompose")
+
+        } catch {
+            logger.error("Decomposition LLM call failed: \(error.localizedDescription)")
+            postMessage(content: "Decomposition error: \(error.localizedDescription)", type: .error)
+            createFallbackStep(for: task)
+            task.progressRaw = TaskProgress.inProgress.rawValue
+            try? modelContext.save()
+        }
     }
 
     private func executeSteps() async {
