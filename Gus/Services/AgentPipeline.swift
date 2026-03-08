@@ -551,6 +551,60 @@ final class AgentPipeline: @unchecked Sendable {
 
     private func deliver() async {
         logger.info("Delivering task \(self.taskID)")
+
+        // 1. Fetch the task
+        let tid = taskID
+        let taskDescriptor = FetchDescriptor<ProjectTask>(
+            predicate: #Predicate { $0.id == tid }
+        )
+        let task = try? modelContext.fetch(taskDescriptor).first
+
+        // 2. Fetch all completed steps
+        let completedRaw = AgentStepStatus.completed.rawValue
+        let stepsDescriptor = FetchDescriptor<AgentStep>(
+            predicate: #Predicate { $0.taskID == tid && $0.statusRaw == completedRaw },
+            sortBy: [SortDescriptor(\AgentStep.stepNumber)]
+        )
+        let completedSteps = (try? modelContext.fetch(stepsDescriptor)) ?? []
+
+        // 3. Collect outputs and artifact paths
+        var allOutputs: [String] = []
+        var allArtifacts: [String] = []
+        for step in completedSteps {
+            if !step.output.isEmpty {
+                allOutputs.append("Step \(step.stepNumber) (\(step.title)): \(String(step.output.prefix(200)))")
+            }
+            allArtifacts.append(contentsOf: step.artifactPaths)
+        }
+
+        // 4. Build completion summary
+        let taskTitle = task?.title ?? "Unknown task"
+        let summaryParts = [
+            "Task complete! \(completedSteps.count) step(s) executed.",
+            "Summary:",
+        ] + allOutputs
+
+        let summaryContent = summaryParts.joined(separator: "\n")
+
+        // 5. Post summary message with artifacts
+        let msg = TaskMessage(taskID: taskID, content: summaryContent, sender: .ai, messageType: .summary)
+        if !allArtifacts.isEmpty {
+            msg.artifactPaths = allArtifacts
+        }
+        modelContext.insert(msg)
+        try? modelContext.save()
+
+        // 6. Set task to awaiting review
+        task?.progressRaw = TaskProgress.awaitingReview.rawValue
+        try? modelContext.save()
+
+        // 7. Send notification via questionRouter
+        let notifyContent = "Task '\(taskTitle)' is ready for review"
+        let notifyMsg = TaskMessage(taskID: taskID, content: notifyContent, sender: .ai, messageType: .status)
+        modelContext.insert(notifyMsg)
+        try? modelContext.save()
+
+        questionRouter.ask(taskID: taskID, messageID: notifyMsg.id, content: notifyContent)
     }
 
     // MARK: - Helpers
