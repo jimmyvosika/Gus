@@ -12,7 +12,9 @@ final class AgentScheduler: @unchecked Sendable {
     private let workbenchManager: WorkbenchManager
     private let policyEngine: PolicyEngine
     var whatsAppService: WhatsAppService?
+    var questionRouter: QuestionRouter?
     private(set) var powerScheduler = PowerScheduler()
+    private(set) var activePipelines: [UUID: AgentPipeline] = [:]
     private let logger = Logger(subsystem: "com.gus", category: "AgentScheduler")
 
     // MARK: - Configuration (persisted via UserDefaults)
@@ -153,7 +155,12 @@ final class AgentScheduler: @unchecked Sendable {
     // MARK: - Tick (called every 60s)
 
     private func tick() {
-        guard isEnabled else { return }
+        guard isEnabled else {
+            // Even when overnight batch is disabled, check escalations and cleanup pipelines
+            questionRouter?.checkEscalations()
+            cleanupCompletedPipelines()
+            return
+        }
 
         switch batchState {
         case .idle, .reviewed:
@@ -169,6 +176,10 @@ final class AgentScheduler: @unchecked Sendable {
         default:
             break // completed/failed: wait for review before next run
         }
+
+        // Always check question escalations and pipeline cleanup on every tick
+        questionRouter?.checkEscalations()
+        cleanupCompletedPipelines()
     }
 
     // MARK: - Batch Lifecycle
@@ -1032,6 +1043,37 @@ final class AgentScheduler: @unchecked Sendable {
             powerScheduler.scheduleNextWake(startHour: startHour)
         } else if powerScheduler.nextScheduledWake != nil {
             powerScheduler.cancelWake()
+        }
+    }
+
+    // MARK: - Agent Pipelines
+
+    /// Start an AgentPipeline for a given task and track it.
+    func startAgentPipeline(for taskID: UUID) {
+        guard let router = questionRouter else {
+            logger.warning("Cannot start pipeline — questionRouter not set")
+            return
+        }
+
+        let pipeline = AgentPipeline(taskID: taskID, modelContext: modelContext, questionRouter: router)
+        activePipelines[taskID] = pipeline
+
+        Task {
+            await pipeline.run()
+            await MainActor.run {
+                self.activePipelines.removeValue(forKey: taskID)
+            }
+        }
+
+        logger.info("Started agent pipeline for task \(taskID)")
+    }
+
+    /// Remove pipelines that have reached a terminal phase.
+    func cleanupCompletedPipelines() {
+        let terminalPhases: Set<AgentPipeline.Phase> = [.completed, .failed]
+        let toRemove = activePipelines.filter { terminalPhases.contains($0.value.phase) }
+        for key in toRemove.keys {
+            activePipelines.removeValue(forKey: key)
         }
     }
 

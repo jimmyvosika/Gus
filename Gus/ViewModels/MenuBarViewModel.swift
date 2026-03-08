@@ -16,6 +16,7 @@ final class MenuBarViewModel {
     let workbenchManager: WorkbenchManager
     let workGraphService: WorkGraphService
     let agentScheduler: AgentScheduler
+    let questionRouter: QuestionRouter
     private let modelContext: ModelContext
 
     /// Bumped when task data changes in another window, forcing re-evaluation of task queries
@@ -54,6 +55,9 @@ final class MenuBarViewModel {
         self.workGraphService = workGraphService ?? WorkGraphService(modelContext: modelContext)
         self.agentScheduler = AgentScheduler(modelContext: modelContext, workbenchManager: wb)
         self.agentScheduler.whatsAppService = self.whatsAppService
+        self.questionRouter = QuestionRouter()
+        self.questionRouter.whatsAppService = self.whatsAppService
+        self.agentScheduler.questionRouter = self.questionRouter
 
         // Wire work graph into planner for urgency boost
         planner.workGraphService = self.workGraphService
