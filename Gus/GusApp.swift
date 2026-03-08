@@ -182,6 +182,7 @@ struct GusApp: App {
                 agentScheduler: menuBarViewModel?.agentScheduler,
                 whatsAppService: menuBarViewModel?.whatsAppService
             )
+            .modelContainer(container)
         }
     }
 }

@@ -4,6 +4,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
     case general = "General"
     case aiProviders = "AI Providers"
     case whatsApp = "WhatsApp"
+    case secrets = "Secrets"
 
     var id: String { rawValue }
 
@@ -12,6 +13,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
         case .general: "gear"
         case .aiProviders: "brain.head.profile"
         case .whatsApp: "message.fill"
+        case .secrets: "key.fill"
         }
     }
 }
@@ -44,6 +46,8 @@ struct SettingsView: View {
                     AIProvidersSettingsPane()
                 case .whatsApp:
                     WhatsAppSettingsPane(whatsAppService: whatsAppService)
+                case .secrets:
+                    SecretsSettingsPane()
                 }
             }
             .navigationSplitViewColumnWidth(min: 420, ideal: 450, max: 500)
