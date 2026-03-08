@@ -1,0 +1,280 @@
+import SwiftUI
+import SwiftData
+import AppKit
+
+struct DashboardView: View {
+    let modelContext: ModelContext
+    @Bindable var weekVM: WeekViewModel
+    @Bindable var projectsVM: ProjectsViewModel
+    let planner: PlannerService
+    let runner: RunnerService
+    var overnightScheduler: OvernightScheduler?
+
+    @State private var showingEditor = false
+    @Environment(\.openWindow) private var openWindow
+
+    private let cardColumns = [
+        GridItem(.adaptive(minimum: 170, maximum: 260), spacing: 12)
+    ]
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                // Header
+                HStack {
+                    Text("Projects")
+                        .font(.headline)
+                    Spacer()
+                    Button {
+                        showingEditor = true
+                    } label: {
+                        Image(systemName: "plus.circle.fill")
+                            .font(.title3)
+                    }
+                    .buttonStyle(.borderless)
+                    .help("Add Project")
+                }
+                .padding(.horizontal, 16)
+                .padding(.top, 12)
+
+                // Cards grid
+                LazyVGrid(columns: cardColumns, spacing: 12) {
+                    ForEach(projectsVM.projects.filter(\.isActive), id: \.id) { project in
+                        projectCard(project)
+                    }
+                }
+                .padding(.horizontal, 16)
+
+                // Inactive projects (collapsed)
+                let inactive = projectsVM.projects.filter { !$0.isActive }
+                if !inactive.isEmpty {
+                    DisclosureGroup("Inactive") {
+                        LazyVGrid(columns: cardColumns, spacing: 12) {
+                            ForEach(inactive, id: \.id) { project in
+                                projectCard(project)
+                                    .opacity(0.5)
+                            }
+                        }
+                    }
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 16)
+                }
+
+                Divider()
+                    .padding(.horizontal, 16)
+
+                // 7-Day Plan
+                weekPlanSection
+            }
+            .padding(.bottom, 12)
+        }
+        .onAppear {
+            projectsVM.refresh()
+            weekVM.refresh()
+            planner.refresh()
+        }
+        .sheet(isPresented: $showingEditor) {
+            ProjectEditorView(viewModel: projectsVM)
+        }
+    }
+
+    // MARK: - Project Card
+
+    private func projectCard(_ project: Project) -> some View {
+        let progress = weekVM.projects.first { $0.id == project.id }
+        let done = progress?.doneMinutes ?? 0
+        let goal = progress?.goalMinutes ?? project.weeklyGoalMinutes
+        let fraction = goal > 0 ? min(1.0, Double(done) / Double(goal)) : 0
+        let hasProgress = done > 0 || goal > 0
+
+        return ZStack(alignment: .topTrailing) {
+            VStack(alignment: .leading, spacing: 8) {
+                // Icon + Name
+                HStack(spacing: 8) {
+                    ProjectIconView(project: project, size: 24)
+                    Text(project.name)
+                        .font(.subheadline.weight(.medium))
+                        .lineLimit(1)
+                }
+
+                if hasProgress {
+                    Spacer(minLength: 0)
+
+                    // Progress text
+                    Text(TimeFormatting.goalProgress(doneMinutes: done, goalMinutes: goal))
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.secondary)
+
+                    // Progress bar
+                    GeometryReader { geo in
+                        ZStack(alignment: .leading) {
+                            RoundedRectangle(cornerRadius: 3)
+                                .fill(Color(hex: project.colorHex).opacity(0.2))
+                            RoundedRectangle(cornerRadius: 3)
+                                .fill(Color(hex: project.colorHex))
+                                .frame(width: geo.size.width * fraction)
+                        }
+                    }
+                    .frame(height: 6)
+                }
+            }
+            .padding(12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(minHeight: hasProgress ? 90 : 50)
+            .background(
+                RoundedRectangle(cornerRadius: 10)
+                    .fill(Color(hex: project.colorHex).opacity(0.08))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 10)
+                    .strokeBorder(Color(hex: project.colorHex).opacity(0.2), lineWidth: 1)
+            )
+
+            // Edit button — top right corner
+            Button {
+                openWindow(id: "tasks", value: project.id)
+                AppActivation.showInDock()
+            } label: {
+                Image(systemName: "pencil")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .frame(width: 22, height: 22)
+                    .background(
+                        Circle()
+                            .fill(.ultraThinMaterial)
+                    )
+            }
+            .buttonStyle(.borderless)
+            .padding(6)
+            .help("Edit project")
+        }
+        .contextMenu {
+            Button {
+                openWindow(id: "tasks", value: project.id)
+                AppActivation.showInDock()
+            } label: {
+                Label("Open Project", systemImage: "pencil")
+            }
+
+            if let scheduler = overnightScheduler {
+                Divider()
+
+                Menu("Run Tonight") {
+                    Button {
+                        scheduler.queueProjectForTonight(projectID: project.id, executionType: .agent)
+                        NotificationCenter.default.post(name: .tonightQueueDidChange, object: nil)
+                    } label: {
+                        Label("Claude Code", systemImage: "sparkle")
+                    }
+
+                    Button {
+                        scheduler.queueProjectForTonight(projectID: project.id, executionType: .shell)
+                        NotificationCenter.default.post(name: .tonightQueueDidChange, object: nil)
+                    } label: {
+                        Label("Shell Command", systemImage: "terminal")
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: - 7-Day Plan
+
+    private var weekPlanSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("7-Day Plan")
+                .font(.headline)
+                .padding(.horizontal, 16)
+                .padding(.top, 8)
+
+            HStack(alignment: .top, spacing: 6) {
+                ForEach(planner.weekPlan) { day in
+                    dayColumn(day)
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.bottom, 8)
+        }
+    }
+
+    private func dayColumn(_ day: DayPlan) -> some View {
+        VStack(spacing: 4) {
+            Text(day.dayLabel)
+                .font(.caption.weight(day.isToday ? .bold : .regular))
+                .foregroundStyle(day.isToday ? .primary : .secondary)
+
+            if day.blocks.isEmpty {
+                RoundedRectangle(cornerRadius: 4)
+                    .fill(Color.secondary.opacity(0.1))
+                    .frame(height: 30)
+                    .overlay(
+                        Text("--")
+                            .font(.caption2)
+                            .foregroundStyle(.quaternary)
+                    )
+            } else {
+                ForEach(day.blocks) { block in
+                    blockCell(block, dayOffset: day.dayOffset)
+                        .draggable(block.projectID.uuidString)
+                }
+            }
+
+            let totalMin = day.blocks.reduce(0) { $0 + $1.durationMinutes }
+            if totalMin > 0 {
+                Text(TimeFormatting.duration(minutes: totalMin))
+                    .font(.system(.caption2, design: .monospaced))
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .dropDestination(for: String.self) { items, _ in
+            guard let droppedIDString = items.first,
+                  let droppedID = UUID(uuidString: droppedIDString) else { return false }
+
+            // Build new ordering: move dropped block to end (or reorder within)
+            var currentIDs = day.blocks.map(\.projectID)
+            currentIDs.removeAll { $0 == droppedID }
+            currentIDs.append(droppedID)
+            planner.reorderBlocks(dayOffset: day.dayOffset, projectIDs: currentIDs)
+            return true
+        }
+    }
+
+    private func blockCell(_ block: PlannedBlock, dayOffset: Int) -> some View {
+        let height = max(24, CGFloat(block.durationMinutes) / 60.0 * 50.0)
+        return ZStack(alignment: .topTrailing) {
+            VStack(spacing: 1) {
+                Text(block.projectName)
+                    .font(.system(size: 9, weight: .medium))
+                    .lineLimit(1)
+                Text("\(block.durationMinutes)m")
+                    .font(.system(size: 8, design: .monospaced))
+                    .foregroundStyle(.white.opacity(0.8))
+            }
+            .frame(maxWidth: .infinity)
+            .frame(height: height)
+            .background(
+                RoundedRectangle(cornerRadius: 4)
+                    .fill(Color(hex: block.projectColorHex))
+            )
+            .foregroundStyle(.white)
+
+            // X button to skip this block
+            Button(action: {
+                planner.skipBlock(dayOffset: dayOffset, projectID: block.projectID)
+            }) {
+                Image(systemName: "xmark")
+                    .font(.system(size: 7, weight: .bold))
+                    .foregroundStyle(.white.opacity(0.8))
+                    .frame(width: 14, height: 14)
+                    .background(
+                        Circle()
+                            .fill(Color.black.opacity(0.3))
+                    )
+            }
+            .buttonStyle(.borderless)
+            .offset(x: 2, y: -2)
+        }
+    }
+}

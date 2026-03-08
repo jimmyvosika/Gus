@@ -1,0 +1,234 @@
+#!/bin/zsh
+#
+# shyftblox-ctl — Bridge script for agent hooks (Claude Code, Desktop Commander, etc.)
+#
+# Reads tool call JSON from stdin, POSTs to ShyftBlox's local API, returns decision JSON.
+# Designed for use as a Claude Code PreToolUse hook.
+#
+# FAIL-OPEN: If ShyftBlox isn't running or times out, the hook approves
+# to never block the user's workflow.
+#
+# Usage:
+#   echo '{"agent":"claude-code","tool":"Write","arguments":{"file_path":"foo.swift"}}' | shyftblox-ctl policy evaluate
+#
+# Install: cp scripts/shyftblox-ctl ~/.local/bin/ && chmod +x ~/.local/bin/shyftblox-ctl
+#
+
+set -euo pipefail
+
+SHYFTBLOX_DIR="$HOME/.shyftblox"
+TOKEN_FILE="$SHYFTBLOX_DIR/api-token"
+PORT_FILE="$SHYFTBLOX_DIR/api-port"
+DEFAULT_PORT=19820
+MAX_TIMEOUT=8
+
+# Read the API token
+TOKEN=""
+if [[ -f "$TOKEN_FILE" ]]; then
+    TOKEN=$(cat "$TOKEN_FILE" 2>/dev/null)
+fi
+
+# If no token, ShyftBlox hasn't been set up — fail open
+if [[ -z "$TOKEN" ]]; then
+    echo '{"decision":"approve","reason":"no-token"}'
+    exit 0
+fi
+
+# Read the port (or use default)
+PORT=$DEFAULT_PORT
+if [[ -f "$PORT_FILE" ]]; then
+    PORT=$(cat "$PORT_FILE" 2>/dev/null)
+    if [[ -z "$PORT" ]]; then
+        PORT=$DEFAULT_PORT
+    fi
+fi
+
+# Determine the subcommand
+SUBCMD="${1:-}"
+ACTION="${2:-}"
+
+case "$SUBCMD" in
+    policy)
+        case "$ACTION" in
+            evaluate)
+                # Read tool call JSON from stdin
+                INPUT=$(cat)
+
+                # POST to ShyftBlox API
+                RESPONSE=$(curl -s --max-time "$MAX_TIMEOUT" \
+                    -H "Authorization: Bearer $TOKEN" \
+                    -H "Content-Type: application/json" \
+                    -d "$INPUT" \
+                    "http://127.0.0.1:$PORT/v1/policy/evaluate" 2>/dev/null) || true
+
+                if [[ -z "$RESPONSE" ]]; then
+                    # ShyftBlox not running or timed out — fail open
+                    echo '{"decision":"approve","reason":"timeout"}'
+                    exit 0
+                fi
+
+                echo "$RESPONSE"
+                ;;
+            *)
+                echo '{"error":"Unknown policy action. Use: evaluate"}'
+                exit 1
+                ;;
+        esac
+        ;;
+
+    status)
+        RESPONSE=$(curl -s --max-time 3 \
+            -H "Authorization: Bearer $TOKEN" \
+            "http://127.0.0.1:$PORT/v1/status" 2>/dev/null) || true
+
+        if [[ -z "$RESPONSE" ]]; then
+            echo '{"status":"offline"}'
+        else
+            echo "$RESPONSE"
+        fi
+        ;;
+
+    audit)
+        LIMIT="${ACTION:-50}"
+        RESPONSE=$(curl -s --max-time 5 \
+            -H "Authorization: Bearer $TOKEN" \
+            "http://127.0.0.1:$PORT/v1/audit/log?limit=$LIMIT" 2>/dev/null) || true
+
+        if [[ -z "$RESPONSE" ]]; then
+            echo '{"error":"ShyftBlox offline"}'
+        else
+            echo "$RESPONSE"
+        fi
+        ;;
+
+    batch)
+        case "$ACTION" in
+            queue)
+                QUEUE_ACTION="${3:-}"
+                case "$QUEUE_ACTION" in
+                    add)
+                        # Parse flags: --label "..." --command "..." [--type agent] [--cwd /path]
+                        shift 3  # skip "batch queue add"
+                        LABEL=""
+                        COMMAND=""
+                        EXEC_TYPE="shell"
+                        CWD=""
+                        while [[ $# -gt 0 ]]; do
+                            case "$1" in
+                                --label) LABEL="$2"; shift 2 ;;
+                                --command) COMMAND="$2"; shift 2 ;;
+                                --type) EXEC_TYPE="$2"; shift 2 ;;
+                                --cwd) CWD="$2"; shift 2 ;;
+                                *) shift ;;
+                            esac
+                        done
+
+                        if [[ -z "$COMMAND" ]]; then
+                            echo '{"error":"--command is required"}'
+                            exit 1
+                        fi
+
+                        BODY=$(printf '{"label":"%s","command":"%s","execution_type":"%s","cwd":"%s"}' \
+                            "$LABEL" "$COMMAND" "$EXEC_TYPE" "$CWD")
+
+                        RESPONSE=$(curl -s --max-time 5 \
+                            -H "Authorization: Bearer $TOKEN" \
+                            -H "Content-Type: application/json" \
+                            -d "$BODY" \
+                            "http://127.0.0.1:$PORT/v1/batch/queue/add" 2>/dev/null) || true
+
+                        if [[ -z "$RESPONSE" ]]; then
+                            echo '{"error":"ShyftBlox offline"}'
+                        else
+                            echo "$RESPONSE"
+                        fi
+                        ;;
+                    list)
+                        RESPONSE=$(curl -s --max-time 5 \
+                            -H "Authorization: Bearer $TOKEN" \
+                            "http://127.0.0.1:$PORT/v1/batch/queue" 2>/dev/null) || true
+
+                        if [[ -z "$RESPONSE" ]]; then
+                            echo '{"error":"ShyftBlox offline"}'
+                        else
+                            echo "$RESPONSE"
+                        fi
+                        ;;
+                    clear)
+                        RESPONSE=$(curl -s --max-time 5 \
+                            -H "Authorization: Bearer $TOKEN" \
+                            -X DELETE \
+                            "http://127.0.0.1:$PORT/v1/batch/queue/clear" 2>/dev/null) || true
+
+                        if [[ -z "$RESPONSE" ]]; then
+                            echo '{"error":"ShyftBlox offline"}'
+                        else
+                            echo "$RESPONSE"
+                        fi
+                        ;;
+                    *)
+                        echo "Usage: shyftblox-ctl batch queue <add|list|clear>"
+                        echo ""
+                        echo "  add --command \"...\" [--label \"...\"] [--type shell|agent] [--cwd /path]"
+                        echo "  list       List tonight's queue"
+                        echo "  clear      Clear all queued entries"
+                        exit 1
+                        ;;
+                esac
+                ;;
+            start)
+                RESPONSE=$(curl -s --max-time 5 \
+                    -H "Authorization: Bearer $TOKEN" \
+                    -H "Content-Type: application/json" \
+                    -d '{}' \
+                    "http://127.0.0.1:$PORT/v1/batch/start" 2>/dev/null) || true
+
+                if [[ -z "$RESPONSE" ]]; then
+                    echo '{"error":"ShyftBlox offline"}'
+                else
+                    echo "$RESPONSE"
+                fi
+                ;;
+            status)
+                RESPONSE=$(curl -s --max-time 5 \
+                    -H "Authorization: Bearer $TOKEN" \
+                    "http://127.0.0.1:$PORT/v1/batch/status" 2>/dev/null) || true
+
+                if [[ -z "$RESPONSE" ]]; then
+                    echo '{"error":"ShyftBlox offline"}'
+                else
+                    echo "$RESPONSE"
+                fi
+                ;;
+            *)
+                echo "Usage: shyftblox-ctl batch <queue|start|status>"
+                echo ""
+                echo "  queue add|list|clear   Manage tonight's execution queue"
+                echo "  start                  Start overnight batch now"
+                echo "  status                 Show batch status"
+                exit 1
+                ;;
+        esac
+        ;;
+
+    *)
+        echo "Usage: shyftblox-ctl <command> [action]"
+        echo ""
+        echo "Commands:"
+        echo "  policy evaluate   Evaluate a tool call (reads JSON from stdin)"
+        echo "  status            Check if ShyftBlox API is running"
+        echo "  audit [limit]     Show recent audit log entries"
+        echo "  batch queue       Manage tonight's execution queue"
+        echo "  batch start       Start overnight batch now"
+        echo "  batch status      Show batch status"
+        echo ""
+        echo "Examples:"
+        echo "  echo '{\"agent\":\"claude-code\",\"tool\":\"Read\"}' | shyftblox-ctl policy evaluate"
+        echo "  shyftblox-ctl status"
+        echo "  shyftblox-ctl audit 20"
+        echo "  shyftblox-ctl batch queue add --command 'swift test' --label 'Run tests'"
+        echo "  shyftblox-ctl batch queue list"
+        echo "  shyftblox-ctl batch start"
+        exit 1
+        ;;
+esac
