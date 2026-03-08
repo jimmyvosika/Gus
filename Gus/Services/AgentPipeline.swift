@@ -177,7 +177,7 @@ final class AgentPipeline: @unchecked Sendable {
         }
 
         // 5. Build investigation prompt
-        let prompt = """
+        var prompt = """
         Analyze the following task and provide a brief investigation summary.
         Return your response as JSON with this exact format:
         {"summary": "A concise summary of what this task involves and how to approach it", "questions": ["question1", "question2"]}
@@ -188,6 +188,11 @@ final class AgentPipeline: @unchecked Sendable {
         Task title: \(task.title)
         Task notes: \(task.project?.name ?? "No project")
         """
+
+        if !task.agentNotes.isEmpty {
+            prompt += "\n\nUser instructions: \(task.agentNotes)"
+        }
+        prompt += "\n\nPreferred output format: \(task.agentOutputFormat.label)"
 
         // 6. Call LLM
         do {
@@ -293,7 +298,7 @@ final class AgentPipeline: @unchecked Sendable {
         }
 
         // 4. Build decomposition prompt
-        let prompt = """
+        var prompt = """
         Break the following task into executable steps.
         Return a JSON array with this exact format:
         [{"title": "Step title", "instruction": "Detailed instruction for this step", "resourceWeight": "lightweight", "estimatedMinutes": 5, "executionType": "api"}]
@@ -306,6 +311,11 @@ final class AgentPipeline: @unchecked Sendable {
         Task: \(task.title)
         Investigation context: \(investigationContext)
         """
+
+        if !task.agentNotes.isEmpty {
+            prompt += "\n\nUser instructions: \(task.agentNotes)"
+        }
+        prompt += "\n\nPreferred output format: \(task.agentOutputFormat.label)"
 
         // 5. Call LLM
         do {

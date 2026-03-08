@@ -37,4 +37,30 @@ final class AgentPipelineTests: XCTestCase {
         guard_.recordCost(taskID: taskID, cents: 200)
         XCTAssertTrue(guard_.isTaskOverBudget(taskID: taskID, maxCents: 500))
     }
-}
+
+    @MainActor
+    func testTaskHasAgentPreferences() throws {
+        let config = ModelConfiguration(isStoredInMemoryOnly: true)
+        let container = try ModelContainer(for: ProjectTask.self, Project.self, configurations: config)
+        let context = container.mainContext
+
+        let project = Project(name: "Test Project", colorHex: "#FF0000", weeklyGoalMinutes: 300)
+        context.insert(project)
+
+        let task = ProjectTask(title: "Write report", project: project)
+        task.agentNotes = "Keep it under 500 words"
+        task.agentOutputFormatRaw = "pdf"
+        context.insert(task)
+        try context.save()
+
+        // Verify round-trip
+        XCTAssertEqual(task.agentNotes, "Keep it under 500 words")
+        XCTAssertEqual(task.agentOutputFormatRaw, "pdf")
+        XCTAssertEqual(task.agentOutputFormat, OutputFormat.pdf)
+        XCTAssertEqual(task.agentOutputFormat.label, "PDF")
+
+        // Verify computed setter
+        task.agentOutputFormat = OutputFormat.word
+        XCTAssertEqual(task.agentOutputFormatRaw, "word")
+        XCTAssertEqual(task.agentOutputFormat, OutputFormat.word)
+    }

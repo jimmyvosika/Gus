@@ -19,6 +19,8 @@ final class ProjectTask {
     var isAITask: Bool = false
     var ownerRaw: String = "human"
     var progressRaw: String = "in_progress"
+    var agentNotes: String = ""
+    var agentOutputFormatRaw: String = "markdown"
     var createdAt: Date
 
     var project: Project?
@@ -57,6 +59,11 @@ final class ProjectTask {
                 completedAt = Date()
             }
         }
+    }
+
+    var agentOutputFormat: OutputFormat {
+        get { OutputFormat(rawValue: agentOutputFormatRaw) ?? .markdown }
+        set { agentOutputFormatRaw = newValue.rawValue }
     }
 
     init(
