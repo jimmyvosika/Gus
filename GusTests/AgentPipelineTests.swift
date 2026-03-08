@@ -64,3 +64,20 @@ final class AgentPipelineTests: XCTestCase {
         XCTAssertEqual(task.agentOutputFormatRaw, "word")
         XCTAssertEqual(task.agentOutputFormat, OutputFormat.word)
     }
+
+    @MainActor
+    func testWhatsAppServiceWiring() throws {
+        let config = ModelConfiguration(isStoredInMemoryOnly: true)
+        let container = try ModelContainer(for: ProjectTask.self, Project.self, TaskMessage.self, AgentStep.self, TokenUsageRecord.self, configurations: config)
+        let context = container.mainContext
+        let router = QuestionRouter()
+        let pipeline = AgentPipeline(taskID: UUID(), modelContext: context, questionRouter: router)
+
+        XCTAssertNil(pipeline.whatsAppService)
+
+        let service = WhatsAppService()
+        pipeline.whatsAppService = service
+
+        XCTAssertNotNil(pipeline.whatsAppService)
+    }
+}

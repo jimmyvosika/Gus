@@ -99,6 +99,11 @@ final class WhatsAppService: @unchecked Sendable {
 
     // MARK: - Convenience Senders
 
+    func sendAgentTaskCompleted(title: String, projectName: String) async {
+        let text = "Agent completed: \(title)\nProject: \(projectName)"
+        await sendMessage(text)
+    }
+
     func sendBlockCompleted(projectName: String, durationMinutes: Int) async {
         let msg = "Block completed: \(projectName) (\(durationMinutes) min)"
         await sendMessage(msg)

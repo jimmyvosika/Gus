@@ -1227,6 +1227,7 @@ final class AgentScheduler: @unchecked Sendable {
         }
 
         let pipeline = AgentPipeline(taskID: taskID, modelContext: modelContext, questionRouter: router)
+        pipeline.whatsAppService = whatsAppService
         activePipelines[taskID] = pipeline
 
         Task {

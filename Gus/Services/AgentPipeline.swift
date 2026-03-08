@@ -13,6 +13,7 @@ final class AgentPipeline: @unchecked Sendable {
     var isPaused: Bool = false
     var costGuard: CostGuard = CostGuard()
     var circuitBreaker: CircuitBreaker = CircuitBreaker()
+    var whatsAppService: WhatsAppService?
 
     // MARK: - Types
 
@@ -615,6 +616,12 @@ final class AgentPipeline: @unchecked Sendable {
         try? modelContext.save()
 
         questionRouter.ask(taskID: taskID, messageID: notifyMsg.id, content: notifyContent)
+
+        // 8. Send WhatsApp notification
+        if let service = whatsAppService, service.isEnabled {
+            let projectName = task?.project?.name ?? "Unknown"
+            Task { await service.sendAgentTaskCompleted(title: taskTitle, projectName: projectName) }
+        }
     }
 
     // MARK: - Helpers
