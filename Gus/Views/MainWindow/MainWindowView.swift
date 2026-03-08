@@ -46,6 +46,9 @@ struct MainWindowView: View {
             )
             .tabItem { Label("Work Graph", systemImage: "point.3.connected.trianglepath.dotted") }
 
+            AgentChatView(modelContext: modelContext)
+                .tabItem { Label("Agent", systemImage: "sparkle") }
+
             HistoryView(viewModel: HistoryViewModel(modelContext: modelContext))
                 .tabItem { Label("History", systemImage: "clock") }
         }
