@@ -4,9 +4,11 @@ import SwiftData
 struct MainWindowView: View {
     let modelContext: ModelContext
     let menuBarVM: MenuBarViewModel
+    @State private var selectedTab: String = "dashboard"
+    @State private var pendingAgentTaskID: UUID?
 
     var body: some View {
-        TabView {
+        TabView(selection: $selectedTab) {
             DashboardView(
                 modelContext: modelContext,
                 weekVM: WeekViewModel(
@@ -19,6 +21,7 @@ struct MainWindowView: View {
                 agentScheduler: menuBarVM.agentScheduler
             )
             .tabItem { Label("Dashboard", systemImage: "square.grid.2x2") }
+            .tag("dashboard")
 
             AutopilotView(
                 viewModel: AutopilotViewModel(
@@ -27,6 +30,7 @@ struct MainWindowView: View {
                 )
             )
             .tabItem { Label("Autopilot", systemImage: "shield.checkered") }
+            .tag("autopilot")
 
             WorkbenchView(
                 viewModel: WorkbenchViewModel(
@@ -35,6 +39,7 @@ struct MainWindowView: View {
                 )
             )
             .tabItem { Label("Workbench", systemImage: "terminal") }
+            .tag("workbench")
 
             WorkGraphView(
                 viewModel: WorkGraphViewModel(
@@ -45,13 +50,22 @@ struct MainWindowView: View {
                 )
             )
             .tabItem { Label("Work Graph", systemImage: "point.3.connected.trianglepath.dotted") }
+            .tag("workgraph")
 
-            AgentChatView(modelContext: modelContext)
+            AgentChatView(modelContext: modelContext, pendingTaskID: $pendingAgentTaskID)
                 .tabItem { Label("Agent", systemImage: "sparkle") }
+                .tag("agent")
 
             HistoryView(viewModel: HistoryViewModel(modelContext: modelContext))
                 .tabItem { Label("History", systemImage: "clock") }
+                .tag("history")
         }
         .frame(minWidth: 700, minHeight: 700)
+        .onReceive(NotificationCenter.default.publisher(for: .openAgentChat)) { notification in
+            if let taskID = notification.userInfo?["taskID"] as? UUID {
+                pendingAgentTaskID = taskID
+            }
+            selectedTab = "agent"
+        }
     }
 }

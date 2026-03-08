@@ -3,9 +3,11 @@ import SwiftData
 
 struct AgentChatView: View {
     @State private var viewModel: AgentChatViewModel
+    @Binding var pendingTaskID: UUID?
 
-    init(modelContext: ModelContext) {
+    init(modelContext: ModelContext, pendingTaskID: Binding<UUID?>) {
         _viewModel = State(initialValue: AgentChatViewModel(modelContext: modelContext))
+        _pendingTaskID = pendingTaskID
     }
 
     var body: some View {
@@ -21,6 +23,12 @@ struct AgentChatView: View {
             // Right: File preview
             FilePreviewView(filePath: viewModel.selectedArtifactPath)
                 .frame(minWidth: 200, maxWidth: 300)
+        }
+        .onChange(of: pendingTaskID) { _, newID in
+            if let taskID = newID {
+                viewModel.loadMessages(for: taskID)
+                pendingTaskID = nil
+            }
         }
     }
 
