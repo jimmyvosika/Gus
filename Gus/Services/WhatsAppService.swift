@@ -131,4 +131,8 @@ final class WhatsAppService: @unchecked Sendable {
             (failed > 0 ? ", \(failed) failed" : "")
         await sendMessage(msg)
     }
+
+    func sendTaskQuestion(taskTitle: String, question: String) async {
+        await sendMessage("🤖 Gus has a question about \"\(taskTitle)\":\n\n\(question)\n\nReply in the Gus app to continue.")
+    }
 }

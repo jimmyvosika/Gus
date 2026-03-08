@@ -1,0 +1,131 @@
+import Foundation
+import UserNotifications
+import os
+
+final class QuestionRouter: @unchecked Sendable {
+    private let logger = Logger(subsystem: "com.gus", category: "QuestionRouter")
+    var whatsAppService: WhatsAppService?
+    var escalationChain: EscalationChain = .default
+
+    // MARK: - Types
+
+    enum Channel: String, Codable, Sendable, Equatable {
+        case appNotification
+        case whatsApp
+        case slack
+        case email
+    }
+
+    struct EscalationStep: Codable, Sendable, Equatable {
+        let channel: Channel
+        let delayMinutes: Int
+    }
+
+    struct EscalationChain: Codable, Sendable {
+        let steps: [EscalationStep]
+
+        static let `default` = EscalationChain(steps: [
+            EscalationStep(channel: .appNotification, delayMinutes: 0),
+            EscalationStep(channel: .whatsApp, delayMinutes: 10),
+            EscalationStep(channel: .slack, delayMinutes: 20),
+            EscalationStep(channel: .email, delayMinutes: 30),
+        ])
+    }
+
+    struct PendingQuestion: Sendable {
+        let taskID: UUID
+        let messageID: UUID
+        let content: String
+        let askedAt: Date
+        var lastEscalationStep: Int
+    }
+
+    // MARK: - Tracking
+
+    private var pendingQuestions: [UUID: PendingQuestion] = [:]
+
+    // MARK: - Ask
+
+    func ask(taskID: UUID, messageID: UUID, content: String) {
+        let question = PendingQuestion(
+            taskID: taskID,
+            messageID: messageID,
+            content: content,
+            askedAt: Date(),
+            lastEscalationStep: -1
+        )
+        pendingQuestions[messageID] = question
+
+        // Immediately send app notification (step 0)
+        sendAppNotification(question: question)
+        pendingQuestions[messageID]?.lastEscalationStep = 0
+    }
+
+    func resolve(messageID: UUID) {
+        pendingQuestions.removeValue(forKey: messageID)
+    }
+
+    // MARK: - Escalation Check (call from timer)
+
+    func checkEscalations() {
+        for (id, var question) in pendingQuestions {
+            if shouldEscalate(question) {
+                let nextStep = question.lastEscalationStep + 1
+                guard nextStep < escalationChain.steps.count else { continue }
+
+                let step = escalationChain.steps[nextStep]
+                escalate(question: question, via: step.channel)
+                question.lastEscalationStep = nextStep
+                pendingQuestions[id] = question
+            }
+        }
+    }
+
+    func shouldEscalate(_ question: PendingQuestion) -> Bool {
+        let nextStep = question.lastEscalationStep + 1
+        guard nextStep < escalationChain.steps.count else { return false }
+
+        let step = escalationChain.steps[nextStep]
+        let elapsed = Date().timeIntervalSince(question.askedAt)
+        return elapsed >= Double(step.delayMinutes * 60)
+    }
+
+    // MARK: - Channel Dispatch
+
+    private func sendAppNotification(question: PendingQuestion) {
+        let content = UNMutableNotificationContent()
+        content.title = "Gus needs your input"
+        content.body = question.content
+        content.sound = .default
+
+        let request = UNNotificationRequest(
+            identifier: question.messageID.uuidString,
+            content: content,
+            trigger: nil
+        )
+        UNUserNotificationCenter.current().add(request)
+        logger.info("Sent app notification for question: \(question.messageID)")
+    }
+
+    private func escalate(question: PendingQuestion, via channel: Channel) {
+        switch channel {
+        case .appNotification:
+            sendAppNotification(question: question)
+        case .whatsApp:
+            guard let service = whatsAppService, service.isEnabled else {
+                logger.info("WhatsApp not configured, skipping escalation")
+                return
+            }
+            Task {
+                await service.sendTaskQuestion(
+                    taskTitle: "Task",
+                    question: question.content
+                )
+            }
+        case .slack:
+            logger.info("Slack escalation not yet implemented")
+        case .email:
+            logger.info("Email escalation not yet implemented")
+        }
+    }
+}
