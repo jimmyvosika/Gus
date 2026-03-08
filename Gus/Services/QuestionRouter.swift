@@ -6,6 +6,7 @@ final class QuestionRouter: @unchecked Sendable {
     private let logger = Logger(subsystem: "com.gus", category: "QuestionRouter")
     var whatsAppService: WhatsAppService?
     var escalationChain: EscalationChain = .default
+    var notificationsEnabled: Bool = true
 
     // MARK: - Types
 
@@ -93,6 +94,11 @@ final class QuestionRouter: @unchecked Sendable {
     // MARK: - Channel Dispatch
 
     private func sendAppNotification(question: PendingQuestion) {
+        guard notificationsEnabled else {
+            logger.debug("Notifications disabled, skipping for: \(question.messageID)")
+            return
+        }
+
         let content = UNMutableNotificationContent()
         content.title = "Gus needs your input"
         content.body = question.content

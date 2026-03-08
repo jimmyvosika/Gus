@@ -170,6 +170,7 @@ final class AgentIntegrationTests: XCTestCase {
 
     func testQuestionRouterEscalationTiming() {
         let router = QuestionRouter()
+        router.notificationsEnabled = false
 
         // Ask a question
         let taskID = UUID()
