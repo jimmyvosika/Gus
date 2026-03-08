@@ -473,6 +473,7 @@ struct ProjectTasksView: View {
             name: .queueTaskForTonightRequested,
             object: nil,
             userInfo: [
+                "taskID": task.id,
                 "taskTitle": task.title,
                 "projectID": viewModel.project.id,
                 "cwd": viewModel.project.localFolderPath,

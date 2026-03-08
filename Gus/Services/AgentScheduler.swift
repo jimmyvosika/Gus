@@ -869,6 +869,17 @@ final class AgentScheduler: @unchecked Sendable {
         entry.notes = notes
         entry.sortOrder = (fetchTonightQueue().last?.sortOrder ?? -1) + 1
         modelContext.insert(entry)
+
+        // Forward preferences to the originating ProjectTask so pipelines pick them up
+        if let taskID = info["taskID"] as? UUID {
+            let tid = taskID
+            let descriptor = FetchDescriptor<ProjectTask>(predicate: #Predicate { $0.id == tid })
+            if let task = try? modelContext.fetch(descriptor).first {
+                task.agentNotes = notes
+                task.agentOutputFormatRaw = formatRaw
+            }
+        }
+
         try? modelContext.save()
         NotificationCenter.default.post(name: .tonightQueueDidChange, object: nil)
     }
