@@ -36,6 +36,29 @@ struct GeneralSettingsPane: View {
                                     get: { scheduler.maxConcurrentSessions },
                                     set: { scheduler.maxConcurrentSessions = $0 }
                                 ), in: 1...5)
+
+                        Divider()
+
+                        Toggle("Wake Mac for overnight execution", isOn: Binding(
+                            get: { scheduler.powerScheduler.wakeEnabled },
+                            set: { scheduler.setWakeEnabled($0) }
+                        ))
+
+                        Text("Wakes the computer at the start of the overnight window, even if the lid is closed.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+
+                        if let error = scheduler.powerScheduler.lastScheduleError {
+                            Text("Error: \(error)")
+                                .font(.caption)
+                                .foregroundStyle(.red)
+                        }
+
+                        if let nextWake = scheduler.powerScheduler.nextScheduledWake {
+                            Text("Next wake: \(nextWake, style: .relative)")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
                     }
                 }
 

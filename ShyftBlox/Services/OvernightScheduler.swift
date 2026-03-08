@@ -12,15 +12,24 @@ final class OvernightScheduler: @unchecked Sendable {
     private let workbenchManager: WorkbenchManager
     private let policyEngine: PolicyEngine
     var whatsAppService: WhatsAppService?
+    private(set) var powerScheduler = PowerScheduler()
     private let logger = Logger(subsystem: "com.shyftblox", category: "OvernightScheduler")
 
     // MARK: - Configuration (persisted via UserDefaults)
 
     var isEnabled: Bool = false {
-        didSet { UserDefaults.standard.set(isEnabled, forKey: "overnight.enabled") }
+        didSet {
+            UserDefaults.standard.set(isEnabled, forKey: "overnight.enabled")
+            updatePowerSchedule()
+        }
     }
     var startHour: Int = 2 {
-        didSet { UserDefaults.standard.set(startHour, forKey: "overnight.startHour") }
+        didSet {
+            UserDefaults.standard.set(startHour, forKey: "overnight.startHour")
+            if isEnabled && powerScheduler.wakeEnabled {
+                powerScheduler.scheduleNextWake(startHour: startHour)
+            }
+        }
     }
     var endHour: Int = 6 {
         didSet { UserDefaults.standard.set(endHour, forKey: "overnight.endHour") }
@@ -86,10 +95,19 @@ final class OvernightScheduler: @unchecked Sendable {
         ) { [weak self] notification in
             self?.handleQueueTaskRequest(notification)
         }
+
+        // Set up power scheduler for wake-from-sleep support
+        powerScheduler.startObservingWake { [weak self] in
+            self?.tick()
+        }
+        if isEnabled && powerScheduler.wakeEnabled {
+            powerScheduler.scheduleNextWake(startHour: startHour)
+        }
     }
 
     deinit {
         timer?.cancel()
+        powerScheduler.stopObserving()
         if let observer = sessionObserver {
             NotificationCenter.default.removeObserver(observer)
         }
@@ -568,6 +586,11 @@ final class OvernightScheduler: @unchecked Sendable {
             Task { await service.sendOvernightBatchCompleted(completed: completed, failed: failed) }
         }
 
+        // Reschedule wake for next night
+        if isEnabled && powerScheduler.wakeEnabled {
+            powerScheduler.scheduleNextWake(startHour: startHour)
+        }
+
         NotificationCenter.default.post(name: .overnightBatchDidChange, object: nil)
     }
 
@@ -993,6 +1016,22 @@ final class OvernightScheduler: @unchecked Sendable {
         if recoveredCount > 0 {
             try? modelContext.save()
             logger.info("Recovered \(recoveredCount) orphaned queue entries back to queued")
+        }
+    }
+
+    // MARK: - Power Schedule
+
+    /// Centralized method for the Settings UI to toggle wake scheduling.
+    func setWakeEnabled(_ enabled: Bool) {
+        powerScheduler.wakeEnabled = enabled
+        updatePowerSchedule()
+    }
+
+    private func updatePowerSchedule() {
+        if isEnabled && powerScheduler.wakeEnabled {
+            powerScheduler.scheduleNextWake(startHour: startHour)
+        } else if powerScheduler.nextScheduledWake != nil {
+            powerScheduler.cancelWake()
         }
     }
 

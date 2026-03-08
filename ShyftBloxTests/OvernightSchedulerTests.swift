@@ -518,4 +518,146 @@ final class OvernightSchedulerTests: XCTestCase {
         scheduler.retryFailedItem(item)
         XCTAssertEqual(item.status, .open)
     }
+
+    // MARK: - PowerScheduler Tests
+
+    func testComputeNextWakeBeforeStartHour() {
+        // Use a fixed date far from DST transitions to avoid hour shifts.
+        // June 15 2025 at 22:00, start hour 2 AM → should be 2 AM the next day.
+        var cal = Calendar.current
+        cal.timeZone = TimeZone(identifier: "America/Chicago")!
+        var comps = DateComponents()
+        comps.year = 2025
+        comps.month = 6
+        comps.day = 15
+        comps.hour = 22
+        comps.minute = 0
+        comps.second = 0
+        let tenPM = cal.date(from: comps)!
+
+        let wake = PowerScheduler.computeNextWake(startHour: 2, from: tenPM)
+        let wakeHour = cal.component(.hour, from: wake)
+        XCTAssertEqual(wakeHour, 2)
+        XCTAssertTrue(wake > tenPM, "Wake should be after 10 PM")
+    }
+
+    func testComputeNextWakeAfterStartHour() {
+        // Use a fixed date far from DST transitions.
+        // June 15 2025 at 03:00, start hour 2 AM → should be 2 AM the next day.
+        var cal = Calendar.current
+        cal.timeZone = TimeZone(identifier: "America/Chicago")!
+        var comps = DateComponents()
+        comps.year = 2025
+        comps.month = 6
+        comps.day = 15
+        comps.hour = 3
+        comps.minute = 0
+        comps.second = 0
+        let threeAM = cal.date(from: comps)!
+
+        let wake = PowerScheduler.computeNextWake(startHour: 2, from: threeAM)
+        let wakeDay = cal.component(.day, from: wake)
+        let nowDay = cal.component(.day, from: threeAM)
+        XCTAssertNotEqual(wakeDay, nowDay, "Wake should be the next day")
+        XCTAssertEqual(cal.component(.hour, from: wake), 2)
+    }
+
+    func testPowerSchedulerDisabledDoesNotSchedule() {
+        let mock = MockPowerExecutor()
+        let scheduler = PowerScheduler(executor: mock)
+        scheduler.wakeEnabled = false
+
+        scheduler.scheduleNextWake(startHour: 2)
+
+        // Give any potential async task time to run, then verify nothing happened.
+        let expectation = XCTestExpectation(description: "Wait for potential schedule call")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+            expectation.fulfill()
+        }
+        wait(for: [expectation], timeout: 1.0)
+
+        XCTAssertTrue(mock.scheduledDates.isEmpty, "Should not schedule when disabled")
+        XCTAssertNil(scheduler.nextScheduledWake, "Should not set nextScheduledWake when disabled")
+    }
+
+    func testPowerSchedulerSchedulesWhenEnabled() {
+        let mock = MockPowerExecutor()
+        let scheduler = PowerScheduler(executor: mock)
+        scheduler.wakeEnabled = true
+
+        scheduler.scheduleNextWake(startHour: 3)
+
+        let expectation = XCTestExpectation(description: "Schedule call")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+            expectation.fulfill()
+        }
+        wait(for: [expectation], timeout: 1.0)
+
+        XCTAssertEqual(mock.scheduledDates.count, 1, "Should schedule exactly once")
+        XCTAssertNotNil(scheduler.nextScheduledWake)
+    }
+
+    func testPowerSchedulerCancelClearsState() {
+        let mock = MockPowerExecutor()
+        let scheduler = PowerScheduler(executor: mock)
+        scheduler.wakeEnabled = true
+
+        // Schedule first
+        scheduler.scheduleNextWake(startHour: 2)
+        XCTAssertNotNil(scheduler.nextScheduledWake)
+
+        // Cancel
+        scheduler.cancelWake()
+        XCTAssertNil(scheduler.nextScheduledWake)
+        XCTAssertNil(scheduler.lastScheduleError)
+
+        let expectation = XCTestExpectation(description: "Cancel call")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+            expectation.fulfill()
+        }
+        wait(for: [expectation], timeout: 1.0)
+
+        XCTAssertEqual(mock.cancelCount, 1)
+    }
+
+    func testPowerSchedulerErrorSetsLastScheduleError() {
+        let mock = MockPowerExecutor()
+        mock.shouldFail = true
+        let scheduler = PowerScheduler(executor: mock)
+        scheduler.wakeEnabled = true
+
+        scheduler.scheduleNextWake(startHour: 2)
+
+        let expectation = XCTestExpectation(description: "Error propagated")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+            expectation.fulfill()
+        }
+        wait(for: [expectation], timeout: 1.0)
+
+        XCTAssertNotNil(scheduler.lastScheduleError, "Error should be set when pmset fails")
+    }
+}
+
+// MARK: - Mock Power Executor
+
+final class MockPowerExecutor: PowerCommandExecutor, @unchecked Sendable {
+    var scheduledDates: [Date] = []
+    var cancelCount = 0
+    var shouldFail = false
+
+    func scheduleWake(at date: Date) async -> Result<Void, Error> {
+        scheduledDates.append(date)
+        if shouldFail {
+            return .failure(PowerSchedulerError.pmsetFailed("mock failure"))
+        }
+        return .success(())
+    }
+
+    func cancelScheduledWake(at date: Date) async -> Result<Void, Error> {
+        cancelCount += 1
+        if shouldFail {
+            return .failure(PowerSchedulerError.pmsetFailed("mock failure"))
+        }
+        return .success(())
+    }
 }

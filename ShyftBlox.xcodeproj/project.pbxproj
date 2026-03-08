@@ -43,6 +43,7 @@
 		4DEDF86D7B5AFB0DE48E4360 /* WorkItem.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3BABBD8F0160757D2C3DDB77 /* WorkItem.swift */; };
 		54073AA599542279EACE517F /* AppActivation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4C333D6B9AD50F05E33F368D /* AppActivation.swift */; };
 		5A997DD3A922DEFC7A567748 /* PolicyRule.swift in Sources */ = {isa = PBXBuildFile; fileRef = DE598D86738664ADA5D24C3E /* PolicyRule.swift */; };
+		5D0280FC0C06F4EBCDBE7441 /* PowerScheduler.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9F1D20A61B7A5357A6BC37B0 /* PowerScheduler.swift */; };
 		5F014C6A07A7A22CEC2B35A0 /* AuditLogView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6F2F1EFB2C398121C9C90F98 /* AuditLogView.swift */; };
 		6871A71272C5C83C05645D04 /* SeedDataService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6BE029FE460CA98EB789E546 /* SeedDataService.swift */; };
 		6A0BEDB8554FCFADC81B6EB8 /* TodayView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0A1E9C76F95F1B1AB6503CB3 /* TodayView.swift */; };
@@ -181,6 +182,7 @@
 		997FC3889BB3D3E09A83FC4D /* ProjectEditorView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProjectEditorView.swift; sourceTree = "<group>"; };
 		9A87FCC6916957B332D8B5A9 /* NudgeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NudgeView.swift; sourceTree = "<group>"; };
 		9CF7B19D9BD6D06A20093E84 /* ColorExtensions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ColorExtensions.swift; sourceTree = "<group>"; };
+		9F1D20A61B7A5357A6BC37B0 /* PowerScheduler.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PowerScheduler.swift; sourceTree = "<group>"; };
 		9F53B8DA4BDA0857F2629042 /* HistoryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HistoryView.swift; sourceTree = "<group>"; };
 		9F58D27B657F3484FD280DBD /* APIProviderExecutor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = APIProviderExecutor.swift; sourceTree = "<group>"; };
 		A2F5DB073F225F92D62D1C34 /* ClaudeBinaryResolver.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClaudeBinaryResolver.swift; sourceTree = "<group>"; };
@@ -256,6 +258,7 @@
 				94F8CC943D1A85407281827B /* OvernightScheduler.swift */,
 				CBB08FA66188FA29E017A3D4 /* PlannerService.swift */,
 				719FE8E0EE7D03D9FFD240B4 /* PolicyEngine.swift */,
+				9F1D20A61B7A5357A6BC37B0 /* PowerScheduler.swift */,
 				1613C85C963F2F1940423982 /* ReminderService.swift */,
 				D84D62761C8FF42BD4E51377 /* RunnerService.swift */,
 				D14334C22054C40DBA80F00B /* ScheduleService.swift */,
@@ -581,6 +584,7 @@
 				07710064F27FB9675E5011D2 /* PolicyEngine.swift in Sources */,
 				5A997DD3A922DEFC7A567748 /* PolicyRule.swift in Sources */,
 				E5C1B8F36C5B8FA6F00DC1A6 /* PolicyRuleEditor.swift in Sources */,
+				5D0280FC0C06F4EBCDBE7441 /* PowerScheduler.swift in Sources */,
 				9FBF17707DBC502BE51FEFA8 /* Project.swift in Sources */,
 				3D9B31CD0C582449F42686A6 /* ProjectEditorView.swift in Sources */,
 				7C4F6CAEE97A991F31A867F5 /* ProjectIconView.swift in Sources */,
