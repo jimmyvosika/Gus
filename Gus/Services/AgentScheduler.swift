@@ -187,12 +187,40 @@ final class AgentScheduler: @unchecked Sendable {
         cleanupCompletedPipelines()
     }
 
+    // MARK: - Resource Budget
+
+    /// Total capacity units available (2 units per concurrency slot).
+    private var resourceBudget: Int { maxConcurrentSessions * 2 }
+
+    /// Currently consumed capacity units across all active work.
+    private var usedResourceUnits: Int {
+        var units = 0
+        for (taskID, _) in activePipelines {
+            units += currentPipelineWeight(taskID: taskID).capacityUnits
+        }
+        // Batch sessions count as moderate
+        units += activeBatchSessionIDs.count * ResourceWeight.moderate.capacityUnits
+        return units
+    }
+
+    private func currentPipelineWeight(taskID: UUID) -> ResourceWeight {
+        let tid = taskID
+        let runningRaw = AgentStepStatus.running.rawValue
+        let descriptor = FetchDescriptor<AgentStep>(predicate: #Predicate {
+            $0.taskID == tid && $0.statusRaw == runningRaw
+        })
+        guard let steps = try? modelContext.fetch(descriptor), let step = steps.first else {
+            return .lightweight
+        }
+        return step.weight
+    }
+
     // MARK: - Agent Task Auto-Pickup
 
     /// Discover AI-owned tasks eligible for autonomous pipeline execution and start pipelines.
     private func pickUpAgentTasks() {
-        let availableSlots = maxConcurrentSessions - activePipelines.count - activeBatchSessionIDs.count
-        guard availableSlots > 0 else { return }
+        let availableUnits = resourceBudget - usedResourceUnits
+        guard availableUnits > 0 else { return }
 
         // Query AI-owned tasks that are not completed and are fresh or in-progress
         let aiOwner = TaskOwner.ai.rawValue
@@ -226,10 +254,13 @@ final class AgentScheduler: @unchecked Sendable {
             return (task, TaskScorer.score(scorable))
         }.sorted { $0.1 > $1.1 }
 
-        // Start pipelines for top N candidates within available slots
-        let toStart = scored.prefix(availableSlots)
-        for (task, _) in toStart {
+        // Start pipelines while budget allows (new pipelines start lightweight)
+        var remainingUnits = availableUnits
+        for (task, _) in scored {
+            let cost = ResourceWeight.lightweight.capacityUnits // New pipelines start lightweight
+            guard remainingUnits >= cost else { break }
             startAgentPipeline(for: task.id)
+            remainingUnits -= cost
             logger.info("Auto-picked up AI task for pipeline: \(task.title) (\(task.id))")
         }
     }

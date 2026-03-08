@@ -485,6 +485,14 @@ final class AgentSchedulerTests: XCTestCase {
         XCTAssertNotEqual(decision.decision, "deny")
     }
 
+    // MARK: - Resource Weight Capacity Units
+
+    func testResourceWeightCapacityUnits() {
+        XCTAssertEqual(ResourceWeight.lightweight.capacityUnits, 1)
+        XCTAssertEqual(ResourceWeight.moderate.capacityUnits, 2)
+        XCTAssertEqual(ResourceWeight.heavyweight.capacityUnits, 4)
+    }
+
     // MARK: - Agent Task Auto-Pickup Tests
 
     func testPickUpAgentTasks() {

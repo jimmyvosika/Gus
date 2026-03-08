@@ -275,6 +275,14 @@ enum ResourceWeight: String, Codable, CaseIterable, Sendable {
         case .heavyweight: "flame"
         }
     }
+
+    var capacityUnits: Int {
+        switch self {
+        case .lightweight: 1
+        case .moderate: 2
+        case .heavyweight: 4
+        }
+    }
 }
 
 // MARK: - Message Sender
