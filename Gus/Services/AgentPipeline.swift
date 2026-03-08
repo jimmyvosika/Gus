@@ -11,6 +11,8 @@ final class AgentPipeline: @unchecked Sendable {
 
     private(set) var phase: Phase = .investigating
     var isPaused: Bool = false
+    var costGuard: CostGuard = CostGuard()
+    var circuitBreaker: CircuitBreaker = CircuitBreaker()
 
     // MARK: - Types
 
@@ -128,10 +130,121 @@ final class AgentPipeline: @unchecked Sendable {
         phase = .completed
     }
 
-    // MARK: - Phases (stubs — full implementation in Tasks 12-15)
+    // MARK: - Phases
 
     private func investigate() async {
         logger.info("Investigating task \(self.taskID)")
+
+        // 1. Fetch the ProjectTask
+        let tid = taskID
+        let descriptor = FetchDescriptor<ProjectTask>(
+            predicate: #Predicate { $0.id == tid }
+        )
+        guard let task = try? modelContext.fetch(descriptor).first else {
+            logger.error("Task not found: \(self.taskID)")
+            phase = .failed
+            postMessage(content: "Investigation failed: task not found", type: .error)
+            return
+        }
+
+        // 2. Set progress to investigating
+        task.progressRaw = TaskProgress.investigating.rawValue
+        try? modelContext.save()
+
+        // 3. Post initial status
+        postMessage(content: "Investigating task: \(task.title)", type: .status)
+
+        // 4. Find an API key — prefer Gemini Flash as cheapest
+        let providerOrder: [(LLMProvider, KeychainHelper.Key)] = [
+            (.gemini, .geminiAPIKey),
+            (.openai, .openaiAPIKey),
+            (.grok, .grokAPIKey),
+        ]
+
+        var chosenProvider: LLMProvider?
+        var chosenAPIKey: String?
+        for (provider, keychainKey) in providerOrder {
+            if let key = KeychainHelper.load(key: keychainKey), !key.isEmpty {
+                chosenProvider = provider
+                chosenAPIKey = key
+                break
+            }
+        }
+
+        guard let provider = chosenProvider, let apiKey = chosenAPIKey else {
+            postMessage(content: "No API keys configured — waiting for human setup", type: .status)
+            return
+        }
+
+        // 5. Build investigation prompt
+        let prompt = """
+        Analyze the following task and provide a brief investigation summary.
+        Return your response as JSON with this exact format:
+        {"summary": "A concise summary of what this task involves and how to approach it", "questions": ["question1", "question2"]}
+
+        If you have no questions, return an empty questions array.
+        Only include questions if you genuinely need clarification to proceed.
+
+        Task title: \(task.title)
+        Task notes: \(task.project?.name ?? "No project")
+        """
+
+        // 6. Call LLM
+        do {
+            let result = try await APIProviderExecutor.execute(
+                provider: provider,
+                prompt: prompt,
+                model: nil,
+                apiKey: apiKey,
+                outputPath: "",
+                outputFormat: .plain,
+                label: "investigate-\(tid.uuidString.prefix(8))"
+            )
+
+            guard result.exitCode == 0 else {
+                logger.warning("Investigation LLM call returned non-zero exit: \(result.exitCode)")
+                postMessage(content: "Investigation note: \(result.output)", type: .summary)
+                recordTokenUsage(provider: provider, usage: result.usage, label: "investigate")
+                return
+            }
+
+            // 7. Parse JSON response
+            let summary: String
+            let questions: [String]
+
+            if let jsonData = result.output.data(using: .utf8),
+               let json = try? JSONSerialization.jsonObject(with: jsonData) as? [String: Any] {
+                summary = json["summary"] as? String ?? result.output
+                questions = json["questions"] as? [String] ?? []
+            } else {
+                // JSON parsing failed — use raw output as summary
+                summary = result.output
+                questions = []
+            }
+
+            // 8. Post summary
+            postMessage(content: summary, type: .summary)
+
+            // 9. Handle questions
+            if !questions.isEmpty {
+                for question in questions {
+                    let msg = TaskMessage(taskID: taskID, content: question, sender: .ai, messageType: .question)
+                    msg.awaitingReply = true
+                    modelContext.insert(msg)
+                    try? modelContext.save()
+
+                    questionRouter.ask(taskID: taskID, messageID: msg.id, content: question)
+                }
+                phase = .awaitingHuman
+            }
+
+            // 10. Record token usage
+            recordTokenUsage(provider: provider, usage: result.usage, label: "investigate")
+
+        } catch {
+            logger.error("Investigation LLM call failed: \(error.localizedDescription)")
+            postMessage(content: "Investigation encountered an error: \(error.localizedDescription)", type: .error)
+        }
     }
 
     private func decompose() async {
@@ -152,5 +265,40 @@ final class AgentPipeline: @unchecked Sendable {
         let msg = TaskMessage(taskID: taskID, content: content, sender: .ai, messageType: type)
         modelContext.insert(msg)
         try? modelContext.save()
+    }
+
+    private func recordTokenUsage(provider: LLMProvider, usage: APIProviderExecutor.TokenUsage, label: String) {
+        let costCents = TokenCost.estimateCents(
+            provider: provider,
+            model: provider.defaultModel,
+            inputTokens: usage.inputTokens,
+            outputTokens: usage.outputTokens
+        )
+        let record = TokenUsageRecord(
+            provider: provider,
+            model: provider.defaultModel,
+            inputTokens: usage.inputTokens,
+            outputTokens: usage.outputTokens,
+            totalTokens: usage.totalTokens,
+            estimatedCostCents: costCents,
+            contextLabel: "\(label)-\(taskID.uuidString.prefix(8))"
+        )
+        modelContext.insert(record)
+        try? modelContext.save()
+    }
+
+    private func createFallbackStep(for task: ProjectTask) {
+        let step = AgentStep(
+            taskID: taskID,
+            stepNumber: 1,
+            title: "Execute task as instructed",
+            instruction: task.title,
+            resourceWeight: .lightweight,
+            estimatedMinutes: 10,
+            executionType: "api"
+        )
+        modelContext.insert(step)
+        try? modelContext.save()
+        postMessage(content: "Plan:\n1. Execute task as instructed", type: .status)
     }
 }
