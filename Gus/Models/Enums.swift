@@ -220,6 +220,92 @@ enum TaskProgress: String, Codable, CaseIterable, Sendable {
     }
 }
 
+// MARK: - Agent Step Status
+
+enum AgentStepStatus: String, Codable, CaseIterable, Sendable {
+    case pending
+    case running
+    case paused
+    case completed
+    case failed
+    case skipped
+
+    var label: String {
+        switch self {
+        case .pending: "Pending"
+        case .running: "Running"
+        case .paused: "Paused"
+        case .completed: "Completed"
+        case .failed: "Failed"
+        case .skipped: "Skipped"
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .pending: "circle"
+        case .running: "play.circle.fill"
+        case .paused: "pause.circle.fill"
+        case .completed: "checkmark.circle.fill"
+        case .failed: "exclamationmark.circle.fill"
+        case .skipped: "forward.fill"
+        }
+    }
+}
+
+// MARK: - Resource Weight
+
+enum ResourceWeight: String, Codable, CaseIterable, Sendable {
+    case lightweight
+    case moderate
+    case heavyweight
+
+    var label: String {
+        switch self {
+        case .lightweight: "Lightweight"
+        case .moderate: "Moderate"
+        case .heavyweight: "Heavyweight"
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .lightweight: "leaf"
+        case .moderate: "gauge.with.dots.needle.50percent"
+        case .heavyweight: "flame"
+        }
+    }
+}
+
+// MARK: - Message Sender
+
+enum MessageSender: String, Codable, CaseIterable, Sendable {
+    case ai
+    case human
+}
+
+// MARK: - Task Message Type
+
+enum TaskMessageType: String, Codable, CaseIterable, Sendable {
+    case summary
+    case question
+    case status
+    case text
+    case artifact
+    case error
+
+    var label: String {
+        switch self {
+        case .summary: "Summary"
+        case .question: "Question"
+        case .status: "Status"
+        case .text: "Message"
+        case .artifact: "Artifact"
+        case .error: "Error"
+        }
+    }
+}
+
 // MARK: - Task Filter
 
 enum TaskFilter: String, CaseIterable, Sendable {

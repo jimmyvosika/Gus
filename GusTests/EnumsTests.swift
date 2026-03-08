@@ -65,4 +65,45 @@ final class EnumsTests: XCTestCase {
         XCTAssertFalse(Weekday.tuesday.isIn(mask: mask))
         XCTAssertTrue(Weekday.wednesday.isIn(mask: mask))
     }
+
+    // MARK: - AgentStepStatus
+    func testAgentStepStatusRawValues() {
+        XCTAssertEqual(AgentStepStatus.pending.rawValue, "pending")
+        XCTAssertEqual(AgentStepStatus.running.rawValue, "running")
+        XCTAssertEqual(AgentStepStatus.paused.rawValue, "paused")
+        XCTAssertEqual(AgentStepStatus.completed.rawValue, "completed")
+        XCTAssertEqual(AgentStepStatus.failed.rawValue, "failed")
+        XCTAssertEqual(AgentStepStatus.skipped.rawValue, "skipped")
+    }
+
+    func testResourceWeightRawValues() {
+        XCTAssertEqual(ResourceWeight.lightweight.rawValue, "lightweight")
+        XCTAssertEqual(ResourceWeight.moderate.rawValue, "moderate")
+        XCTAssertEqual(ResourceWeight.heavyweight.rawValue, "heavyweight")
+    }
+
+    func testAgentStepStatusLabels() {
+        XCTAssertEqual(AgentStepStatus.pending.label, "Pending")
+        XCTAssertEqual(AgentStepStatus.running.label, "Running")
+        XCTAssertEqual(AgentStepStatus.failed.label, "Failed")
+    }
+
+    func testResourceWeightLabels() {
+        XCTAssertEqual(ResourceWeight.lightweight.label, "Lightweight")
+        XCTAssertEqual(ResourceWeight.heavyweight.label, "Heavyweight")
+    }
+
+    func testMessageSenderRawValues() {
+        XCTAssertEqual(MessageSender.ai.rawValue, "ai")
+        XCTAssertEqual(MessageSender.human.rawValue, "human")
+    }
+
+    func testMessageTypeRawValues() {
+        XCTAssertEqual(TaskMessageType.summary.rawValue, "summary")
+        XCTAssertEqual(TaskMessageType.question.rawValue, "question")
+        XCTAssertEqual(TaskMessageType.status.rawValue, "status")
+        XCTAssertEqual(TaskMessageType.text.rawValue, "text")
+        XCTAssertEqual(TaskMessageType.artifact.rawValue, "artifact")
+        XCTAssertEqual(TaskMessageType.error.rawValue, "error")
+    }
 }
