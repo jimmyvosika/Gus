@@ -107,4 +107,54 @@ final class ModelsTests: XCTestCase {
         XCTAssertEqual(override.carryoverMinutes, 30)
         XCTAssertNil(override.adjustedGoalMinutes)
     }
+
+    // MARK: - AgentStep Tests
+
+    func testAgentStepDefaults() {
+        let step = AgentStep(taskID: UUID())
+        XCTAssertEqual(step.stepNumber, 0)
+        XCTAssertEqual(step.title, "")
+        XCTAssertEqual(step.instruction, "")
+        XCTAssertEqual(step.resourceWeight, "lightweight")
+        XCTAssertEqual(step.estimatedMinutes, 5)
+        XCTAssertEqual(step.statusRaw, "pending")
+        XCTAssertEqual(step.providerRaw, "")
+        XCTAssertEqual(step.executionType, "api")
+        XCTAssertEqual(step.output, "")
+        XCTAssertEqual(step.inputTokens, 0)
+        XCTAssertEqual(step.outputTokens, 0)
+        XCTAssertNil(step.startedAt)
+        XCTAssertNil(step.completedAt)
+    }
+
+    func testAgentStepComputedProperties() {
+        let step = AgentStep(taskID: UUID())
+        XCTAssertEqual(step.status, .pending)
+        XCTAssertEqual(step.weight, .lightweight)
+
+        step.statusRaw = "running"
+        XCTAssertEqual(step.status, .running)
+
+        step.resourceWeight = "heavyweight"
+        XCTAssertEqual(step.weight, .heavyweight)
+    }
+
+    func testAgentStepInitWithParameters() {
+        let taskID = UUID()
+        let step = AgentStep(
+            taskID: taskID,
+            stepNumber: 3,
+            title: "Build scraper",
+            instruction: "Write a Python scraper",
+            resourceWeight: .moderate,
+            estimatedMinutes: 15,
+            executionType: "cli"
+        )
+        XCTAssertEqual(step.taskID, taskID)
+        XCTAssertEqual(step.stepNumber, 3)
+        XCTAssertEqual(step.title, "Build scraper")
+        XCTAssertEqual(step.resourceWeight, "moderate")
+        XCTAssertEqual(step.estimatedMinutes, 15)
+        XCTAssertEqual(step.executionType, "cli")
+    }
 }

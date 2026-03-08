@@ -20,7 +20,8 @@ struct GusApp: App {
         MeetingTranscript.self, WorkItem.self,
         OvernightBatch.self,
         TonightQueueEntry.self,
-        TokenUsageRecord.self
+        TokenUsageRecord.self,
+        AgentStep.self
     ])
 
     // MARK: - Migration from ShyftBlox
