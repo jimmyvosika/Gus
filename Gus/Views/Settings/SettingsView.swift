@@ -4,6 +4,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
     case general = "General"
     case aiProviders = "AI Providers"
     case whatsApp = "WhatsApp"
+    case email = "Email"
     case secrets = "Secrets"
 
     var id: String { rawValue }
@@ -13,6 +14,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
         case .general: "gear"
         case .aiProviders: "brain.head.profile"
         case .whatsApp: "message.fill"
+        case .email: "envelope.fill"
         case .secrets: "key.fill"
         }
     }
@@ -22,6 +24,7 @@ struct SettingsView: View {
     @AppStorage("settings.selectedSection") private var selectedSectionRaw: String = SettingsSection.general.rawValue
     var agentScheduler: AgentScheduler?
     var whatsAppService: WhatsAppService?
+    var oauthService: OAuthService?
 
     private var selectedSection: Binding<SettingsSection> {
         Binding(
@@ -46,6 +49,8 @@ struct SettingsView: View {
                     AIProvidersSettingsPane()
                 case .whatsApp:
                     WhatsAppSettingsPane(whatsAppService: whatsAppService)
+                case .email:
+                    EmailSettingsPane(oauthService: oauthService)
                 case .secrets:
                     SecretsSettingsPane()
                 }

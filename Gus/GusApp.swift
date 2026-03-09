@@ -23,7 +23,11 @@ struct GusApp: App {
         TokenUsageRecord.self,
         AgentStep.self,
         TaskMessage.self,
-        SecretEntry.self
+        SecretEntry.self,
+        EmailAccount.self,
+        EmailMessage.self,
+        EmailFilterRule.self,
+        EmailContact.self
     ])
 
     // MARK: - Migration from ShyftBlox
@@ -180,7 +184,8 @@ struct GusApp: App {
         Settings {
             SettingsView(
                 agentScheduler: menuBarViewModel?.agentScheduler,
-                whatsAppService: menuBarViewModel?.whatsAppService
+                whatsAppService: menuBarViewModel?.whatsAppService,
+                oauthService: menuBarViewModel?.oauthService
             )
             .modelContainer(container)
         }

@@ -23,6 +23,11 @@ enum KeychainHelper {
         case geminiAPIKey = "gemini-api-key"
         case grokAPIKey = "grok-api-key"
         case allowedSenders = "whatsapp-allowed-senders"
+        case gmailClientID = "gmail-client-id"
+        case gmailClientSecret = "gmail-client-secret"
+        case outlookClientID = "outlook-client-id"
+        case outlookClientSecret = "outlook-client-secret"
+        case emailEscalationRecipient = "email-escalation-recipient"
     }
 
     // MARK: - Public API

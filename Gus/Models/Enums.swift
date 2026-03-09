@@ -688,6 +688,180 @@ enum TonightQueueStatus: String, Codable, CaseIterable, Sendable {
     }
 }
 
+// MARK: - Email Provider
+
+enum EmailProvider: String, Codable, CaseIterable, Sendable {
+    case gmail
+    case outlook
+
+    var label: String {
+        switch self {
+        case .gmail: "Gmail"
+        case .outlook: "Outlook"
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .gmail: "envelope.fill"
+        case .outlook: "envelope.badge.fill"
+        }
+    }
+}
+
+// MARK: - Email Type
+
+enum EmailType: String, Codable, CaseIterable, Sendable {
+    case personal
+    case business
+    case newsletter
+    case marketing
+    case notification
+    case order
+    case social
+    case spam
+
+    var label: String {
+        switch self {
+        case .personal: "Personal"
+        case .business: "Business"
+        case .newsletter: "Newsletter"
+        case .marketing: "Marketing"
+        case .notification: "Notification"
+        case .order: "Order"
+        case .social: "Social"
+        case .spam: "Spam"
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .personal: "person.fill"
+        case .business: "briefcase.fill"
+        case .newsletter: "newspaper.fill"
+        case .marketing: "megaphone.fill"
+        case .notification: "bell.fill"
+        case .order: "bag.fill"
+        case .social: "person.2.fill"
+        case .spam: "xmark.bin.fill"
+        }
+    }
+}
+
+// MARK: - Email Tone
+
+enum EmailTone: String, Codable, CaseIterable, Sendable {
+    case formal
+    case casual
+    case urgent
+    case friendly
+    case neutral
+
+    var label: String {
+        switch self {
+        case .formal: "Formal"
+        case .casual: "Casual"
+        case .urgent: "Urgent"
+        case .friendly: "Friendly"
+        case .neutral: "Neutral"
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .formal: "textformat"
+        case .casual: "face.smiling"
+        case .urgent: "exclamationmark.triangle.fill"
+        case .friendly: "hand.wave.fill"
+        case .neutral: "minus.circle"
+        }
+    }
+}
+
+// MARK: - Email Urgency
+
+enum EmailUrgency: String, Codable, CaseIterable, Sendable {
+    case high
+    case medium
+    case low
+    case none
+
+    var label: String {
+        switch self {
+        case .high: "High"
+        case .medium: "Medium"
+        case .low: "Low"
+        case .none: "None"
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .high: "exclamationmark.3"
+        case .medium: "exclamationmark.2"
+        case .low: "exclamationmark"
+        case .none: "minus"
+        }
+    }
+}
+
+// MARK: - Email Sync Status
+
+enum EmailSyncStatus: String, Codable, CaseIterable, Sendable {
+    case idle
+    case syncing
+    case error
+
+    var label: String {
+        switch self {
+        case .idle: "Idle"
+        case .syncing: "Syncing"
+        case .error: "Error"
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .idle: "checkmark.circle"
+        case .syncing: "arrow.triangle.2.circlepath"
+        case .error: "exclamationmark.triangle.fill"
+        }
+    }
+}
+
+// MARK: - Email Filter Action
+
+enum EmailFilterAction: String, Codable, CaseIterable, Sendable {
+    case archive
+    case delete
+    case markRead
+    case label
+    case move
+    case star
+
+    var label: String {
+        switch self {
+        case .archive: "Archive"
+        case .delete: "Delete"
+        case .markRead: "Mark Read"
+        case .label: "Label"
+        case .move: "Move"
+        case .star: "Star"
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .archive: "archivebox"
+        case .delete: "trash"
+        case .markRead: "envelope.open"
+        case .label: "tag"
+        case .move: "folder"
+        case .star: "star"
+        }
+    }
+}
+
 // MARK: - Curated Project Emojis
 
 enum ProjectEmoji {
