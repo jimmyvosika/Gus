@@ -46,6 +46,29 @@ final class QuestionRouter: @unchecked Sendable {
 
     private var pendingQuestions: [UUID: PendingQuestion] = [:]
 
+    // MARK: - Held Escalations (during meetings/focus)
+
+    var notificationsAllowed: Bool = true
+    private var heldEscalations: [PendingQuestion] = []
+
+    var heldEscalationCount: Int { heldEscalations.count }
+
+    func holdEscalation(question: PendingQuestion) {
+        heldEscalations.append(question)
+    }
+
+    func flushHeldEscalations() {
+        for question in heldEscalations {
+            sendAppNotification(question: question)
+        }
+        heldEscalations.removeAll()
+    }
+
+    func urgentHeldEscalations(thresholdMinutes: Int = 30) -> [PendingQuestion] {
+        let threshold = TimeInterval(thresholdMinutes * 60)
+        return heldEscalations.filter { Date().timeIntervalSince($0.askedAt) >= threshold }
+    }
+
     // MARK: - Ask
 
     func ask(taskID: UUID, messageID: UUID, content: String) {
@@ -58,9 +81,12 @@ final class QuestionRouter: @unchecked Sendable {
         )
         pendingQuestions[messageID] = question
 
-        // Immediately send app notification (step 0)
-        sendAppNotification(question: question)
-        pendingQuestions[messageID]?.lastEscalationStep = 0
+        if notificationsAllowed {
+            sendAppNotification(question: question)
+            pendingQuestions[messageID]?.lastEscalationStep = 0
+        } else {
+            holdEscalation(question: question)
+        }
     }
 
     func resolve(messageID: UUID) {
@@ -70,6 +96,7 @@ final class QuestionRouter: @unchecked Sendable {
     // MARK: - Escalation Check (call from timer)
 
     func checkEscalations() {
+        guard notificationsAllowed else { return } // Don't escalate during meetings
         for (id, var question) in pendingQuestions {
             if shouldEscalate(question) {
                 let nextStep = question.lastEscalationStep + 1
