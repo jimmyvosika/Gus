@@ -114,9 +114,10 @@ final class PowerScheduler: @unchecked Sendable {
 
     init(executor: PowerCommandExecutor = DefaultPowerExecutor()) {
         self.executor = executor
+        // Default to false — pmset requires root, so only enable if user explicitly opts in
         wakeEnabled = UserDefaults.standard.object(forKey: "overnight.wakeEnabled") != nil
             ? UserDefaults.standard.bool(forKey: "overnight.wakeEnabled")
-            : true
+            : false
     }
 
     deinit {
@@ -129,21 +130,27 @@ final class PowerScheduler: @unchecked Sendable {
     func scheduleNextWake(startHour: Int) {
         guard wakeEnabled else { return }
 
+        // Skip if previous attempt failed with permissions error (pmset requires root)
+        if let lastErr = lastScheduleError, lastErr.contains("root") {
+            return
+        }
+
         let wakeDate = PowerScheduler.computeNextWake(startHour: startHour)
         nextScheduledWake = wakeDate
         lastScheduleError = nil
-
-        logger.info("Scheduling wake for \(wakeDate)")
 
         Task { @MainActor in
             let result = await executor.scheduleWake(at: wakeDate)
             switch result {
             case .success:
                 self.lastScheduleError = nil
-                self.logger.info("Successfully scheduled wake for \(wakeDate)")
+                self.logger.info("Scheduled wake for \(wakeDate)")
             case .failure(let error):
-                self.lastScheduleError = error.localizedDescription
-                self.logger.error("Failed to schedule wake: \(error.localizedDescription)")
+                let desc = error.localizedDescription
+                self.lastScheduleError = desc.contains("root")
+                    ? "Requires admin privileges. Run Gus with sudo or disable wake scheduling."
+                    : desc
+                self.logger.warning("Wake scheduling unavailable: \(desc)")
             }
         }
     }

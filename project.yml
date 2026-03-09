@@ -22,11 +22,12 @@ targets:
         CODE_SIGN_STYLE: Automatic
         PRODUCT_NAME: Gus
         COMBINE_HIDPI_IMAGES: YES
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         LD_RUNPATH_SEARCH_PATHS: "$(inherited) @executable_path/../Frameworks"
     info:
       path: Gus/Info.plist
       properties:
-        LSUIElement: true
+        LSUIElement: false
         CFBundleName: Gus
         CFBundleDisplayName: Gus
         CFBundleShortVersionString: "1.0.0"
