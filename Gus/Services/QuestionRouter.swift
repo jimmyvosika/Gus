@@ -5,6 +5,7 @@ import os
 final class QuestionRouter: @unchecked Sendable {
     private let logger = Logger(subsystem: "com.gus", category: "QuestionRouter")
     var whatsAppService: WhatsAppService?
+    var emailEscalationService: EmailEscalationService?
     var escalationChain: EscalationChain = .default
     var notificationsEnabled: Bool = true
 
@@ -131,7 +132,16 @@ final class QuestionRouter: @unchecked Sendable {
         case .slack:
             logger.info("Slack escalation not yet implemented")
         case .email:
-            logger.info("Email escalation not yet implemented")
+            guard let service = emailEscalationService, service.isAvailable else {
+                logger.info("Email escalation not configured, skipping")
+                return
+            }
+            Task {
+                await service.sendEscalation(
+                    taskTitle: "Task",
+                    question: question.content
+                )
+            }
         }
     }
 }

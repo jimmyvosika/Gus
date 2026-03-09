@@ -110,6 +110,19 @@ struct APIRouter {
         case ("DELETE", "/v1/batch/queue/clear"):
             return handleQueueClear()
 
+        // MARK: - Email
+        case ("GET", "/v1/email/accounts"):
+            return handleEmailAccounts()
+
+        case ("GET", "/v1/email/messages"):
+            return handleEmailMessages(query: query)
+
+        case ("GET", "/v1/email/unread"):
+            return handleEmailUnread()
+
+        case ("POST", "/v1/email/send"):
+            return handleEmailSend(body: body)
+
         // MARK: - Status
         case ("GET", "/v1/status"):
             return handleStatus()
@@ -1014,5 +1027,120 @@ struct APIRouter {
         \r
         \(body)
         """
+    }
+
+    // MARK: - Email Handlers
+
+    private func handleEmailAccounts() -> String {
+        let descriptor = FetchDescriptor<EmailAccount>(
+            sortBy: [SortDescriptor(\.emailAddress)]
+        )
+        let accounts = (try? modelContext.fetch(descriptor)) ?? []
+        let items = accounts.map { account -> [String: Any] in
+            [
+                "id": account.id.uuidString,
+                "emailAddress": account.emailAddress,
+                "provider": account.providerRaw,
+                "isActive": account.isActive,
+                "syncStatus": account.syncStatusRaw,
+                "lastSyncAt": account.lastSyncAt.map { ISO8601DateFormatter().string(from: $0) } ?? NSNull(),
+            ]
+        }
+        return jsonArrayResponse(items)
+    }
+
+    private func handleEmailMessages(query: [String: String]) -> String {
+        let limit = Int(query["limit"] ?? "50") ?? 50
+        let accountIDStr = query["account_id"]
+
+        let predicate: Predicate<EmailMessage>
+        if let accountIDStr, let accountID = UUID(uuidString: accountIDStr) {
+            predicate = #Predicate { $0.accountID == accountID && !$0.isArchived }
+        } else {
+            predicate = #Predicate { !$0.isArchived }
+        }
+
+        var descriptor = FetchDescriptor<EmailMessage>(
+            predicate: predicate,
+            sortBy: [SortDescriptor(\.receivedAt, order: .reverse)]
+        )
+        descriptor.fetchLimit = limit
+        let messages = (try? modelContext.fetch(descriptor)) ?? []
+
+        let items = messages.map { msg -> [String: Any] in
+            [
+                "id": msg.id.uuidString,
+                "providerMessageID": msg.providerMessageID,
+                "fromAddress": msg.fromAddress,
+                "fromName": msg.fromName,
+                "subject": msg.subject,
+                "snippet": msg.snippet,
+                "isRead": msg.isRead,
+                "isStarred": msg.isStarred,
+                "emailType": msg.emailTypeRaw,
+                "receivedAt": ISO8601DateFormatter().string(from: msg.receivedAt),
+            ]
+        }
+        return jsonArrayResponse(items)
+    }
+
+    private func handleEmailUnread() -> String {
+        let descriptor = FetchDescriptor<EmailMessage>(
+            predicate: #Predicate { !$0.isRead && !$0.isArchived }
+        )
+        let count = (try? modelContext.fetchCount(descriptor)) ?? 0
+        return httpResponse(status: 200, body: #"{"unreadCount":\#(count)}"#)
+    }
+
+    private func handleEmailSend(body: Data?) -> String {
+        guard let body,
+              let json = try? JSONSerialization.jsonObject(with: body) as? [String: Any],
+              let toArr = json["to"] as? [String],
+              let subject = json["subject"] as? String,
+              let bodyText = json["body"] as? String else {
+            return httpResponse(status: 400, body: #"{"error":"Invalid request. Expected: to (array), subject (string), body (string)"}"#)
+        }
+
+        // Find first active account
+        let descriptor = FetchDescriptor<EmailAccount>(
+            predicate: #Predicate { $0.isActive }
+        )
+        guard let account = (try? modelContext.fetch(descriptor))?.first,
+              let token = account.accessTokenData.flatMap({ String(data: $0, encoding: .utf8) }) else {
+            return httpResponse(status: 400, body: #"{"error":"No active email account available"}"#)
+        }
+
+        let provider: any EmailProviderProtocol = switch account.provider {
+        case .gmail: GmailProvider()
+        case .outlook: OutlookProvider()
+        }
+
+        let composeData = EmailComposeData(
+            toAddresses: toArr,
+            ccAddresses: json["cc"] as? [String] ?? [],
+            bccAddresses: json["bcc"] as? [String] ?? [],
+            subject: subject,
+            bodyText: bodyText,
+            bodyHTML: ""
+        )
+
+        // Extract values for Sendable closure before crossing isolation boundary
+        let providerCopy: any EmailProviderProtocol = provider
+        let tokenCopy = token
+        let dataCopy = composeData
+
+        Task { @Sendable in
+            try? await providerCopy.send(accessToken: tokenCopy, data: dataCopy)
+        }
+
+        return httpResponse(status: 202, body: #"{"ok":true,"status":"queued"}"#)
+    }
+
+    private func jsonArrayResponse(_ items: [[String: Any]]) -> String {
+        guard let data = try? JSONSerialization.data(withJSONObject: items),
+              let json = String(data: data, encoding: .utf8) else {
+            return httpResponse(status: 500, body: #"{"error":"Serialization error"}"#)
+        }
+        return httpResponse(status: 200, body: json)
     }
 }

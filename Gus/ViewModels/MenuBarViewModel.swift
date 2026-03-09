@@ -61,6 +61,10 @@ final class MenuBarViewModel {
         self.emailSyncService = EmailSyncService(modelContext: modelContext, oauthService: self.oauthService)
         self.questionRouter = QuestionRouter()
         self.questionRouter.whatsAppService = self.whatsAppService
+        self.questionRouter.emailEscalationService = EmailEscalationService(
+            modelContext: modelContext,
+            syncService: self.emailSyncService
+        )
         self.agentScheduler.questionRouter = self.questionRouter
 
         // Wire work graph into planner for urgency boost
