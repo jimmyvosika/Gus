@@ -1,0 +1,186 @@
+import Foundation
+import EventKit
+import Combine
+import os
+
+struct CalendarEvent: Identifiable, Sendable {
+    let id: String
+    let title: String
+    let startDate: Date
+    let endDate: Date
+    let isAllDay: Bool
+    let calendarName: String
+    let isFocusBlock: Bool
+}
+
+@Observable
+final class CalendarService: @unchecked Sendable {
+    private let logger = Logger(subsystem: "com.gus", category: "CalendarService")
+    private let eventStore = EKEventStore()
+    private var timer: AnyCancellable?
+    private var storeObserver: Any?
+
+    // MARK: - State
+
+    var todayEvents: [CalendarEvent] = []
+    private(set) var currentEvent: CalendarEvent?
+    private(set) var nextEvent: CalendarEvent?
+    private(set) var minutesUntilNextEvent: Int?
+    private(set) var isBusy: Bool = false
+    private(set) var isInPreMeetingBuffer: Bool = false
+    private(set) var isFocusBlock: Bool = false
+
+    // MARK: - Configuration
+
+    var isEnabled: Bool = true {
+        didSet { UserDefaults.standard.set(isEnabled, forKey: "calendar.enabled") }
+    }
+    var bufferMinutes: Int = 15 {
+        didSet { UserDefaults.standard.set(bufferMinutes, forKey: "calendar.bufferMinutes") }
+    }
+    var focusKeywords: [String] = ["focus", "deep work", "do not disturb", "blocked"] {
+        didSet {
+            UserDefaults.standard.set(focusKeywords.joined(separator: ","), forKey: "calendar.focusKeywords")
+        }
+    }
+    var selectedCalendarIDs: Set<String> = [] {
+        didSet {
+            UserDefaults.standard.set(Array(selectedCalendarIDs).joined(separator: ","), forKey: "calendar.selectedCalendarIDs")
+        }
+    }
+
+    // MARK: - Init
+
+    init() {
+        let defaults = UserDefaults.standard
+        if defaults.object(forKey: "calendar.enabled") != nil {
+            isEnabled = defaults.bool(forKey: "calendar.enabled")
+        }
+        let savedBuffer = defaults.integer(forKey: "calendar.bufferMinutes")
+        if savedBuffer > 0 { bufferMinutes = savedBuffer }
+        if let savedKeywords = defaults.string(forKey: "calendar.focusKeywords"), !savedKeywords.isEmpty {
+            focusKeywords = savedKeywords.split(separator: ",").map { String($0).trimmingCharacters(in: .whitespaces) }
+        }
+        if let savedIDs = defaults.string(forKey: "calendar.selectedCalendarIDs"), !savedIDs.isEmpty {
+            selectedCalendarIDs = Set(savedIDs.split(separator: ",").map(String.init))
+        }
+    }
+
+    // MARK: - Start/Stop
+
+    func startMonitoring() {
+        guard isEnabled else { return }
+        requestAccess()
+
+        timer = Timer.publish(every: 300, on: .main, in: .common) // every 5 min
+            .autoconnect()
+            .sink { [weak self] _ in
+                self?.fetchTodayEvents()
+            }
+
+        storeObserver = NotificationCenter.default.addObserver(
+            forName: .EKEventStoreChanged, object: eventStore, queue: .main
+        ) { [weak self] _ in
+            self?.fetchTodayEvents()
+        }
+    }
+
+    func stopMonitoring() {
+        timer?.cancel()
+        timer = nil
+        if let observer = storeObserver {
+            NotificationCenter.default.removeObserver(observer)
+            storeObserver = nil
+        }
+    }
+
+    // MARK: - Access
+
+    private func requestAccess() {
+        eventStore.requestFullAccessToEvents { [weak self] granted, error in
+            if granted {
+                self?.logger.info("Calendar access granted")
+                Task { @MainActor in self?.fetchTodayEvents() }
+            } else {
+                self?.logger.warning("Calendar access denied: \(error?.localizedDescription ?? "unknown")")
+            }
+        }
+    }
+
+    /// All calendars available in the event store.
+    var availableCalendars: [(id: String, title: String)] {
+        eventStore.calendars(for: .event).map { ($0.calendarIdentifier, $0.title) }
+    }
+
+    // MARK: - Fetch
+
+    func fetchTodayEvents() {
+        guard isEnabled else { return }
+        let cal = Calendar.current
+        let start = cal.startOfDay(for: Date())
+        guard let end = cal.date(byAdding: .day, value: 1, to: start) else { return }
+
+        let predicate = eventStore.predicateForEvents(withStart: start, end: end, calendars: nil)
+        let ekEvents = eventStore.events(matching: predicate)
+
+        todayEvents = ekEvents
+            .filter { event in
+                if selectedCalendarIDs.isEmpty { return true }
+                return selectedCalendarIDs.contains(event.calendar.calendarIdentifier)
+            }
+            .map { event in
+                CalendarEvent(
+                    id: event.eventIdentifier,
+                    title: event.title ?? "",
+                    startDate: event.startDate,
+                    endDate: event.endDate,
+                    isAllDay: event.isAllDay,
+                    calendarName: event.calendar.title,
+                    isFocusBlock: isFocusTitle(event.title ?? "")
+                )
+            }
+            .sorted { $0.startDate < $1.startDate }
+
+        refreshComputedState()
+    }
+
+    // MARK: - Computed State
+
+    func refreshComputedState(now: Date = Date()) {
+        let nonAllDay = todayEvents.filter { !$0.isAllDay }
+
+        // Current event: happening right now
+        currentEvent = nonAllDay.first { $0.startDate <= now && $0.endDate > now }
+        isBusy = currentEvent != nil
+
+        // Focus block
+        isFocusBlock = currentEvent?.isFocusBlock ?? false
+
+        // Next event: first event that starts after now
+        nextEvent = nonAllDay.first { $0.startDate > now }
+        if let next = nextEvent {
+            minutesUntilNextEvent = Int(next.startDate.timeIntervalSince(now) / 60)
+            isInPreMeetingBuffer = (minutesUntilNextEvent ?? Int.max) <= bufferMinutes
+        } else {
+            minutesUntilNextEvent = nil
+            isInPreMeetingBuffer = false
+        }
+    }
+
+    // MARK: - Focus Detection
+
+    func isFocusTitle(_ title: String) -> Bool {
+        let lower = title.lowercased()
+        return focusKeywords.contains { lower.contains($0.lowercased()) }
+    }
+
+    // MARK: - Free Hours
+
+    func freeHoursToday(workdayStart: Int = 8, workdayEnd: Int = 18) -> Int {
+        let workdayMinutes = (workdayEnd - workdayStart) * 60
+        let meetingMinutes = todayEvents
+            .filter { !$0.isAllDay }
+            .reduce(0) { $0 + Int($1.endDate.timeIntervalSince($1.startDate) / 60) }
+        return max(0, workdayMinutes - meetingMinutes) / 60
+    }
+}
