@@ -1,7 +1,15 @@
 import Foundation
 import AuthenticationServices
 import CryptoKit
+import AppKit
 import os
+
+/// Provides the presentation anchor for ASWebAuthenticationSession on macOS.
+private final class OAuthPresentationContext: NSObject, ASWebAuthenticationPresentationContextProviding {
+    func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {
+        NSApplication.shared.keyWindow ?? NSApplication.shared.windows.first { $0.isVisible } ?? NSWindow()
+    }
+}
 
 /// Handles OAuth 2.0 + PKCE authentication flows for Gmail and Outlook.
 @Observable
@@ -9,6 +17,8 @@ final class OAuthService: @unchecked Sendable {
     private(set) var isAuthenticating: Bool = false
     private(set) var lastError: String? = nil
     private let logger = Logger(subsystem: "com.gus", category: "OAuthService")
+    /// Kept alive during auth to satisfy ASWebAuthenticationSession's weak reference
+    private var presentationContext: OAuthPresentationContext?
 
     // MARK: - OAuth Endpoints
 
@@ -197,11 +207,15 @@ final class OAuthService: @unchecked Sendable {
 
     @MainActor
     private func startAuthSession(url: URL, expectedState: String) async throws -> String {
-        try await withCheckedThrowingContinuation { continuation in
+        let context = OAuthPresentationContext()
+        self.presentationContext = context
+
+        return try await withCheckedThrowingContinuation { continuation in
             let session = ASWebAuthenticationSession(
                 url: url,
                 callbackURLScheme: Self.callbackScheme
-            ) { callbackURL, error in
+            ) { [weak self] callbackURL, error in
+                self?.presentationContext = nil
                 if let error = error {
                     continuation.resume(throwing: OAuthError.authFailed(error.localizedDescription))
                     return
@@ -216,7 +230,7 @@ final class OAuthService: @unchecked Sendable {
                 }
                 continuation.resume(returning: code)
             }
-            session.presentationContextProvider = NSApplication.shared.keyWindow as? ASWebAuthenticationPresentationContextProviding
+            session.presentationContextProvider = context
             session.prefersEphemeralWebBrowserSession = false
             session.start()
         }

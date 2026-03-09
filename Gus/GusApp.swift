@@ -94,12 +94,23 @@ struct GusApp: App {
         let wg = WorkGraphService(modelContext: wgContext)
         self.workGraphService = wg
 
+        // Create ViewModel eagerly so Settings and all scenes have access immediately.
+        // Uses its own ModelContext (not container.mainContext which requires main actor).
+        let vmContext = ModelContext(container)
+        SeedDataService.seedIfNeeded(context: vmContext)
+        let vm = MenuBarViewModel(modelContext: vmContext, workbenchManager: wb, workGraphService: wg)
+        _menuBarViewModel = State(initialValue: vm)
+
         // Start the local API server for agent integration
         let server = APIServer(container: container)
         server.workbenchManager = wb
         server.workGraphService = wg
+        server.agentScheduler = vm.agentScheduler
         server.start()
         apiServer = server
+
+        vm.requestNotificationPermission()
+        vm.refreshSuggestions()
     }
 
     var body: some Scene {
@@ -109,16 +120,6 @@ struct GusApp: App {
                     MenuBarView(viewModel: vm)
                     NudgeWindowController(nudgeService: vm.nudgeService)
                 }
-            } else {
-                Text("Loading...")
-                    .onAppear {
-                        let context = container.mainContext
-                        SeedDataService.seedIfNeeded(context: context)
-                        menuBarViewModel = MenuBarViewModel(modelContext: context, workbenchManager: workbenchManager, workGraphService: workGraphService)
-                        apiServer?.agentScheduler = menuBarViewModel?.agentScheduler
-                        menuBarViewModel?.requestNotificationPermission()
-                        menuBarViewModel?.refreshSuggestions()
-                    }
             }
         } label: {
             HStack(spacing: 4) {
