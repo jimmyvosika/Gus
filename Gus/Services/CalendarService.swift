@@ -69,7 +69,7 @@ final class CalendarService: @unchecked Sendable {
     // MARK: - Start/Stop
 
     func startMonitoring() {
-        guard isEnabled else { return }
+        guard isEnabled, timer == nil else { return }
         requestAccess()
 
         timer = Timer.publish(every: 300, on: .main, in: .common) // every 5 min
@@ -177,10 +177,39 @@ final class CalendarService: @unchecked Sendable {
     // MARK: - Free Hours
 
     func freeHoursToday(workdayStart: Int = 8, workdayEnd: Int = 18) -> Int {
-        let workdayMinutes = (workdayEnd - workdayStart) * 60
-        let meetingMinutes = todayEvents
+        let cal = Calendar.current
+        let today = cal.startOfDay(for: Date())
+        let wStart = today.addingTimeInterval(Double(workdayStart) * 3600)
+        let wEnd = today.addingTimeInterval(Double(workdayEnd) * 3600)
+        let workdaySeconds = Double(workdayEnd - workdayStart) * 3600
+
+        // Clamp events to workday window and merge overlaps
+        let intervals = todayEvents
             .filter { !$0.isAllDay }
-            .reduce(0) { $0 + Int($1.endDate.timeIntervalSince($1.startDate) / 60) }
-        return max(0, workdayMinutes - meetingMinutes) / 60
+            .map { (max($0.startDate, wStart), min($0.endDate, wEnd)) }
+            .filter { $0.0 < $0.1 }
+            .sorted { $0.0 < $1.0 }
+
+        var busySeconds: Double = 0
+        var mergeStart: Date?
+        var mergeEnd: Date?
+        for (s, e) in intervals {
+            if let ms = mergeStart, let me = mergeEnd {
+                if s <= me {
+                    mergeEnd = max(me, e)
+                } else {
+                    busySeconds += me.timeIntervalSince(ms)
+                    mergeStart = s
+                    mergeEnd = e
+                }
+            } else {
+                mergeStart = s
+                mergeEnd = e
+            }
+        }
+        if let ms = mergeStart, let me = mergeEnd {
+            busySeconds += me.timeIntervalSince(ms)
+        }
+        return max(0, Int((workdaySeconds - busySeconds) / 3600))
     }
 }
