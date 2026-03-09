@@ -18,6 +18,7 @@ final class MenuBarViewModel {
     let agentScheduler: AgentScheduler
     let questionRouter: QuestionRouter
     let oauthService: OAuthService
+    let emailSyncService: EmailSyncService
     private let modelContext: ModelContext
 
     /// Bumped when task data changes in another window, forcing re-evaluation of task queries
@@ -57,6 +58,7 @@ final class MenuBarViewModel {
         self.agentScheduler = AgentScheduler(modelContext: modelContext, workbenchManager: wb)
         self.agentScheduler.whatsAppService = self.whatsAppService
         self.oauthService = OAuthService()
+        self.emailSyncService = EmailSyncService(modelContext: modelContext, oauthService: self.oauthService)
         self.questionRouter = QuestionRouter()
         self.questionRouter.whatsAppService = self.whatsAppService
         self.agentScheduler.questionRouter = self.questionRouter

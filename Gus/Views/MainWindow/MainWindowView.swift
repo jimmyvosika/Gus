@@ -52,6 +52,16 @@ struct MainWindowView: View {
             .tabItem { Label("Work Graph", systemImage: "point.3.connected.trianglepath.dotted") }
             .tag("workgraph")
 
+            EmailInboxView(
+                viewModel: EmailInboxViewModel(
+                    modelContext: modelContext,
+                    syncService: menuBarVM.emailSyncService
+                ),
+                modelContext: modelContext
+            )
+            .tabItem { Label("Email", systemImage: "envelope") }
+            .tag("email")
+
             AgentChatView(modelContext: modelContext, pendingTaskID: $pendingAgentTaskID)
                 .tabItem { Label("Agent", systemImage: "sparkle") }
                 .tag("agent")
