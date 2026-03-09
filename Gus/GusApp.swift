@@ -29,7 +29,8 @@ struct GusApp: App {
         EmailFilterRule.self,
         EmailContact.self,
         EmailDraft.self,
-        EmailWritingStyle.self
+        EmailWritingStyle.self,
+        EmailMetrics.self
     ])
 
     // MARK: - Migration from ShyftBlox
