@@ -877,3 +877,27 @@ enum ProjectEmoji {
         return available.randomElement() ?? all.randomElement() ?? "📝"
     }
 }
+
+// MARK: - Idle Level
+
+enum IdleLevel: String, Codable, CaseIterable, Sendable {
+    case active = "active"
+    case idle = "idle"
+    case deepIdle = "deep_idle"
+
+    var label: String {
+        switch self {
+        case .active: "Active"
+        case .idle: "Idle"
+        case .deepIdle: "Deep Idle"
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .active: "person.fill"
+        case .idle: "moon.fill"
+        case .deepIdle: "moon.stars.fill"
+        }
+    }
+}
