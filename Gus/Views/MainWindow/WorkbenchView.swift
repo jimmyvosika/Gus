@@ -185,11 +185,16 @@ struct WorkbenchView: View {
                 .font(.caption)
                 .frame(width: 16)
 
-            // Label
-            Text(session.label)
-                .font(.caption.weight(.medium))
-                .lineLimit(1)
-                .frame(maxWidth: 120, alignment: .leading)
+            // Label + timestamp stacked
+            VStack(alignment: .leading, spacing: 1) {
+                Text(session.label)
+                    .font(.caption.weight(.medium))
+                    .lineLimit(1)
+                Text(formatSessionDate(session.startedAt ?? session.createdAt))
+                    .font(.system(.caption2))
+                    .foregroundStyle(.tertiary)
+            }
+            .frame(maxWidth: 120, alignment: .leading)
 
             // Command
             Text(session.commandSummary)
@@ -345,5 +350,21 @@ struct WorkbenchView: View {
         if bytes < 1024 { return "\(bytes) B" }
         if bytes < 1024 * 1024 { return "\(bytes / 1024) KB" }
         return String(format: "%.1f MB", Double(bytes) / 1_048_576.0)
+    }
+
+    private func formatSessionDate(_ date: Date) -> String {
+        let calendar = Calendar.current
+        let timeFormatter = DateFormatter()
+        timeFormatter.dateFormat = "h:mm a"
+
+        if calendar.isDateInToday(date) {
+            return "Today \(timeFormatter.string(from: date))"
+        } else if calendar.isDateInYesterday(date) {
+            return "Yesterday \(timeFormatter.string(from: date))"
+        } else {
+            let dayFormatter = DateFormatter()
+            dayFormatter.dateFormat = "MMM d, h:mm a"
+            return dayFormatter.string(from: date)
+        }
     }
 }
