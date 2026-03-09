@@ -2,6 +2,7 @@ import SwiftUI
 
 struct AuditLogView: View {
     let entries: [PolicyAuditEntry]
+    var onSelect: ((PolicyAuditEntry) -> Void)? = nil
 
     var body: some View {
         if entries.isEmpty {
@@ -11,7 +12,12 @@ struct AuditLogView: View {
         } else {
             VStack(spacing: 2) {
                 ForEach(entries, id: \.id) { entry in
-                    auditRow(entry)
+                    Button {
+                        onSelect?(entry)
+                    } label: {
+                        auditRow(entry)
+                    }
+                    .buttonStyle(.plain)
                 }
             }
         }

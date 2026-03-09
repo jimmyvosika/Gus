@@ -1,4 +1,6 @@
 import SwiftUI
+import AppKit
+import UniformTypeIdentifiers
 
 struct AutopilotView: View {
     @Bindable var viewModel: AutopilotViewModel
@@ -12,31 +14,45 @@ struct AutopilotView: View {
                 .padding(.top, 12)
                 .padding(.bottom, 8)
 
+            // Segmented picker
+            Picker("", selection: $viewModel.selectedSegment) {
+                ForEach(AutopilotSegment.allCases, id: \.self) { seg in
+                    Text(seg.rawValue).tag(seg)
+                }
+            }
+            .pickerStyle(.segmented)
+            .padding(.horizontal, 16)
+            .padding(.bottom, 8)
+
             Divider()
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 24) {
-                    policyRulesSection
-                    trustPatternsSection
-                    auditLogSection
-                    // WhatsApp settings link
-                    HStack {
-                        Spacer()
-                        Button {
-                            openSettings()
-                        } label: {
-                            Label("Configure WhatsApp in Settings (⌘,)", systemImage: "gear")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                        .buttonStyle(.plain)
-                        Spacer()
+                    switch viewModel.selectedSegment {
+                    case .rules:
+                        policyRulesSection
+                    case .patterns:
+                        trustPatternStatsRow
+                        trustPatternsSection
+                        graduationHistorySection
+                    case .analytics:
+                        AutopilotAnalyticsView(viewModel: viewModel)
+                    case .settings:
+                        OvernightModeSettings(viewModel: viewModel)
                     }
+
+                    // Audit log always visible
+                    auditLogSection
                 }
                 .padding(16)
             }
         }
         .onAppear { viewModel.refresh() }
+        .sheet(isPresented: $viewModel.showingAuditDetail) {
+            if let entry = viewModel.selectedAuditEntry {
+                AuditDetailSheet(entry: entry, viewModel: viewModel)
+            }
+        }
     }
 
     // MARK: - Status Bar
@@ -99,24 +115,36 @@ struct AutopilotView: View {
                 }
 
                 if viewModel.rules.isEmpty {
-                    Text("No rules configured. Seed defaults or create a rule.")
+                    Text("No rules configured. Use Templates or create a rule.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .padding(.vertical, 4)
                 }
 
-                Button {
-                    viewModel.editingRule = nil
-                    viewModel.showingRuleEditor = true
-                } label: {
-                    Label("Add Rule", systemImage: "plus")
-                        .font(.caption)
-                }
-                .sheet(isPresented: $viewModel.showingRuleEditor) {
-                    PolicyRuleEditor(
-                        viewModel: viewModel,
-                        existingRule: viewModel.editingRule
-                    )
+                HStack {
+                    Button {
+                        viewModel.showingTemplates = true
+                    } label: {
+                        Label("Templates", systemImage: "doc.on.doc")
+                            .font(.caption)
+                    }
+                    .sheet(isPresented: $viewModel.showingTemplates) {
+                        RuleTemplateSheet(viewModel: viewModel)
+                    }
+
+                    Button {
+                        viewModel.editingRule = nil
+                        viewModel.showingRuleEditor = true
+                    } label: {
+                        Label("Add Rule", systemImage: "plus")
+                            .font(.caption)
+                    }
+                    .sheet(isPresented: $viewModel.showingRuleEditor) {
+                        PolicyRuleEditor(
+                            viewModel: viewModel,
+                            existingRule: viewModel.editingRule
+                        )
+                    }
                 }
             }
         }
@@ -135,7 +163,8 @@ struct AutopilotView: View {
     }
 
     private func ruleRow(_ rule: PolicyRule) -> some View {
-        HStack(spacing: 8) {
+        let conflicts = viewModel.conflictsFor(rule)
+        return HStack(spacing: 8) {
             // Enable toggle
             Toggle("", isOn: Binding(
                 get: { rule.isEnabled },
@@ -150,6 +179,14 @@ struct AutopilotView: View {
                 .font(.caption)
                 .lineLimit(1)
                 .frame(maxWidth: .infinity, alignment: .leading)
+
+            // Conflict warning
+            if !conflicts.isEmpty {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.caption2)
+                    .foregroundStyle(.yellow)
+                    .help("Conflicts with: \(conflicts.map(\.name).joined(separator: ", "))")
+            }
 
             // Tool pattern
             Text(rule.toolPattern)
@@ -283,6 +320,68 @@ struct AutopilotView: View {
         .padding(.vertical, 3)
     }
 
+    // MARK: - Trust Pattern Analytics
+
+    private var trustPatternStatsRow: some View {
+        HStack {
+            Text(viewModel.trustPatternSummary)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            Spacer()
+            Button("Reset All") { viewModel.resetAllTrustPatterns() }
+                .font(.caption)
+            Button("Export") { exportPatterns() }
+                .font(.caption)
+        }
+    }
+
+    private var graduationHistorySection: some View {
+        EditorSection("Recently Graduated") {
+            let graduated = viewModel.graduatedPatterns.prefix(10)
+            if graduated.isEmpty {
+                Text("No patterns have graduated yet.")
+                    .font(.caption).foregroundStyle(.secondary)
+            } else {
+                VStack(spacing: 4) {
+                    ForEach(Array(graduated), id: \.id) { pattern in
+                        HStack {
+                            Text(pattern.toolSignature)
+                                .font(.caption.monospaced())
+                            Text(pattern.agent.label)
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                            Spacer()
+                            if let date = pattern.graduatedAt {
+                                Text(date, style: .date)
+                                    .font(.caption2)
+                                    .foregroundStyle(.tertiary)
+                            }
+                            Text("AUTO")
+                                .font(.caption2.weight(.bold))
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 1)
+                                .background(Color.green.opacity(0.15))
+                                .foregroundStyle(.green)
+                                .clipShape(Capsule())
+                        }
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                    }
+                }
+            }
+        }
+    }
+
+    private func exportPatterns() {
+        guard let data = viewModel.exportTrustPatterns() else { return }
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.json]
+        panel.nameFieldStringValue = "trust-patterns.json"
+        if panel.runModal() == .OK, let url = panel.url {
+            try? data.write(to: url)
+        }
+    }
+
     // MARK: - Audit Log
 
     private var auditLogSection: some View {
@@ -309,7 +408,10 @@ struct AutopilotView: View {
                     Spacer()
                 }
 
-                AuditLogView(entries: viewModel.filteredAuditEntries)
+                AuditLogView(entries: viewModel.filteredAuditEntries) { entry in
+                    viewModel.selectedAuditEntry = entry
+                    viewModel.showingAuditDetail = true
+                }
             }
         }
     }

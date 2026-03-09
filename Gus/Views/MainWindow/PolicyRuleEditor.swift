@@ -14,6 +14,7 @@ struct PolicyRuleEditor: View {
     @State private var riskLevel: RiskLevel = .medium
     @State private var action: PolicyAction = .ask
     @State private var priority: Int = 50
+    @State private var conflicts: [PolicyRule] = []
 
     var body: some View {
         VStack(spacing: 0) {
@@ -129,6 +130,25 @@ struct PolicyRuleEditor: View {
                                 .labelsHidden()
                         }
                     }
+                    // Conflict warning
+                    if !conflicts.isEmpty {
+                        HStack(spacing: 8) {
+                            Image(systemName: "exclamationmark.triangle.fill")
+                                .foregroundStyle(.yellow)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Potential conflicts detected")
+                                    .font(.caption.weight(.medium))
+                                ForEach(conflicts, id: \.id) { c in
+                                    Text("\u{2022} \(c.name) (\(c.action.label), priority \(c.priority))")
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                        }
+                        .padding(12)
+                        .background(Color.yellow.opacity(0.1))
+                        .cornerRadius(8)
+                    }
                 }
                 .padding(24)
             }
@@ -147,8 +167,11 @@ struct PolicyRuleEditor: View {
             .padding(.horizontal, 24)
             .padding(.vertical, 12)
         }
-        .frame(width: 500, height: 520)
-        .onAppear { loadExisting() }
+        .frame(width: 500, height: 560)
+        .onAppear { loadExisting(); checkConflicts() }
+        .onChange(of: toolPattern) { _, _ in checkConflicts() }
+        .onChange(of: commandPattern) { _, _ in checkConflicts() }
+        .onChange(of: action) { _, _ in checkConflicts() }
     }
 
     private func loadExisting() {
@@ -162,6 +185,16 @@ struct PolicyRuleEditor: View {
         riskLevel = rule.riskLevel
         action = rule.action
         priority = rule.priority
+    }
+
+    private func checkConflicts() {
+        let tempRule = existingRule ?? PolicyRule(name: name)
+        tempRule.toolPattern = toolPattern
+        tempRule.commandPattern = commandPattern
+        tempRule.pathPattern = pathPattern
+        tempRule.action = action
+        tempRule.agent = agent
+        conflicts = viewModel.policyEngine.detectConflicts(for: tempRule)
     }
 
     private func save() {
