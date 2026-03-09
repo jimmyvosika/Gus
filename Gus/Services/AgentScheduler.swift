@@ -13,6 +13,8 @@ final class AgentScheduler: @unchecked Sendable {
     private let policyEngine: PolicyEngine
     var whatsAppService: WhatsAppService?
     var questionRouter: QuestionRouter?
+    var idleDetectionService: IdleDetectionService?
+    var calendarService: CalendarService?
     private(set) var powerScheduler = PowerScheduler()
     private(set) var activePipelines: [UUID: AgentPipeline] = [:]
     private let logger = Logger(subsystem: "com.gus", category: "AgentScheduler")
@@ -155,6 +157,19 @@ final class AgentScheduler: @unchecked Sendable {
         return candidate
     }
 
+    // MARK: - Scheduling Context
+
+    func buildSchedulingContext() -> SchedulingContext {
+        SchedulingContext(
+            isOvernightWindow: isWithinOvernightWindow(),
+            isUserIdle: idleDetectionService?.isIdle ?? false,
+            idleLevel: idleDetectionService?.idleLevel ?? .active,
+            isBusy: calendarService?.isBusy ?? false,
+            isPreMeetingBuffer: calendarService?.isInPreMeetingBuffer ?? false,
+            isFocusBlock: calendarService?.isFocusBlock ?? false
+        )
+    }
+
     // MARK: - Tick (called every 60s)
 
     private func tick() {
@@ -219,8 +234,12 @@ final class AgentScheduler: @unchecked Sendable {
 
     /// During daytime, tasks with heavyweight pending steps are deferred to overnight.
     private func isEligibleByTimeOfDay(task: ProjectTask) -> Bool {
-        if isWithinOvernightWindow() { return true }
+        let context = buildSchedulingContext()
 
+        // If heavyweight tasks are allowed, everything is eligible
+        if context.allowsHeavyweight { return true }
+
+        // Check if this task has heavyweight pending steps
         let tid = task.id
         let pendingRaw = AgentStepStatus.pending.rawValue
         let heavyRaw = ResourceWeight.heavyweight.rawValue
@@ -228,7 +247,12 @@ final class AgentScheduler: @unchecked Sendable {
             $0.taskID == tid && $0.statusRaw == pendingRaw && $0.resourceWeight == heavyRaw
         })
         let heavySteps = (try? modelContext.fetch(descriptor)) ?? []
-        return heavySteps.isEmpty
+
+        // If no heavy steps, it's lightweight/moderate — check moderate eligibility
+        if heavySteps.isEmpty { return context.allowsModerate }
+
+        // Has heavyweight steps and we can't run heavyweight: defer
+        return false
     }
 
     // MARK: - Agent Task Auto-Pickup
