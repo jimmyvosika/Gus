@@ -28,6 +28,24 @@ final class TrustPattern {
 
     var createdAt: Date = Date()
 
+    /// When this pattern first graduated to auto-approved
+    var graduatedAt: Date? = nil
+
+    /// JSON array of approval timestamps for velocity tracking
+    var approvalHistoryData: Data? = nil
+
+    // MARK: - Approval History
+
+    var approvalHistory: [Date] {
+        get {
+            guard let data = approvalHistoryData else { return [] }
+            return (try? JSONDecoder().decode([Date].self, from: data)) ?? []
+        }
+        set {
+            approvalHistoryData = try? JSONEncoder().encode(newValue)
+        }
+    }
+
     // MARK: - Computed accessors
 
     var agent: AgentType {
@@ -53,8 +71,12 @@ final class TrustPattern {
     func recordApproval() {
         approvalCount += 1
         lastApprovedAt = Date()
-        if approvalCount >= autoApproveThreshold {
+        var history = approvalHistory
+        history.append(Date())
+        approvalHistory = history
+        if approvalCount >= autoApproveThreshold && !isAutoApproved {
             isAutoApproved = true
+            graduatedAt = Date()
         }
     }
 }

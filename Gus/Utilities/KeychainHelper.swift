@@ -28,6 +28,8 @@ enum KeychainHelper {
         case outlookClientID = "outlook-client-id"
         case outlookClientSecret = "outlook-client-secret"
         case emailEscalationRecipient = "email-escalation-recipient"
+        case overnightStartHour = "overnight-start-hour"
+        case overnightEndHour = "overnight-end-hour"
     }
 
     // MARK: - Public API

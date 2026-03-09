@@ -569,6 +569,45 @@ final class PolicyEngine {
         return (try? modelContext.fetch(descriptor)) ?? []
     }
 
+    // MARK: - Conflict Detection
+
+    /// Detect rules that overlap with the given rule but have different actions.
+    func detectConflicts(for rule: PolicyRule) -> [PolicyRule] {
+        let allRules = allRules().filter { $0.id != rule.id && $0.isEnabled }
+        var conflicts: [PolicyRule] = []
+
+        for other in allRules {
+            if other.action == rule.action { continue }
+
+            let toolOverlap = patternsOverlap(rule.toolPattern, other.toolPattern)
+            guard toolOverlap else { continue }
+
+            let cmdOverlap = rule.commandPattern.isEmpty || other.commandPattern.isEmpty ||
+                rule.commandPattern == other.commandPattern
+            guard cmdOverlap else { continue }
+
+            let pathOverlap = rule.pathPattern.isEmpty || other.pathPattern.isEmpty ||
+                rule.pathPattern == other.pathPattern
+            guard pathOverlap else { continue }
+
+            let agentOverlap = rule.agent == .any || other.agent == .any || rule.agent == other.agent
+            guard agentOverlap else { continue }
+
+            conflicts.append(other)
+        }
+
+        return conflicts
+    }
+
+    /// Check if two glob/pipe patterns could match the same string.
+    private func patternsOverlap(_ a: String, _ b: String) -> Bool {
+        if a == "*" || b == "*" { return true }
+        if a == b { return true }
+        let aParts = Set(a.components(separatedBy: "|"))
+        let bParts = Set(b.components(separatedBy: "|"))
+        return !aParts.isDisjoint(with: bParts)
+    }
+
     // MARK: - Seed Default Rules
 
     /// Create sensible default rules on first launch

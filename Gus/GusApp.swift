@@ -15,7 +15,7 @@ struct GusApp: App {
         Project.self, ProjectRules.self, Week.self,
         WeeklyOverride.self, Session.self, PlanQueueItem.self,
         ProjectTask.self,
-        PolicyRule.self, PolicyAuditEntry.self, TrustPattern.self,
+        PolicyRule.self, PolicyAuditEntry.self, TrustPattern.self, PolicyMetrics.self,
         WorkbenchSession.self,
         MeetingTranscript.self, WorkItem.self,
         OvernightBatch.self,
