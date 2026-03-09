@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 @testable import Gus
 
@@ -28,6 +29,7 @@ struct IdleDetectionTests {
     }
 
     @Test func serviceReportsIdleWhenBeyondThreshold() {
+        UserDefaults.standard.removeObject(forKey: "idle.thresholdMinutes")
         let service = IdleDetectionService()
         service.thresholdMinutes = 5
         service.updateIdleState(secondsIdle: 301)
@@ -42,6 +44,7 @@ struct IdleDetectionTests {
     }
 
     @Test func serviceReportsActiveWhenBelowThreshold() {
+        UserDefaults.standard.removeObject(forKey: "idle.thresholdMinutes")
         let service = IdleDetectionService()
         service.thresholdMinutes = 5
         service.updateIdleState(secondsIdle: 299)
@@ -50,7 +53,26 @@ struct IdleDetectionTests {
     }
 
     @Test func thresholdDefaultsTo5Minutes() {
+        UserDefaults.standard.removeObject(forKey: "idle.thresholdMinutes")
         let service = IdleDetectionService()
         #expect(service.thresholdMinutes == 5)
+    }
+
+    @Test func exactThresholdBoundaryIsIdle() {
+        UserDefaults.standard.removeObject(forKey: "idle.thresholdMinutes")
+        let service = IdleDetectionService()
+        service.thresholdMinutes = 5
+        service.updateIdleState(secondsIdle: 300) // exactly 5 minutes
+        #expect(service.idleLevel == .idle)
+        #expect(service.isIdle == true)
+    }
+
+    @Test func recoveryFromDeepIdleToActive() {
+        let service = IdleDetectionService()
+        service.updateIdleState(secondsIdle: 1801)
+        #expect(service.idleLevel == .deepIdle)
+        service.updateIdleState(secondsIdle: 0)
+        #expect(service.idleLevel == .active)
+        #expect(service.isIdle == false)
     }
 }

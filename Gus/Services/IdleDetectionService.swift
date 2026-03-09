@@ -31,6 +31,7 @@ final class IdleDetectionService: @unchecked Sendable {
 
     /// Start polling CGEventSource for idle time every 15 seconds.
     func startMonitoring() {
+        guard timer == nil else { return }
         timer = Timer.publish(every: 15, on: .main, in: .common)
             .autoconnect()
             .sink { [weak self] _ in
@@ -47,7 +48,8 @@ final class IdleDetectionService: @unchecked Sendable {
     // MARK: - Polling
 
     private func poll() {
-        let seconds = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: .null)
+        let anyInputEventType = CGEventType(rawValue: UInt32.max)!
+        let seconds = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: anyInputEventType)
         updateIdleState(secondsIdle: seconds)
     }
 
