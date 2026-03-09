@@ -119,7 +119,8 @@ final class DashboardViewModel {
         )
         if let tasks = try? modelContext.fetch(reviewDescriptor) {
             for task in tasks {
-                let (projectName, projectColor) = projectInfo(for: task.id)
+                let projectName = task.project?.name ?? "Unknown"
+                let projectColor = task.project?.colorHex ?? "#888888"
                 items.append(TriageItem(
                     id: task.id,
                     kind: .awaitingReview,
@@ -159,7 +160,7 @@ final class DashboardViewModel {
 
     func markReviewed(task: ProjectTask) {
         task.progress = .done
-        try? modelContext.save()
+        do { try modelContext.save() } catch { logger.error("Save failed: \(error)") }
         NotificationCenter.default.post(name: .taskDataDidChange, object: nil)
         refresh()
     }
@@ -174,25 +175,27 @@ final class DashboardViewModel {
                 task.progress = .done
             }
         }
-        try? modelContext.save()
+        do { try modelContext.save() } catch { logger.error("Save failed: \(error)") }
         NotificationCenter.default.post(name: .taskDataDidChange, object: nil)
         refresh()
     }
 
     func retryStep(stepID: UUID) {
-        let descriptor = FetchDescriptor<AgentStep>(predicate: #Predicate { $0.id == stepID })
+        let sid = stepID
+        let descriptor = FetchDescriptor<AgentStep>(predicate: #Predicate { $0.id == sid })
         guard let step = try? modelContext.fetch(descriptor).first else { return }
         step.statusRaw = AgentStepStatus.pending.rawValue
         step.errorMessage = ""
-        try? modelContext.save()
+        do { try modelContext.save() } catch { logger.error("Save failed: \(error)") }
         refresh()
     }
 
     func skipStep(stepID: UUID) {
-        let descriptor = FetchDescriptor<AgentStep>(predicate: #Predicate { $0.id == stepID })
+        let sid = stepID
+        let descriptor = FetchDescriptor<AgentStep>(predicate: #Predicate { $0.id == sid })
         guard let step = try? modelContext.fetch(descriptor).first else { return }
         step.statusRaw = AgentStepStatus.skipped.rawValue
-        try? modelContext.save()
+        do { try modelContext.save() } catch { logger.error("Save failed: \(error)") }
         refresh()
     }
 
