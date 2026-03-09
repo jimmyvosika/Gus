@@ -18,7 +18,13 @@ struct MainWindowView: View {
                 projectsVM: ProjectsViewModel(modelContext: modelContext),
                 planner: menuBarVM.planner,
                 runner: menuBarVM.runner,
-                agentScheduler: menuBarVM.agentScheduler
+                agentScheduler: menuBarVM.agentScheduler,
+                dashboardVM: DashboardViewModel(
+                    modelContext: modelContext,
+                    calendarService: menuBarVM.calendarService,
+                    agentScheduler: menuBarVM.agentScheduler
+                ),
+                calendarService: menuBarVM.calendarService
             )
             .tabItem { Label("Dashboard", systemImage: "square.grid.2x2") }
             .tag("dashboard")

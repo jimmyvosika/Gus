@@ -188,7 +188,9 @@ struct GusApp: App {
             SettingsView(
                 agentScheduler: menuBarViewModel?.agentScheduler,
                 whatsAppService: menuBarViewModel?.whatsAppService,
-                oauthService: menuBarViewModel?.oauthService
+                oauthService: menuBarViewModel?.oauthService,
+                idleDetectionService: menuBarViewModel?.idleDetectionService,
+                calendarService: menuBarViewModel?.calendarService
             )
             .modelContainer(container)
         }

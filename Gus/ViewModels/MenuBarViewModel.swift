@@ -19,6 +19,8 @@ final class MenuBarViewModel {
     let questionRouter: QuestionRouter
     let oauthService: OAuthService
     let emailSyncService: EmailSyncService
+    let idleDetectionService: IdleDetectionService
+    let calendarService: CalendarService
     private let modelContext: ModelContext
 
     /// Bumped when task data changes in another window, forcing re-evaluation of task queries
@@ -36,6 +38,7 @@ final class MenuBarViewModel {
     private(set) var taskTimingStartedAt: Date?
     var taskTimingElapsed: Int = 0
     private var taskTimingTimer: AnyCancellable?
+    private var calendarNotificationTimer: AnyCancellable?
     private var taskTimerObserver: Any?
 
     // Task timing icon fields (carried via notification)
@@ -59,6 +62,12 @@ final class MenuBarViewModel {
         self.agentScheduler.whatsAppService = self.whatsAppService
         self.oauthService = OAuthService()
         self.emailSyncService = EmailSyncService(modelContext: modelContext, oauthService: self.oauthService)
+        self.idleDetectionService = IdleDetectionService()
+        self.calendarService = CalendarService()
+        self.agentScheduler.idleDetectionService = self.idleDetectionService
+        self.agentScheduler.calendarService = self.calendarService
+        self.idleDetectionService.startMonitoring()
+        self.calendarService.startMonitoring()
         self.questionRouter = QuestionRouter()
         self.questionRouter.whatsAppService = self.whatsAppService
         self.questionRouter.emailEscalationService = EmailEscalationService(
@@ -66,6 +75,18 @@ final class MenuBarViewModel {
             syncService: self.emailSyncService
         )
         self.agentScheduler.questionRouter = self.questionRouter
+
+        calendarNotificationTimer = Timer.publish(every: 15, on: .main, in: .common)
+            .autoconnect()
+            .sink { [weak self] _ in
+                guard let self else { return }
+                let nowAllowed = !self.calendarService.isBusy && !self.calendarService.isFocusBlock
+                let wasAllowed = self.questionRouter.notificationsAllowed
+                self.questionRouter.notificationsAllowed = nowAllowed
+                if !wasAllowed && nowAllowed {
+                    self.questionRouter.flushHeldEscalations()
+                }
+            }
 
         // Wire work graph into planner for urgency boost
         planner.workGraphService = self.workGraphService
@@ -180,6 +201,7 @@ final class MenuBarViewModel {
             NotificationCenter.default.removeObserver(observer)
         }
         taskTimingTimer?.cancel()
+        calendarNotificationTimer?.cancel()
     }
 
     // MARK: - Falling Behind
@@ -237,12 +259,14 @@ final class MenuBarViewModel {
         let bell = reminderService.hasActiveReminders ? "🔔 " : ""
         let autopilot = policyEngine.isEnabled ? "🤖 " : ""
         let overnight = agentScheduler.batchState == .running ? "🌙 " : ""
+        let idle = idleDetectionService.isIdle ? "💤 " : ""
+        let review = morningReviewCount > 0 ? "⚡\(morningReviewCount) " : ""
         switch runner.state {
         case .idle:
             if let projectName = taskTimingProjectName {
                 return "\(overnight)\(autopilot)\(bell)\(behind)\(projectName) | \(TimeFormatting.countdown(seconds: taskTimingElapsed))\(urgent)"
             }
-            return "\(overnight)\(autopilot)\(bell)Gus\(urgent)"
+            return "\(overnight)\(idle)\(review)\(autopilot)\(bell)Gus\(urgent)"
         case .running(_, _, let remaining):
             let name = currentProjectName ?? "Working"
             return "\(overnight)\(autopilot)\(bell)\(behind)\(name) | \(TimeFormatting.countdown(seconds: remaining))\(urgent)"
@@ -519,6 +543,29 @@ final class MenuBarViewModel {
             predicate: #Predicate { $0.awaitingReply == true }
         )
         return (try? modelContext.fetch(descriptor).count) ?? 0
+    }
+
+    /// Count of morning review triage items (for menu bar badge)
+    var morningReviewCount: Int {
+        _ = taskDataVersion
+        let questionDescriptor = FetchDescriptor<TaskMessage>(
+            predicate: #Predicate { $0.awaitingReply == true && $0.senderRaw == "ai" }
+        )
+        let questions = (try? modelContext.fetch(questionDescriptor).count) ?? 0
+
+        let awaitingRaw = TaskProgress.awaitingReview.rawValue
+        let reviewDescriptor = FetchDescriptor<ProjectTask>(
+            predicate: #Predicate { $0.progressRaw == awaitingRaw && $0.isAITask == true }
+        )
+        let reviews = (try? modelContext.fetch(reviewDescriptor).count) ?? 0
+
+        let failedRaw = AgentStepStatus.failed.rawValue
+        let failedDescriptor = FetchDescriptor<AgentStep>(
+            predicate: #Predicate { $0.statusRaw == failedRaw }
+        )
+        let failures = (try? modelContext.fetch(failedDescriptor).count) ?? 0
+
+        return questions + reviews + failures
     }
 
     /// Whether any project has urgent tasks (for menu bar title indicator)

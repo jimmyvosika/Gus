@@ -25,6 +25,8 @@ struct SettingsView: View {
     var agentScheduler: AgentScheduler?
     var whatsAppService: WhatsAppService?
     var oauthService: OAuthService?
+    var idleDetectionService: IdleDetectionService?
+    var calendarService: CalendarService?
 
     private var selectedSection: Binding<SettingsSection> {
         Binding(
@@ -44,7 +46,11 @@ struct SettingsView: View {
             Group {
                 switch selectedSection.wrappedValue {
                 case .general:
-                    GeneralSettingsPane(scheduler: agentScheduler)
+                    GeneralSettingsPane(
+                        scheduler: agentScheduler,
+                        idleDetectionService: idleDetectionService,
+                        calendarService: calendarService
+                    )
                 case .aiProviders:
                     AIProvidersSettingsPane()
                 case .whatsApp:

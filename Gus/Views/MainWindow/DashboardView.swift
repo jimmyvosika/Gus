@@ -9,8 +9,11 @@ struct DashboardView: View {
     let planner: PlannerService
     let runner: RunnerService
     var agentScheduler: AgentScheduler?
+    var dashboardVM: DashboardViewModel?
+    var calendarService: CalendarService?
 
     @State private var showingEditor = false
+    @State private var batchCollapsed = false
     @Environment(\.openWindow) private var openWindow
 
     private let cardColumns = [
@@ -20,6 +23,34 @@ struct DashboardView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
+                // Calendar strip
+                if let cal = calendarService, cal.isEnabled, !cal.todayEvents.isEmpty {
+                    CalendarStripView(
+                        events: cal.todayEvents,
+                        freeHours: cal.freeHoursToday()
+                    )
+                }
+
+                // Triage section
+                if let vm = dashboardVM, !vm.triageItems.isEmpty {
+                    triageSection(vm: vm)
+                }
+
+                // Overnight batch summary
+                if let vm = dashboardVM, !vm.completedOvernight.isEmpty {
+                    OvernightBatchSummary(
+                        tasks: vm.completedOvernight,
+                        onMarkAllReviewed: { vm.markAllReviewed() },
+                        isCollapsed: $batchCollapsed
+                    )
+                }
+
+                // Divider between new sections and existing content
+                if dashboardVM != nil {
+                    Divider()
+                        .padding(.horizontal, 16)
+                }
+
                 // Header
                 HStack {
                     Text("Projects")
@@ -35,7 +66,7 @@ struct DashboardView: View {
                     .help("Add Project")
                 }
                 .padding(.horizontal, 16)
-                .padding(.top, 12)
+                .padding(.top, dashboardVM == nil ? 12 : 0)
 
                 // Cards grid
                 LazyVGrid(columns: cardColumns, spacing: 12) {
@@ -73,10 +104,63 @@ struct DashboardView: View {
             projectsVM.refresh()
             weekVM.refresh()
             planner.refresh()
+            dashboardVM?.refresh()
         }
         .sheet(isPresented: $showingEditor) {
             ProjectEditorView(viewModel: projectsVM)
         }
+    }
+
+    // MARK: - Triage Section
+
+    private func triageSection(vm: DashboardViewModel) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Image(systemName: "bolt.fill")
+                    .foregroundStyle(.orange)
+                Text("\(vm.triageItems.count) items need attention")
+                    .font(.caption.weight(.medium))
+                Spacer()
+            }
+            .padding(.horizontal, 16)
+
+            ForEach(vm.triageItems) { item in
+                TriageItemRow(
+                    item: item,
+                    onReply: { openAgentChat(taskID: item.relatedTaskID) },
+                    onOpenChat: { openAgentChat(taskID: item.relatedTaskID) },
+                    onMarkReviewed: {
+                        let tid = item.relatedTaskID
+                        let descriptor = FetchDescriptor<ProjectTask>(predicate: #Predicate { $0.id == tid })
+                        if let task = try? modelContext.fetch(descriptor).first {
+                            vm.markReviewed(task: task)
+                        }
+                    },
+                    onRetry: {
+                        if let stepID = item.relatedStepID {
+                            vm.retryStep(stepID: stepID)
+                        }
+                    },
+                    onDismiss: {
+                        if let stepID = item.relatedStepID {
+                            vm.skipStep(stepID: stepID)
+                        }
+                    }
+                )
+                .padding(.horizontal, 16)
+            }
+
+            Divider()
+                .padding(.horizontal, 16)
+        }
+    }
+
+    private func openAgentChat(taskID: UUID) {
+        NotificationCenter.default.post(
+            name: .openAgentChat,
+            object: nil,
+            userInfo: ["taskID": taskID]
+        )
     }
 
     // MARK: - Project Card
