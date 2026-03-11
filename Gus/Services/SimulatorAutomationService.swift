@@ -347,6 +347,330 @@ final class SimulatorAutomationService: @unchecked Sendable {
         logger.info("Appium server stopped")
     }
 
+    // MARK: - Script Generation & Execution
+
+    private func escapeJS(_ str: String) -> String {
+        str.replacingOccurrences(of: "\\", with: "\\\\")   // backslash first
+           .replacingOccurrences(of: "'", with: "\\'")
+           .replacingOccurrences(of: "\n", with: "\\n")
+           .replacingOccurrences(of: "\r", with: "\\r")
+           .replacingOccurrences(of: "\0", with: "")        // strip null bytes
+    }
+
+    private func formatSelector(_ step: SimulatorTaskStep) -> String {
+        switch step.selectorType {
+        case .accessibilityId: return "~\(escapeJS(step.selector))"
+        case .xpath: return escapeJS(step.selector)
+        case .classChain: return "-ios class chain:\(escapeJS(step.selector))"
+        case .predicate: return "-ios predicate string:\(escapeJS(step.selector))"
+        }
+    }
+
+    private struct ScriptOutput {
+        var success: Bool
+        var screenshotPaths: [String] = []
+        var assertions: [AssertionResult] = []
+        var errorMessage: String?
+    }
+
+    private func buildWebDriverScript(
+        steps: [SimulatorTaskStep],
+        bundleId: String,
+        deviceName: String,
+        udid: String,
+        hasCredentials: Bool,
+        screenshotOnFailure: Bool
+    ) -> String {
+        var lines: [String] = []
+        lines.append("const { remote } = require('webdriverio');")
+        lines.append("")
+        lines.append("(async () => {")
+
+        if hasCredentials {
+            lines.append("  const GUS_USER = process.env.GUS_CRED_USER || '';")
+            lines.append("  const GUS_PASS = process.env.GUS_CRED_PASS || '';")
+        }
+
+        lines.append("  const driver = await remote({")
+        lines.append("    port: \(serverPort),")
+        lines.append("    path: '/',")
+        lines.append("    capabilities: {")
+        lines.append("      platformName: 'iOS',")
+        lines.append("      'appium:automationName': 'XCUITest',")
+        lines.append("      'appium:deviceName': '\(escapeJS(deviceName))',")
+        lines.append("      'appium:udid': '\(escapeJS(udid))',")
+        lines.append("      'appium:bundleId': '\(escapeJS(bundleId))',")
+        lines.append("      'appium:noReset': true,")
+        lines.append("    }")
+        lines.append("  });")
+        lines.append("")
+        lines.append("  const results = { screenshots: [], assertions: [] };")
+        lines.append("")
+        lines.append("  try {")
+
+        for (index, step) in steps.enumerated() {
+            let selector = formatSelector(step)
+            switch step.type {
+            case .launchApp:
+                lines.append("    await driver.execute('mobile: launchApp', { bundleId: '\(escapeJS(bundleId))' });")
+            case .tapElement:
+                lines.append("    const tap_\(index) = await driver.$('\(selector)');")
+                lines.append("    await tap_\(index).waitForExist({ timeout: \(step.timeoutSeconds * 1000) });")
+                lines.append("    await tap_\(index).click();")
+            case .fillField:
+                let value = step.value == "{{GUS_USER}}" ? "' + GUS_USER + '" :
+                            step.value == "{{GUS_PASS}}" ? "' + GUS_PASS + '" :
+                            escapeJS(step.value)
+                lines.append("    const fill_\(index) = await driver.$('\(selector)');")
+                lines.append("    await fill_\(index).waitForExist({ timeout: \(step.timeoutSeconds * 1000) });")
+                lines.append("    await fill_\(index).clearValue();")
+                lines.append("    await fill_\(index).setValue('\(value)');")
+            case .typeText:
+                let value = step.value == "{{GUS_USER}}" ? "' + GUS_USER + '" :
+                            step.value == "{{GUS_PASS}}" ? "' + GUS_PASS + '" :
+                            escapeJS(step.value)
+                lines.append("    await driver.keys('\(value)'.split(''));")
+            case .swipe:
+                lines.append("    await driver.execute('mobile: swipe', { direction: '\(escapeJS(step.value))' });")
+            case .waitForElement:
+                lines.append("    await driver.$('\(selector)').waitForExist({ timeout: \(step.timeoutSeconds * 1000) });")
+            case .assertText:
+                lines.append("    const assert_\(index) = await driver.$('\(selector)');")
+                lines.append("    await assert_\(index).waitForExist({ timeout: \(step.timeoutSeconds * 1000) });")
+                lines.append("    const assertText_\(index) = await assert_\(index).getText();")
+                lines.append("    results.assertions.push({ selector: '\(escapeJS(step.selector))', expected: '\(escapeJS(step.value))', actual: assertText_\(index) });")
+            case .screenshot:
+                let screenshotPath = "/tmp/gus-sim-\(UUID().uuidString).png"
+                lines.append("    await driver.saveScreenshot('\(escapeJS(screenshotPath))');")
+                lines.append("    results.screenshots.push('\(escapeJS(screenshotPath))');")
+            case .pressButton:
+                lines.append("    await driver.execute('mobile: pressButton', { name: '\(escapeJS(step.value))' });")
+            case .navigateBack:
+                lines.append("    await driver.back();")
+            case .scrollTo:
+                let strategyStr: String
+                switch step.selectorType {
+                case .accessibilityId: strategyStr = "accessibility id"
+                case .xpath: strategyStr = "xpath"
+                case .classChain: strategyStr = "class chain"
+                case .predicate: strategyStr = "predicate string"
+                }
+                lines.append("    await driver.execute('mobile: scroll', { strategy: '\(strategyStr)', selector: '\(escapeJS(step.selector))' });")
+            case .waitSeconds:
+                lines.append("    await driver.pause(\(step.timeoutSeconds * 1000));")
+            }
+        }
+
+        lines.append("    console.log('GUS_RESULT:' + JSON.stringify(results));")
+        lines.append("  } catch (error) {")
+        if screenshotOnFailure {
+            let failurePath = "/tmp/gus-sim-failure-\(UUID().uuidString).png"
+            lines.append("    try { await driver.saveScreenshot('\(escapeJS(failurePath))'); results.screenshots.push('\(escapeJS(failurePath))'); } catch (e) {}")
+        }
+        lines.append("    console.error('GUS_ERROR:' + error.message);")
+        lines.append("  } finally {")
+        lines.append("    await driver.deleteSession();")
+        lines.append("  }")
+        lines.append("})();")
+
+        return lines.joined(separator: "\n")
+    }
+
+    private func executeScript(_ script: String, environment: [String: String] = [:]) async -> ScriptOutput {
+        let tempScript = FileManager.default.temporaryDirectory.appendingPathComponent("gus-simtask-\(UUID().uuidString).js")
+        try? script.write(to: tempScript, atomically: true, encoding: .utf8)
+
+        defer { try? FileManager.default.removeItem(at: tempScript) }
+
+        return await withCheckedContinuation { continuation in
+            let proc = Process()
+            proc.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+            proc.arguments = ["node", tempScript.path]
+
+            var env = ProcessInfo.processInfo.environment
+            for (key, value) in environment {
+                env[key] = value
+            }
+            proc.environment = env
+
+            let stdout = Pipe()
+            let stderr = Pipe()
+            proc.standardOutput = stdout
+            proc.standardError = stderr
+
+            do {
+                try proc.run()
+
+                let timeoutItem = DispatchWorkItem {
+                    if proc.isRunning {
+                        proc.terminate()
+                    }
+                }
+                DispatchQueue.global().asyncAfter(
+                    deadline: .now() + self.processTimeout,
+                    execute: timeoutItem
+                )
+
+                proc.waitUntilExit()
+                timeoutItem.cancel()
+
+                let outData = stdout.fileHandleForReading.readDataToEndOfFile()
+                let errData = stderr.fileHandleForReading.readDataToEndOfFile()
+                let outStr = String(data: outData, encoding: .utf8) ?? ""
+                let errStr = String(data: errData, encoding: .utf8) ?? ""
+
+                var output = ScriptOutput(success: false)
+
+                // Check for timeout (SIGTERM = 15)
+                if proc.terminationStatus == 15 || proc.terminationReason == .uncaughtSignal {
+                    output.errorMessage = "Task timed out after \(Int(self.processTimeout))s"
+                    continuation.resume(returning: output)
+                    return
+                }
+
+                if let resultLine = outStr.components(separatedBy: .newlines).first(where: { $0.hasPrefix("GUS_RESULT:") }) {
+                    let jsonStr = String(resultLine.dropFirst("GUS_RESULT:".count))
+                    if let data = jsonStr.data(using: .utf8),
+                       let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                        output.success = true
+                        output.screenshotPaths = (json["screenshots"] as? [String]) ?? []
+                        if let assertionsArray = json["assertions"] as? [[String: Any]] {
+                            output.assertions = assertionsArray.compactMap { dict in
+                                guard let selector = dict["selector"] as? String,
+                                      let expected = dict["expected"] as? String,
+                                      let actual = dict["actual"] as? String else { return nil }
+                                return AssertionResult(selector: selector, expected: expected, actual: actual)
+                            }
+                        }
+                    }
+                }
+
+                if let errorLine = errStr.components(separatedBy: .newlines).first(where: { $0.hasPrefix("GUS_ERROR:") }) {
+                    var msg = String(errorLine.dropFirst("GUS_ERROR:".count))
+                    for value in environment.values where !value.isEmpty {
+                        msg = msg.replacingOccurrences(of: value, with: "***")
+                    }
+                    output.errorMessage = msg
+                    output.success = false
+                } else if proc.terminationStatus != 0 {
+                    var msg = errStr.isEmpty ? "Process exited with code \(proc.terminationStatus)" : errStr
+                    for value in environment.values where !value.isEmpty {
+                        msg = msg.replacingOccurrences(of: value, with: "***")
+                    }
+                    output.errorMessage = msg
+                    output.success = false
+                }
+
+                continuation.resume(returning: output)
+            } catch {
+                continuation.resume(returning: ScriptOutput(success: false, errorMessage: error.localizedDescription))
+            }
+        }
+    }
+
+    /// Execute a simulator automation task end-to-end.
+    func execute(task: SimulatorTask) async -> SimulatorTaskResult {
+        let startTime = Date()
+        logger.info("Starting simulator task: \(task.name)")
+
+        var result = SimulatorTaskResult(success: false)
+
+        // Check all dependencies
+        guard isNodeAvailable() else {
+            result.errorMessage = SimulatorAutomationError.nodeNotInstalled.errorDescription
+            return result
+        }
+        guard isAppiumAvailable() else {
+            result.errorMessage = SimulatorAutomationError.appiumNotInstalled.errorDescription
+            return result
+        }
+        guard isXCUITestDriverInstalled() else {
+            result.errorMessage = SimulatorAutomationError.xcuitestDriverNotInstalled.errorDescription
+            return result
+        }
+        guard isWebDriverIOAvailable() else {
+            result.errorMessage = SimulatorAutomationError.webdriverioNotInstalled.errorDescription
+            return result
+        }
+
+        // Boot the simulator
+        do {
+            try await simulatorManager.bootDevice(udid: task.simulatorUDID)
+        } catch {
+            result.errorMessage = "Failed to boot simulator: \(error.localizedDescription)"
+            return result
+        }
+
+        // Start Appium server
+        do {
+            try ensureServerRunning()
+        } catch {
+            result.errorMessage = "Failed to start Appium: \(error.localizedDescription)"
+            return result
+        }
+
+        // Retrieve credentials if needed
+        var username: String?
+        var password: String?
+        if !task.credentialService.isEmpty {
+            do {
+                if let cred = try credentialVault.retrieve(service: task.credentialService) {
+                    username = cred.account
+                    password = cred.password
+                } else {
+                    result.errorMessage = "No credentials found for service: \(task.credentialService)"
+                    return result
+                }
+            } catch {
+                result.errorMessage = "Failed to retrieve credentials: \(error.localizedDescription)"
+                return result
+            }
+        }
+
+        // Build script
+        let script = buildWebDriverScript(
+            steps: task.steps,
+            bundleId: task.bundleId,
+            deviceName: task.simulatorDeviceName,
+            udid: task.simulatorUDID,
+            hasCredentials: username != nil,
+            screenshotOnFailure: task.screenshotOnFailure
+        )
+
+        // Build environment for credential passing
+        var env: [String: String] = [:]
+        if let username { env["GUS_CRED_USER"] = username }
+        if let password { env["GUS_CRED_PASS"] = password }
+
+        // Execute with retry loop
+        var retries = 0
+        while retries <= task.maxRetries {
+            let output = await executeScript(script, environment: env)
+
+            if output.success {
+                result.success = true
+                result.screenshotPaths = output.screenshotPaths
+                result.assertions = output.assertions
+                break
+            } else {
+                retries += 1
+                if retries > task.maxRetries {
+                    result.errorMessage = output.errorMessage ?? "Task failed after \(task.maxRetries + 1) attempts"
+                    if let err = output.errorMessage, err.contains("login") || err.contains("auth") || err.contains("password") {
+                        result.errorMessage = "Authentication failed — credential may be expired"
+                    }
+                }
+            }
+        }
+
+        result.duration = Date().timeIntervalSince(startTime)
+        logger.info("Simulator task '\(task.name)' completed: \(result.success ? "success" : "failed") in \(String(format: "%.1f", result.duration))s")
+
+        return result
+    }
+
+    // MARK: - Server Lifecycle
+
     /// Ensure the Appium server is running, starting it if needed.
     func ensureServerRunning() throws {
         lock.lock()
