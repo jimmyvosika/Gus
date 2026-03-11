@@ -3,8 +3,10 @@ import SwiftUI
 enum SettingsSection: String, CaseIterable, Identifiable {
     case general = "General"
     case aiProviders = "AI Providers"
+    case localModels = "Local Models"
     case whatsApp = "WhatsApp"
     case email = "Email"
+    case credentials = "Credentials"
     case secrets = "Secrets"
 
     var id: String { rawValue }
@@ -13,8 +15,10 @@ enum SettingsSection: String, CaseIterable, Identifiable {
         switch self {
         case .general: "gear"
         case .aiProviders: "brain.head.profile"
+        case .localModels: "desktopcomputer"
         case .whatsApp: "message.fill"
         case .email: "envelope.fill"
+        case .credentials: "key"
         case .secrets: "key.fill"
         }
     }
@@ -27,6 +31,7 @@ struct SettingsView: View {
     var oauthService: OAuthService?
     var idleDetectionService: IdleDetectionService?
     var calendarService: CalendarService?
+    var ollamaService: OllamaService?
 
     private var selectedSection: Binding<SettingsSection> {
         Binding(
@@ -53,10 +58,21 @@ struct SettingsView: View {
                     )
                 case .aiProviders:
                     AIProvidersSettingsPane()
+                case .localModels:
+                    if let ollamaService {
+                        LocalModelsSettingsPane(
+                            viewModel: LocalModelsViewModel(ollamaService: ollamaService)
+                        )
+                    } else {
+                        Text("Local model service unavailable")
+                            .foregroundStyle(.secondary)
+                    }
                 case .whatsApp:
                     WhatsAppSettingsPane(whatsAppService: whatsAppService)
                 case .email:
                     EmailSettingsPane(oauthService: oauthService)
+                case .credentials:
+                    CredentialManagerPane(vault: CredentialVault())
                 case .secrets:
                     SecretsSettingsPane()
                 }
