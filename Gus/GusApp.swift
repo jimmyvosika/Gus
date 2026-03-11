@@ -33,7 +33,8 @@ struct GusApp: App {
         EmailWritingStyle.self,
         EmailMetrics.self,
         IntakeQuestion.self,
-        UserPreference.self
+        UserPreference.self,
+        WebTask.self
     ])
 
     // MARK: - Migration from ShyftBlox
