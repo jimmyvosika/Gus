@@ -10,6 +10,7 @@ final class ProjectIntelService: @unchecked Sendable {
 
     private let logger = Logger(subsystem: "com.gus", category: "ProjectIntelService")
     private let fm = FileManager.default
+    private let treeSitterParser = TreeSitterParser()
 
     /// In-memory cache keyed by folder path
     private var cache: [String: GusIntel] = [:]
@@ -172,10 +173,17 @@ final class ProjectIntelService: @unchecked Sendable {
         // 5. Detect architecture
         intel.architecture = detectArchitecture(entries: entries, folderURL: folderURL)
 
-        // 6. Set scan timestamp
+        // 6. Extract symbols via Tree-sitter (if available)
+        let sourceExts: Set<String> = ["swift", "ts", "tsx", "js", "jsx", "py", "rb", "go", "rs", "java", "kt"]
+        let sourceEntries = entries
+            .filter { sourceExts.contains(URL(fileURLWithPath: $0.path).pathExtension.lowercased()) }
+            .map { (path: $0.path, fullPath: (folderPath as NSString).appendingPathComponent($0.path), language: $0.language) }
+        intel.symbols = await treeSitterParser.parseFiles(entries: sourceEntries)
+
+        // 7. Set scan timestamp
         intel.lastFullScanAt = Date()
 
-        // 7. Persist
+        // 8. Persist
         saveToDisk(intel: intel, folderPath: folderPath)
         cache[folderPath] = intel
 
@@ -252,6 +260,27 @@ final class ProjectIntelService: @unchecked Sendable {
             langCounts[entry.language, default: 0] += 1
         }
         intel.fileIndex.byLanguage = langCounts
+
+        // Re-parse symbols for changed source files
+        let sourceExts: Set<String> = ["swift", "ts", "tsx", "js", "jsx", "py", "rb", "go", "rs", "java", "kt"]
+        let changedSourceFiles = changedFiles.filter { path in
+            let ext = URL(fileURLWithPath: path).pathExtension.lowercased()
+            return sourceExts.contains(ext) && FileManager.default.fileExists(atPath: (folderPath as NSString).appendingPathComponent(path))
+        }
+
+        for path in changedSourceFiles {
+            let fullPath = (folderPath as NSString).appendingPathComponent(path)
+            let language = Self.languageMap[URL(fileURLWithPath: path).pathExtension.lowercased()] ?? "Other"
+            if let symbols = await treeSitterParser.parseFile(at: fullPath, language: language) {
+                var s = symbols
+                s.path = path
+                if let idx = intel.symbols.firstIndex(where: { $0.path == path }) {
+                    intel.symbols[idx] = s
+                } else {
+                    intel.symbols.append(s)
+                }
+            }
+        }
 
         intel.lastIncrementalScanAt = Date()
 
@@ -338,6 +367,12 @@ final class ProjectIntelService: @unchecked Sendable {
             let top = intel.fileIndex.byLanguage.sorted { $0.value > $1.value }.prefix(5)
             let breakdown = top.map { "\($0.key): \($0.value)" }.joined(separator: ", ")
             parts.append("Breakdown: \(breakdown)")
+        }
+
+        if !intel.symbols.isEmpty {
+            let totalFuncs = intel.symbols.reduce(0) { $0 + $1.functions.count }
+            let totalClasses = intel.symbols.reduce(0) { $0 + $1.classes.count }
+            parts.append("SYMBOLS: \(totalFuncs) functions, \(totalClasses) classes across \(intel.symbols.count) parsed files")
         }
 
         if !intel.architecture.pattern.isEmpty {
