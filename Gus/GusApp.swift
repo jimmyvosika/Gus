@@ -30,7 +30,9 @@ struct GusApp: App {
         EmailContact.self,
         EmailDraft.self,
         EmailWritingStyle.self,
-        EmailMetrics.self
+        EmailMetrics.self,
+        IntakeQuestion.self,
+        UserPreference.self
     ])
 
     // MARK: - Migration from ShyftBlox
@@ -119,6 +121,7 @@ struct GusApp: App {
                 ZStack {
                     MenuBarView(viewModel: vm)
                     NudgeWindowController(nudgeService: vm.nudgeService)
+                    DashboardAutoOpener()
                 }
             }
         } label: {
@@ -191,7 +194,8 @@ struct GusApp: App {
                 whatsAppService: menuBarViewModel?.whatsAppService,
                 oauthService: menuBarViewModel?.oauthService,
                 idleDetectionService: menuBarViewModel?.idleDetectionService,
-                calendarService: menuBarViewModel?.calendarService
+                calendarService: menuBarViewModel?.calendarService,
+                ollamaService: menuBarViewModel?.ollamaService
             )
             .modelContainer(container)
         }
@@ -215,6 +219,25 @@ struct NudgeWindowController: View {
                 } else {
                     dismissWindow(id: "nudge")
                 }
+            }
+    }
+}
+
+// MARK: - Dashboard Auto-Opener
+
+/// Hidden view inside MenuBarExtra that opens the main dashboard window on first launch.
+struct DashboardAutoOpener: View {
+    @Environment(\.openWindow) private var openWindow
+    @State private var hasOpened = false
+
+    var body: some View {
+        Color.clear
+            .frame(width: 0, height: 0)
+            .task {
+                guard !hasOpened else { return }
+                hasOpened = true
+                openWindow(id: "main")
+                AppActivation.bringAllWindowsToFront()
             }
     }
 }
