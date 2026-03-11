@@ -150,6 +150,49 @@ final class AgentPipeline: @unchecked Sendable {
             }
         }
 
+        // Post the full plan as the first chat message
+        do {
+            let tid = taskID
+            let taskDescriptor = FetchDescriptor<ProjectTask>(predicate: #Predicate { $0.id == tid })
+            if let task = try? modelContext.fetch(taskDescriptor).first {
+                var planContent = "## Original Prompt\n\(task.title)\n"
+
+                // User preferences from intake Q&A
+                if let spec = task.taskSpec, !spec.userPreferences.isEmpty {
+                    planContent += "\n## Preferences\n"
+                    for (key, value) in spec.userPreferences {
+                        planContent += "**\(key):** \(value)\n"
+                    }
+                }
+
+                // Success criteria
+                if let spec = task.taskSpec, !spec.successCriteria.isEmpty {
+                    planContent += "\n## Success Criteria\n"
+                    for criterion in spec.successCriteria {
+                        planContent += "- \(criterion)\n"
+                    }
+                }
+
+                // Decomposed steps
+                let stepDescriptor = FetchDescriptor<AgentStep>(
+                    predicate: #Predicate { $0.taskID == tid },
+                    sortBy: [SortDescriptor(\AgentStep.stepNumber)]
+                )
+                if let steps = try? modelContext.fetch(stepDescriptor), !steps.isEmpty {
+                    planContent += "\n## Execution Plan\n"
+                    for step in steps {
+                        let providerLabel = step.provider?.label ?? "Auto"
+                        let modelLabel = step.model.isEmpty ? "default" : step.model
+                        planContent += "**Step \(step.stepNumber): \(step.title)**\n"
+                        planContent += "Provider: \(providerLabel) (\(modelLabel))\n"
+                        planContent += "\(step.instruction.prefix(300))\n\n"
+                    }
+                }
+
+                postMessage(content: planContent, type: .plan)
+            }
+        }
+
         phase = .executing
         observer?.pipelineDidChangePhase(.executing, taskID: taskID)
         await executeSteps()
