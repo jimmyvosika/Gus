@@ -19,6 +19,7 @@ struct TaskChatHeaderView: View {
                 Text(task.title)
                     .font(.headline)
                     .lineLimit(1)
+                    .textSelection(.enabled)
 
                 HStack(spacing: 8) {
                     if let project = task.project {

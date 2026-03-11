@@ -255,6 +255,7 @@ struct TaskChatView: View {
             Text(task.title)
                 .font(.title3)
                 .foregroundStyle(.secondary)
+                .textSelection(.enabled)
             Text("The execution plan will appear here when the task starts.")
                 .font(.caption)
                 .foregroundStyle(.tertiary)
