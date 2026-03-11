@@ -175,22 +175,31 @@ struct TaskChatView: View {
     private var chatThread: some View {
         VStack(spacing: 0) {
             if let task = viewModel.selectedTask {
-                TaskChatHeaderView(
-                    task: task,
-                    onPause: { viewModel.pauseTask(task.id) },
-                    onResume: { viewModel.resumeTask(task.id) },
-                    onDelete: { viewModel.deleteTask(task.id) },
-                    onExportJSON: { viewModel.exportChatJSON() }
-                )
+                HStack(spacing: 8) {
+                    TaskChatHeaderView(
+                        task: task,
+                        onPause: { viewModel.pauseTask(task.id) },
+                        onResume: { viewModel.resumeTask(task.id) },
+                        onDelete: { viewModel.deleteTask(task.id) },
+                        onExportJSON: { viewModel.exportChatJSON() }
+                    )
+                    Toggle(isOn: $viewModel.showDevDetails) {
+                        Label("Dev", systemImage: "wrench.and.screwdriver")
+                            .font(.caption)
+                    }
+                    .toggleStyle(.button)
+                    .controlSize(.small)
+                    .padding(.trailing, 12)
+                }
                 Divider()
 
-                if viewModel.messages.isEmpty {
+                if viewModel.filteredMessages.isEmpty {
                     emptyTaskState(task)
                 } else {
                     ScrollViewReader { proxy in
                         ScrollView {
                             LazyVStack(spacing: 2) {
-                                ForEach(viewModel.messages, id: \.id) { message in
+                                ForEach(viewModel.filteredMessages, id: \.id) { message in
                                     ChatMessageView(message: message) { path in
                                         viewModel.selectedArtifactPath = path
                                     }
@@ -200,8 +209,8 @@ struct TaskChatView: View {
                             .padding(.vertical, 12)
                         }
                         .background(Color(.windowBackgroundColor))
-                        .onChange(of: viewModel.messages.count) {
-                            if let last = viewModel.messages.last {
+                        .onChange(of: viewModel.filteredMessages.count) {
+                            if let last = viewModel.filteredMessages.last {
                                 withAnimation(.easeOut(duration: 0.2)) {
                                     proxy.scrollTo(last.id, anchor: .bottom)
                                 }

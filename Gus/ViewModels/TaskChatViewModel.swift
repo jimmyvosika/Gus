@@ -1,0 +1,582 @@
+import Foundation
+import SwiftData
+import AppKit
+
+// MARK: - Sidebar Data Types
+
+/// A single task row in the Task Chat sidebar.
+struct TaskChatSidebarItem: Identifiable, Sendable {
+    let id: UUID
+    let taskTitle: String
+    let projectID: UUID?
+    let projectName: String
+    let projectColorHex: String
+    let projectIconType: String
+    let projectIconEmoji: String
+    let lastMessageContent: String
+    let lastMessageDate: Date
+    let unreadCount: Int
+    let hasAwaitingReply: Bool
+    let progress: TaskProgress
+}
+
+/// A grouped section in the Task Chat sidebar (either "Needs Attention" or a project).
+struct TaskChatSidebarSection: Identifiable {
+    let id: String
+    let title: String
+    let project: Project?
+    let items: [TaskChatSidebarItem]
+}
+
+// MARK: - ViewModel
+
+/// ViewModel for the iMessage-style Task Chat Hub.
+///
+/// Groups tasks by project, surfaces "Needs Attention" items at top,
+/// shows unread badges, last-message previews, and search filtering.
+@Observable
+final class TaskChatViewModel {
+    private let modelContext: ModelContext
+
+    // MARK: - Sidebar State
+
+    var sections: [TaskChatSidebarSection] = []
+    var selectedTaskID: UUID?
+    var searchText: String = ""
+
+    // MARK: - Chat State
+
+    var messages: [TaskMessage] = []
+    var replyText: String = ""
+    var selectedArtifactPath: String?
+    var selectedTask: ProjectTask?
+    var showDevDetails: Bool = true  // default ON per user preference
+
+    var filteredMessages: [TaskMessage] {
+        if showDevDetails {
+            return messages
+        } else {
+            return messages.filter { !$0.isDev }
+        }
+    }
+
+    // MARK: - Init
+
+    init(modelContext: ModelContext) {
+        self.modelContext = modelContext
+        refresh()
+    }
+
+    // MARK: - Refresh Sidebar
+
+    /// Rebuilds sidebar sections from all tasks that have messages.
+    func refresh() {
+        // 1. Fetch all messages sorted by createdAt descending
+        let messageDescriptor = FetchDescriptor<TaskMessage>(
+            sortBy: [SortDescriptor(\.createdAt, order: .reverse)]
+        )
+        let allMessages = (try? modelContext.fetch(messageDescriptor)) ?? []
+
+        // 2. Group by taskID
+        var grouped: [UUID: [TaskMessage]] = [:]
+        for msg in allMessages {
+            grouped[msg.taskID, default: []].append(msg)
+        }
+
+        let taskIDs = Set(grouped.keys)
+        guard !taskIDs.isEmpty else {
+            sections = []
+            return
+        }
+
+        // 3. Fetch all tasks and filter to those with messages
+        let taskDescriptor = FetchDescriptor<ProjectTask>(
+            sortBy: [SortDescriptor(\.createdAt, order: .reverse)]
+        )
+        let allTasks = (try? modelContext.fetch(taskDescriptor)) ?? []
+        let tasksWithMessages = allTasks.filter { taskIDs.contains($0.id) }
+
+        // 4. Build sidebar items
+        var allItems: [TaskChatSidebarItem] = []
+        for task in tasksWithMessages {
+            let msgs = grouped[task.id] ?? []
+            let lastMsg = msgs.first // already sorted desc
+            let unread = msgs.filter { !$0.isRead }.count
+            let awaiting = msgs.contains { $0.awaitingReply }
+
+            let snippet = lastMsg.map { msg in
+                let prefix = msg.sender == .ai ? "Gus: " : "You: "
+                let content = msg.content.replacingOccurrences(of: "\n", with: " ")
+                return String((prefix + content).prefix(80))
+            } ?? ""
+
+            let item = TaskChatSidebarItem(
+                id: task.id,
+                taskTitle: task.title,
+                projectID: task.project?.id,
+                projectName: task.project?.name ?? "No Project",
+                projectColorHex: task.project?.colorHex ?? "#888888",
+                projectIconType: task.project?.iconType ?? "circle",
+                projectIconEmoji: task.project?.iconEmoji ?? "",
+                lastMessageContent: snippet,
+                lastMessageDate: lastMsg?.createdAt ?? task.createdAt,
+                unreadCount: unread,
+                hasAwaitingReply: awaiting,
+                progress: task.progress
+            )
+
+            allItems.append(item)
+        }
+
+        // 5. Apply search filter
+        let filtered: [TaskChatSidebarItem]
+        if searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            filtered = allItems
+        } else {
+            let query = searchText.lowercased()
+            filtered = allItems.filter {
+                $0.taskTitle.lowercased().contains(query) ||
+                $0.projectName.lowercased().contains(query)
+            }
+        }
+
+        // 6. Partition: "Needs Attention" vs normal
+        let attentionItems = filtered
+            .filter { $0.hasAwaitingReply }
+            .sorted { $0.lastMessageDate > $1.lastMessageDate }
+
+        let normalItems = filtered
+            .filter { !$0.hasAwaitingReply }
+
+        // 7. Group normal by project
+        var projectGroups: [UUID?: [TaskChatSidebarItem]] = [:]
+        for item in normalItems {
+            projectGroups[item.projectID, default: []].append(item)
+        }
+
+        // Sort within each group by last message date
+        for key in projectGroups.keys {
+            projectGroups[key]?.sort { $0.lastMessageDate > $1.lastMessageDate }
+        }
+
+        // 8. Build sections
+        var result: [TaskChatSidebarSection] = []
+
+        // Attention section
+        if !attentionItems.isEmpty {
+            result.append(TaskChatSidebarSection(
+                id: "attention",
+                title: "Needs Attention",
+                project: nil,
+                items: attentionItems
+            ))
+        }
+
+        // Project sections, sorted by most recent message
+        let projectSections: [(UUID?, [TaskChatSidebarItem])] = projectGroups
+            .sorted { lhs, rhs in
+                let lhsDate = lhs.value.first?.lastMessageDate ?? .distantPast
+                let rhsDate = rhs.value.first?.lastMessageDate ?? .distantPast
+                return lhsDate > rhsDate
+            }
+
+        // Look up Project objects for section headers (use uniquingKeysWith to avoid crash on duplicate project IDs)
+        let projectMap: [UUID: Project] = Dictionary(
+            tasksWithMessages.compactMap { task in
+                task.project.map { ($0.id, $0) }
+            },
+            uniquingKeysWith: { first, _ in first }
+        )
+
+        for (projectID, items) in projectSections {
+            let project = projectID.flatMap { projectMap[$0] }
+            result.append(TaskChatSidebarSection(
+                id: projectID?.uuidString ?? "no-project",
+                title: project?.name ?? "No Project",
+                project: project,
+                items: items
+            ))
+        }
+
+        sections = result
+    }
+
+    // MARK: - Load Messages
+
+    /// Load the chat thread for a specific task, marking all messages as read.
+    func loadMessages(for taskID: UUID) {
+        selectedTaskID = taskID
+
+        // Fetch task
+        let taskDescriptor = FetchDescriptor<ProjectTask>(
+            predicate: #Predicate { $0.id == taskID }
+        )
+        selectedTask = (try? modelContext.fetch(taskDescriptor))?.first
+
+        // Fetch messages
+        let msgDescriptor = FetchDescriptor<TaskMessage>(
+            predicate: #Predicate { $0.taskID == taskID },
+            sortBy: [SortDescriptor(\.createdAt)]
+        )
+        messages = (try? modelContext.fetch(msgDescriptor)) ?? []
+
+        // Mark as read
+        var didMark = false
+        for msg in messages where !msg.isRead {
+            msg.isRead = true
+            didMark = true
+        }
+        if didMark {
+            try? modelContext.save()
+            refresh() // Update sidebar unread counts
+        }
+    }
+
+    // MARK: - Send Reply
+
+    /// Post a human reply to the currently selected task's chat.
+    /// If the task is awaiting review, creates a follow-up step from the user's message
+    /// and transitions the task back to inProgress so the scheduler picks it up.
+    func sendReply() {
+        guard let taskID = selectedTaskID, !replyText.isEmpty else { return }
+        let userMessage = replyText
+
+        let msg = TaskMessage(taskID: taskID, content: userMessage, sender: .human, messageType: .text)
+        modelContext.insert(msg)
+
+        // Clear awaiting reply flags
+        for m in messages where m.awaitingReply {
+            m.awaitingReply = false
+        }
+
+        try? modelContext.save()
+        replyText = ""
+
+        // If task is awaiting review, create a follow-up step from the user's feedback
+        // and transition back to inProgress so the scheduler picks it up
+        let taskDescriptor = FetchDescriptor<ProjectTask>(
+            predicate: #Predicate { $0.id == taskID }
+        )
+        if let task = (try? modelContext.fetch(taskDescriptor))?.first,
+           task.progress == .awaitingReview {
+
+            // Find the highest existing step number
+            let stepsDescriptor = FetchDescriptor<AgentStep>(
+                predicate: #Predicate { $0.taskID == taskID },
+                sortBy: [SortDescriptor(\AgentStep.stepNumber, order: .reverse)]
+            )
+            let existingSteps = (try? modelContext.fetch(stepsDescriptor)) ?? []
+            let nextStepNumber = (existingSteps.first?.stepNumber ?? 0) + 1
+
+            // Build context from previous step outputs for the follow-up instruction
+            let previousContext = existingSteps
+                .filter { $0.status == .completed }
+                .sorted { $0.stepNumber < $1.stepNumber }
+                .map { "Step \($0.stepNumber) (\($0.title)): \(String($0.output.prefix(500)))" }
+                .joined(separator: "\n")
+
+            let followUpInstruction = """
+            The user reviewed the previous work and sent this feedback:
+            "\(userMessage)"
+
+            Previous step results for context:
+            \(previousContext)
+
+            Address the user's feedback. Fix any issues they mentioned, re-download files that failed, or perform whatever action they're requesting. Be thorough and verify your work succeeds.
+            """
+
+            let followUpStep = AgentStep(
+                taskID: taskID,
+                stepNumber: nextStepNumber,
+                title: "Follow-up: \(String(userMessage.prefix(60)))",
+                instruction: followUpInstruction,
+                resourceWeight: .lightweight,
+                estimatedMinutes: 5
+            )
+            modelContext.insert(followUpStep)
+
+            // Transition task back to inProgress
+            task.progress = .inProgress
+            try? modelContext.save()
+
+            // Post a thinking indicator so the user sees the AI is working
+            let thinkingMsg = TaskMessage(taskID: taskID, content: "Processing your feedback…", sender: .ai, messageType: .status)
+            modelContext.insert(thinkingMsg)
+            try? modelContext.save()
+
+            // Notify the scheduler to resume the pipeline immediately
+            // (uses resume() which skips investigate/decompose and runs pending steps)
+            NotificationCenter.default.post(
+                name: .resumeAgentPipelineRequested,
+                object: nil,
+                userInfo: ["taskID": taskID]
+            )
+        }
+
+        loadMessages(for: taskID)
+    }
+
+    // MARK: - Navigate from Notification
+
+    /// Select a task by ID (called from notification handler).
+    func selectTask(_ taskID: UUID) {
+        loadMessages(for: taskID)
+    }
+
+    // MARK: - Delete Task Chat
+
+    /// Deletes all messages for a task and resets the associated task's agent state.
+    func deleteTaskChat(_ taskID: UUID) {
+        // Delete all messages for this task
+        let msgDescriptor = FetchDescriptor<TaskMessage>(
+            predicate: #Predicate { $0.taskID == taskID }
+        )
+        if let msgs = try? modelContext.fetch(msgDescriptor) {
+            for msg in msgs { modelContext.delete(msg) }
+        }
+
+        // Delete associated agent steps
+        let stepDescriptor = FetchDescriptor<AgentStep>(
+            predicate: #Predicate { $0.taskID == taskID }
+        )
+        if let steps = try? modelContext.fetch(stepDescriptor) {
+            for step in steps { modelContext.delete(step) }
+        }
+
+        // Reset the task's agent state so it can be re-run
+        let taskDescriptor = FetchDescriptor<ProjectTask>(
+            predicate: #Predicate { $0.id == taskID }
+        )
+        if let task = (try? modelContext.fetch(taskDescriptor))?.first {
+            task.progressRaw = TaskProgress.fresh.rawValue
+            task.intakeCompleted = false
+            task.intakeSkipped = false
+            task.taskSpecData = Data()
+            task.agentNotes = ""
+        }
+
+        try? modelContext.save()
+
+        // Clear selection if we deleted the active chat
+        if selectedTaskID == taskID {
+            selectedTaskID = nil
+            selectedTask = nil
+            messages = []
+            selectedArtifactPath = nil
+        }
+
+        refresh()
+    }
+
+    // MARK: - Delete Task Entirely
+
+    /// Permanently deletes a task along with all its messages and agent steps.
+    func deleteTask(_ taskID: UUID) {
+        // Delete all messages
+        let msgDescriptor = FetchDescriptor<TaskMessage>(
+            predicate: #Predicate { $0.taskID == taskID }
+        )
+        if let msgs = try? modelContext.fetch(msgDescriptor) {
+            for msg in msgs { modelContext.delete(msg) }
+        }
+
+        // Delete agent steps
+        let stepDescriptor = FetchDescriptor<AgentStep>(
+            predicate: #Predicate { $0.taskID == taskID }
+        )
+        if let steps = try? modelContext.fetch(stepDescriptor) {
+            for step in steps { modelContext.delete(step) }
+        }
+
+        // Delete the task itself
+        let taskDescriptor = FetchDescriptor<ProjectTask>(
+            predicate: #Predicate { $0.id == taskID }
+        )
+        if let task = (try? modelContext.fetch(taskDescriptor))?.first {
+            modelContext.delete(task)
+        }
+
+        try? modelContext.save()
+
+        // Clear selection if we deleted the active task
+        if selectedTaskID == taskID {
+            selectedTaskID = nil
+            selectedTask = nil
+            messages = []
+            selectedArtifactPath = nil
+        }
+
+        refresh()
+    }
+
+    // MARK: - Export Chat as JSON
+
+    /// Builds a JSON representation of the entire chat (task + messages + steps) and copies to clipboard.
+    func exportChatJSON() {
+        guard let taskID = selectedTaskID else { return }
+
+        // Fetch task
+        let taskDesc = FetchDescriptor<ProjectTask>(
+            predicate: #Predicate { $0.id == taskID }
+        )
+        guard let task = (try? modelContext.fetch(taskDesc))?.first else { return }
+
+        // Fetch messages
+        let msgDesc = FetchDescriptor<TaskMessage>(
+            predicate: #Predicate { $0.taskID == taskID },
+            sortBy: [SortDescriptor(\.createdAt)]
+        )
+        let msgs = (try? modelContext.fetch(msgDesc)) ?? []
+
+        // Fetch steps
+        let stepDesc = FetchDescriptor<AgentStep>(
+            predicate: #Predicate { $0.taskID == taskID },
+            sortBy: [SortDescriptor(\.stepNumber)]
+        )
+        let steps = (try? modelContext.fetch(stepDesc)) ?? []
+
+        // Build export dictionary
+        let fmt = ISO8601DateFormatter()
+
+        let taskDict: [String: Any] = [
+            "id": task.id.uuidString,
+            "title": task.title,
+            "project": task.project?.name ?? "None",
+            "progress": task.progressRaw,
+            "owner": task.ownerRaw,
+            "isAITask": task.isAITask,
+            "estimatedMinutes": task.estimatedMinutes,
+            "intakeCompleted": task.intakeCompleted,
+            "intakeSkipped": task.intakeSkipped,
+            "intakeAttachmentPaths": task.intakeAttachmentPaths,
+            "agentNotes": task.agentNotes,
+            "createdAt": fmt.string(from: task.createdAt)
+        ]
+
+        let messagesArray: [[String: Any]] = msgs.map { msg in
+            var dict: [String: Any] = [
+                "id": msg.id.uuidString,
+                "sender": msg.senderRaw,
+                "type": msg.messageTypeRaw,
+                "content": msg.content,
+                "createdAt": fmt.string(from: msg.createdAt)
+            ]
+            if !msg.artifactPaths.isEmpty {
+                dict["artifactPaths"] = msg.artifactPaths
+            }
+            if msg.awaitingReply {
+                dict["awaitingReply"] = true
+            }
+            return dict
+        }
+
+        let stepsArray: [[String: Any]] = steps.map { step in
+            var dict: [String: Any] = [
+                "stepNumber": step.stepNumber,
+                "title": step.title,
+                "instruction": step.instruction,
+                "status": step.statusRaw,
+                "output": step.output,
+                "totalTokens": step.totalTokens,
+                "estimatedCostCents": step.estimatedCostCents,
+                "createdAt": fmt.string(from: step.createdAt)
+            ]
+            if !step.artifactPaths.isEmpty {
+                dict["artifactPaths"] = step.artifactPaths
+            }
+            if !step.errorMessage.isEmpty {
+                dict["errorMessage"] = step.errorMessage
+            }
+            if let provider = step.provider {
+                dict["provider"] = provider.rawValue
+                dict["model"] = step.model
+            }
+            return dict
+        }
+
+        // TaskSpec if present
+        var specDict: [String: Any]?
+        if let spec = task.taskSpec {
+            specDict = [
+                "scope": spec.scope.rawValue,
+                "estimatedMinutes": spec.estimatedMinutes,
+                "deliverables": spec.deliverables,
+                "successCriteria": spec.successCriteria,
+                "techDecisions": spec.techDecisions,
+                "contextSummary": spec.contextSummary,
+                "userPreferences": spec.userPreferences
+            ]
+        }
+
+        var export: [String: Any] = [
+            "task": taskDict,
+            "messages": messagesArray,
+            "steps": stepsArray,
+            "exportedAt": fmt.string(from: Date())
+        ]
+        if let specDict {
+            export["taskSpec"] = specDict
+        }
+
+        // Serialize and copy to clipboard
+        if let data = try? JSONSerialization.data(withJSONObject: export, options: [.prettyPrinted, .sortedKeys]),
+           let json = String(data: data, encoding: .utf8) {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(json, forType: .string)
+        }
+    }
+
+    // MARK: - Pause / Resume
+
+    /// Pauses a task so the scheduler won't pick it up. Stores the previous progress
+    /// so we can resume to the right state.
+    func pauseTask(_ taskID: UUID) {
+        let taskDescriptor = FetchDescriptor<ProjectTask>(
+            predicate: #Predicate { $0.id == taskID }
+        )
+        guard let task = (try? modelContext.fetch(taskDescriptor))?.first else { return }
+
+        // Don't pause if already done or paused
+        guard task.progress != .done && task.progress != .paused else { return }
+
+        // Store the previous progress in agentNotes so we can resume
+        task.agentNotes = "paused_from:\(task.progressRaw)" + (task.agentNotes.isEmpty ? "" : "\n\(task.agentNotes)")
+        task.progress = .paused
+        try? modelContext.save()
+
+        // Refresh selected task if it's the one we paused
+        if selectedTaskID == taskID {
+            selectedTask = task
+        }
+        refresh()
+    }
+
+    /// Resumes a paused task back to its previous progress state.
+    func resumeTask(_ taskID: UUID) {
+        let taskDescriptor = FetchDescriptor<ProjectTask>(
+            predicate: #Predicate { $0.id == taskID }
+        )
+        guard let task = (try? modelContext.fetch(taskDescriptor))?.first else { return }
+        guard task.progress == .paused else { return }
+
+        // Restore previous progress from agentNotes
+        if let pausedLine = task.agentNotes.components(separatedBy: "\n").first,
+           pausedLine.hasPrefix("paused_from:") {
+            let raw = String(pausedLine.dropFirst("paused_from:".count))
+            task.progressRaw = raw
+            // Remove the paused_from line from agentNotes
+            let lines = task.agentNotes.components(separatedBy: "\n")
+            task.agentNotes = lines.dropFirst().joined(separator: "\n")
+        } else {
+            // Fallback: resume to fresh
+            task.progress = .fresh
+        }
+
+        try? modelContext.save()
+
+        if selectedTaskID == taskID {
+            selectedTask = task
+        }
+        refresh()
+    }
+}
