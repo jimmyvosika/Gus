@@ -12,10 +12,10 @@ struct VerificationResult: Sendable {
 }
 
 final class StepVerifier: @unchecked Sendable {
-    private let ollamaService: OllamaService
+    private let ollamaService: OllamaService?
     private let logger = Logger(subsystem: "com.gus.app", category: "StepVerifier")
 
-    init(ollamaService: OllamaService) {
+    init(ollamaService: OllamaService? = nil) {
         self.ollamaService = ollamaService
     }
 
@@ -38,30 +38,36 @@ final class StepVerifier: @unchecked Sendable {
             return VerificationResult(verdict: .fail, issues: issues, verifierModel: "structural-check")
         }
 
-        // Phase B: Content verification via local Ollama
-        let contentResult = await runContentVerification(
-            stepInstruction: stepInstruction,
-            stepOutput: stepOutput,
-            artifactPaths: artifactPaths,
-            structuralIssues: structuralIssues
-        )
+        // Phase B: Content verification via local Ollama (if available)
+        if let ollama = ollamaService, ollama.isRunning {
+            let contentResult = await runContentVerification(
+                stepInstruction: stepInstruction,
+                stepOutput: stepOutput,
+                artifactPaths: artifactPaths,
+                structuralIssues: structuralIssues
+            )
+            issues.append(contentsOf: contentResult.issues)
 
-        issues.append(contentsOf: contentResult.issues)
+            let verdict: VerificationResult.Verdict
+            if !structuralIssues.isEmpty {
+                verdict = .fail
+            } else {
+                verdict = contentResult.verdict
+            }
 
-        // Structural issues (corrupt files, missing files) override to fail.
-        // For LLM-only issues, trust the LLM's verdict.
-        let verdict: VerificationResult.Verdict
-        if !structuralIssues.isEmpty {
-            verdict = .fail
+            return VerificationResult(verdict: verdict, issues: issues, verifierModel: contentResult.verifierModel)
         } else {
-            verdict = contentResult.verdict
+            // No Ollama — structural checks only
+            let verdict: VerificationResult.Verdict
+            if !structuralIssues.isEmpty {
+                verdict = .fail
+            } else if !issues.isEmpty {
+                verdict = .warn
+            } else {
+                verdict = .pass
+            }
+            return VerificationResult(verdict: verdict, issues: issues, verifierModel: "structural-only")
         }
-
-        return VerificationResult(
-            verdict: verdict,
-            issues: issues,
-            verifierModel: contentResult.verifierModel
-        )
     }
 
     // MARK: - Phase A: Structural Checks
@@ -125,8 +131,8 @@ final class StepVerifier: @unchecked Sendable {
         structuralIssues: [String]
     ) async -> VerificationResult {
         // Get smallest available model for cheap/fast verification
-        try? await ollamaService.refreshInstalledModels()
-        guard let verifierModel = ollamaService.installedModels.min(by: { $0.sizeGB < $1.sizeGB }) else {
+        try? await ollamaService?.refreshInstalledModels()
+        guard let verifierModel = ollamaService?.installedModels.min(by: { $0.sizeGB < $1.sizeGB }) else {
             logger.info("No Ollama models available for verification — skipping content check")
             if structuralIssues.isEmpty {
                 return VerificationResult(verdict: .pass, issues: [], verifierModel: "none")
@@ -194,7 +200,7 @@ final class StepVerifier: @unchecked Sendable {
         - Empty issues array for "pass"
         """
 
-        guard let generateResult = try? await ollamaService.generate(
+        guard let generateResult = try? await ollamaService?.generate(
             model: verifierModel.name,
             prompt: prompt,
             system: "You are a strict quality checker. Output only valid JSON."

@@ -1288,8 +1288,9 @@ final class AgentScheduler: @unchecked Sendable {
         pipeline.whatsAppService = whatsAppService
         if let ollama = ollamaService {
             pipeline.modelRouter = ModelRouter(ollamaService: ollama)
-            pipeline.stepVerifier = StepVerifier(ollamaService: ollama)
         }
+        // Always create verifier — structural checks work without Ollama
+        pipeline.stepVerifier = StepVerifier(ollamaService: ollamaService)
         activePipelines[taskID] = pipeline
 
         Task {
@@ -1313,8 +1314,9 @@ final class AgentScheduler: @unchecked Sendable {
         pipeline.whatsAppService = whatsAppService
         if let ollama = ollamaService {
             pipeline.modelRouter = ModelRouter(ollamaService: ollama)
-            pipeline.stepVerifier = StepVerifier(ollamaService: ollama)
         }
+        // Always create verifier — structural checks work without Ollama
+        pipeline.stepVerifier = StepVerifier(ollamaService: ollamaService)
         activePipelines[taskID] = pipeline
 
         Task {
