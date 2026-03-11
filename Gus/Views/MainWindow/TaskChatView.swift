@@ -181,7 +181,8 @@ struct TaskChatView: View {
                         onPause: { viewModel.pauseTask(task.id) },
                         onResume: { viewModel.resumeTask(task.id) },
                         onDelete: { viewModel.deleteTask(task.id) },
-                        onExportJSON: { viewModel.exportChatJSON() }
+                        onExportJSON: { viewModel.exportChatJSON() },
+                        onCopyClipboard: { viewModel.copyToClipboard() }
                     )
                     Toggle(isOn: $viewModel.showDevDetails) {
                         Label("Dev", systemImage: "wrench.and.screwdriver")
@@ -221,6 +222,7 @@ struct TaskChatView: View {
 
                 Divider()
                 inputBar
+                statsBar
             } else {
                 // No task selected
                 VStack(spacing: 16) {
@@ -259,6 +261,30 @@ struct TaskChatView: View {
             Spacer()
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    // MARK: - Stats Bar
+
+    @ViewBuilder
+    private var statsBar: some View {
+        let stats = viewModel.perModelStats
+        if !stats.isEmpty {
+            HStack(spacing: 12) {
+                ForEach(stats, id: \.model) { stat in
+                    Text("\(stat.provider) (\(stat.model)): \(stat.inputTokens + stat.outputTokens) tok")
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(.tertiary)
+                }
+                Spacer()
+                let totalCost = stats.reduce(0.0) { $0 + $1.cost }
+                Text("$\(String(format: "%.4f", totalCost))")
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(.tertiary)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 4)
+            .background(.ultraThinMaterial)
+        }
     }
 
     // MARK: - Input Bar

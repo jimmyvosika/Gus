@@ -526,6 +526,54 @@ final class TaskChatViewModel {
         }
     }
 
+    // MARK: - Copy to Clipboard
+
+    /// Copies the chat as formatted plain text to the system clipboard.
+    func copyToClipboard() {
+        guard let taskID = selectedTaskID else { return }
+        let msgDesc = FetchDescriptor<TaskMessage>(
+            predicate: #Predicate { $0.taskID == taskID },
+            sortBy: [SortDescriptor(\.createdAt)]
+        )
+        let msgs = (try? modelContext.fetch(msgDesc)) ?? []
+
+        let formatted = msgs.map { msg in
+            let provider = msg.provider?.label ?? (msg.sender == .human ? "You" : "System")
+            let time = msg.createdAt.formatted(date: .omitted, time: .shortened)
+            return "[\(time)] \(provider): \(msg.content)"
+        }.joined(separator: "\n\n")
+
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(formatted, forType: .string)
+    }
+
+    /// Per-model token breakdown for the current task.
+    var perModelStats: [(provider: String, model: String, inputTokens: Int, outputTokens: Int, cost: Double)] {
+        guard let taskID = selectedTaskID else { return [] }
+        let label = String(taskID.uuidString.prefix(8))
+        let desc = FetchDescriptor<TokenUsageRecord>(
+            predicate: #Predicate { $0.contextLabel.contains(label) }
+        )
+        let records = (try? modelContext.fetch(desc)) ?? []
+
+        var grouped: [String: (input: Int, output: Int, cost: Int)] = [:]
+        for r in records {
+            let key = "\(r.providerRaw)|\(r.model)"
+            var existing = grouped[key] ?? (0, 0, 0)
+            existing.input += r.inputTokens
+            existing.output += r.outputTokens
+            existing.cost += r.estimatedCostCents
+            grouped[key] = existing
+        }
+
+        return grouped.map { key, val in
+            let parts = key.split(separator: "|")
+            let providerName = LLMProvider(rawValue: String(parts[0]))?.label ?? String(parts[0])
+            let modelName = parts.count > 1 ? String(parts[1]) : "default"
+            return (provider: providerName, model: modelName, inputTokens: val.input, outputTokens: val.output, cost: Double(val.cost) / 100.0)
+        }.sorted { $0.inputTokens + $0.outputTokens > $1.inputTokens + $1.outputTokens }
+    }
+
     // MARK: - Pause / Resume
 
     /// Pauses a task so the scheduler won't pick it up. Stores the previous progress
