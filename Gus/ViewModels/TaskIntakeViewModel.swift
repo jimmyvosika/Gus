@@ -88,8 +88,7 @@ final class TaskIntakeViewModel: @unchecked Sendable {
     private let modelContext: ModelContext
     private let agentScheduler: AgentScheduler
     var intakeEngine: IntakeEngine
-    private let contextScanner: ProjectContextScanner
-    private let knowledgeManager: KnowledgeFileManager
+    let intelService: ProjectIntelService
     private var activePipeline: AgentPipeline?
     private let logger = Logger(subsystem: "com.gus", category: "TaskIntakeVM")
 
@@ -103,14 +102,12 @@ final class TaskIntakeViewModel: @unchecked Sendable {
         modelContext: ModelContext,
         agentScheduler: AgentScheduler,
         intakeEngine: IntakeEngine,
-        contextScanner: ProjectContextScanner,
-        knowledgeManager: KnowledgeFileManager
+        intelService: ProjectIntelService
     ) {
         self.modelContext = modelContext
         self.agentScheduler = agentScheduler
         self.intakeEngine = intakeEngine
-        self.contextScanner = contextScanner
-        self.knowledgeManager = knowledgeManager
+        self.intelService = intelService
     }
 
     // MARK: - Load Projects
@@ -225,7 +222,8 @@ final class TaskIntakeViewModel: @unchecked Sendable {
         logger.info("Task created: \(task.id.uuidString.prefix(8))")
 
         // Scan project context in background
-        let context = await contextScanner.scan(project: project)
+        let gusIntel = await intelService.ensureFresh(project: project)
+        let context = intelService.toProjectContext(intel: gusIntel)
         projectContext = context
         scanSummary = context.summary
 
@@ -532,18 +530,18 @@ final class TaskIntakeViewModel: @unchecked Sendable {
             state = .completed
             appendActivity(.milestone, "Task completed successfully!")
 
-            // Compile knowledge
-            do {
-                if let project = selectedProject {
-                    try knowledgeManager.compileTaskAnswersToKnowledge(
-                        project: project,
-                        task: task,
-                        questions: allAnsweredQuestions
-                    )
-                    appendActivity(.dev, "Knowledge compiled to .gus/gus.md")
-                }
-            } catch {
-                logger.warning("Knowledge compilation failed: \(error.localizedDescription)")
+            // Record knowledge via ProjectIntelService
+            if let project = selectedProject {
+                let answeredInsights = allAnsweredQuestions
+                    .filter { $0.isAnswered }
+                    .map { "[\($0.round)] \($0.question): \($0.resolvedAnswer)" }
+                intelService.recordTaskCompletion(
+                    project: project,
+                    taskTitle: task.title,
+                    filesChanged: [],
+                    learnings: answeredInsights
+                )
+                appendActivity(.dev, "Knowledge recorded to .gus/gus-intel.json")
             }
         } else if pipeline.phase == .failed {
             state = .failed

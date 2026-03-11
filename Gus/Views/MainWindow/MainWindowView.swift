@@ -85,8 +85,7 @@ struct MainWindowView: View {
                         modelContext: modelContext,
                         agentScheduler: menuBarVM.agentScheduler,
                         intakeEngine: engine,
-                        contextScanner: ProjectContextScanner(),
-                        knowledgeManager: KnowledgeFileManager()
+                        intelService: ProjectIntelService()
                     )
                     vm.preferenceInferenceEngine = prefEngine
                     return vm
