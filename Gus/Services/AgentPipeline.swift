@@ -20,6 +20,8 @@ final class AgentPipeline: @unchecked Sendable {
     var stepVerifier: StepVerifier?
     /// Optional observer for verbose logging.
     weak var observer: PipelineObserver?
+    /// Optional project intelligence service — enriches task context with codebase intel.
+    var intelService: ProjectIntelService?
     /// Optional intake engine — when set, the pipeline supports the `.intake` phase.
     var intakeEngine: IntakeEngine?
     /// Skip the intake phase (for overnight/scheduled tasks that already have a TaskSpec).
@@ -1206,6 +1208,25 @@ final class AgentPipeline: @unchecked Sendable {
         }
 
         parts.append("\nPREFERRED OUTPUT FORMAT: \(task.agentOutputFormat.label)")
+
+        // Intel-enhanced context
+        if let intelService, let project = task.project,
+           let intel = intelService.intel(for: project) {
+            parts.append("\n--- PROJECT INTELLIGENCE ---")
+            parts.append(intelService.contextSummary(for: project))
+
+            if !intel.architecture.modules.isEmpty {
+                let moduleList = intel.architecture.modules.prefix(5).map {
+                    "\($0.name) (\($0.path)) — \($0.fileCount) files"
+                }.joined(separator: "\n")
+                parts.append("\nMODULES:\n\(moduleList)")
+            }
+
+            if !intel.techStack.buildCommands.isEmpty {
+                let cmds = intel.techStack.buildCommands.map { "\($0.key): \($0.value)" }.joined(separator: "\n")
+                parts.append("\nBUILD COMMANDS:\n\(cmds)")
+            }
+        }
 
         return parts.joined(separator: "\n")
     }
