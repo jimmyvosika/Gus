@@ -76,6 +76,10 @@ struct MainWindowView: View {
                 .tabItem { Label("History", systemImage: "clock") }
                 .tag("history")
 
+            WebTasksView(automationService: nil)
+                .tabItem { Label("Web Tasks", systemImage: "globe") }
+                .tag("webtasks")
+
             TaskIntakeView(
                 viewModel: {
                     let prefEngine = PreferenceInferenceEngine(modelContext: modelContext)
