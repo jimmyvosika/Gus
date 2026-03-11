@@ -4,6 +4,8 @@ import SwiftData
 struct MainWindowView: View {
     let modelContext: ModelContext
     let menuBarVM: MenuBarViewModel
+    var browserAutomationService: BrowserAutomationService?
+    var simulatorAutomationService: SimulatorAutomationService?
     @State private var selectedTab: String = "dashboard"
     @State private var pendingAgentTaskID: UUID?
 
@@ -76,9 +78,13 @@ struct MainWindowView: View {
                 .tabItem { Label("History", systemImage: "clock") }
                 .tag("history")
 
-            WebTasksView(automationService: nil)
+            WebTasksView(automationService: browserAutomationService)
                 .tabItem { Label("Web Tasks", systemImage: "globe") }
                 .tag("webtasks")
+
+            SimulatorTasksView(automationService: simulatorAutomationService)
+                .tabItem { Label("Simulator", systemImage: "iphone") }
+                .tag("simulator")
 
             TaskIntakeView(
                 viewModel: {

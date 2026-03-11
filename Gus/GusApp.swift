@@ -11,6 +11,9 @@ struct GusApp: App {
     private var workbenchManager: WorkbenchManager?
     private var workGraphService: WorkGraphService?
     private let credentialVault = CredentialVault()
+    private let simulatorManager = SimulatorManager()
+    private var browserAutomationService: BrowserAutomationService?
+    private var simulatorAutomationService: SimulatorAutomationService?
 
     private static let schema = Schema([
         Project.self, ProjectRules.self, Week.self,
@@ -34,7 +37,8 @@ struct GusApp: App {
         EmailMetrics.self,
         IntakeQuestion.self,
         UserPreference.self,
-        WebTask.self
+        WebTask.self,
+        SimulatorTask.self
     ])
 
     // MARK: - Migration from ShyftBlox
@@ -113,6 +117,13 @@ struct GusApp: App {
         server.start()
         apiServer = server
 
+        // Create automation services
+        self.browserAutomationService = BrowserAutomationService(credentialVault: credentialVault)
+        self.simulatorAutomationService = SimulatorAutomationService(
+            credentialVault: credentialVault,
+            simulatorManager: simulatorManager
+        )
+
         vm.requestNotificationPermission()
         vm.refreshSuggestions()
     }
@@ -140,7 +151,12 @@ struct GusApp: App {
 
         Window("Gus", id: "main") {
             if let vm = menuBarViewModel {
-                MainWindowView(modelContext: container.mainContext, menuBarVM: vm)
+                MainWindowView(
+                    modelContext: container.mainContext,
+                    menuBarVM: vm,
+                    browserAutomationService: browserAutomationService,
+                    simulatorAutomationService: simulatorAutomationService
+                )
             }
         }
 

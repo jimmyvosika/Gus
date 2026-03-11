@@ -1365,7 +1365,8 @@ final class AgentPipeline: @unchecked Sendable {
         // Build tools
         "npm", "npx", "yarn", "pnpm", "node",
         "python3", "python", "pip3", "pip",
-        "swift", "swiftc", "xcodebuild", "xcodegen",
+        "swift", "swiftc", "xcodebuild", "xcodegen", "xcrun",
+        "appium",
         "cargo", "rustc",
         "go", "ruby", "gem", "bundle",
         // Conversion tools
