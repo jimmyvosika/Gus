@@ -59,6 +59,10 @@ enum APIProviderExecutor {
                 let parsed = try await callGrok(apiKey: apiKey, model: effectiveModel, prompt: prompt)
                 output = parsed.content
                 responseUsage = parsed.usage
+            case .ollama:
+                let parsed = try await callOllama(model: effectiveModel, prompt: prompt)
+                output = parsed.content
+                responseUsage = parsed.usage
             default:
                 throw ExecutionError.unsupportedProvider(provider.rawValue)
             }
@@ -136,6 +140,52 @@ enum APIProviderExecutor {
         return try parseOpenAIResponse(data) // Grok uses OpenAI-compatible response format
     }
 
+    // MARK: - Ollama (Local)
+
+    private static func callOllama(model: String, prompt: String) async throws -> (content: String, usage: TokenUsage) {
+        let url = URL(string: "http://localhost:11434/api/generate")!
+        let body: [String: Any] = [
+            "model": model,
+            "prompt": prompt,
+            "stream": false
+        ]
+
+        // Ollama doesn't use bearer token auth, so we make a direct request
+        guard let bodyData = try? JSONSerialization.data(withJSONObject: body) else {
+            throw ExecutionError.serializationFailed
+        }
+
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = bodyData
+        request.timeoutInterval = 300
+
+        let (data, response) = try await URLSession.shared.data(for: request)
+        let statusCode = (response as? HTTPURLResponse)?.statusCode ?? -1
+
+        guard statusCode == 200 else {
+            let errorBody = String(data: data, encoding: .utf8) ?? ""
+            throw ExecutionError.httpError(statusCode, String(errorBody.prefix(500)))
+        }
+
+        guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let responseText = json["response"] as? String else {
+            throw ExecutionError.unexpectedResponse
+        }
+
+        let promptEvalCount = json["prompt_eval_count"] as? Int ?? 0
+        let evalCount = json["eval_count"] as? Int ?? 0
+
+        let usage = TokenUsage(
+            inputTokens: promptEvalCount,
+            outputTokens: evalCount,
+            totalTokens: promptEvalCount + evalCount
+        )
+
+        return (content: responseText, usage: usage)
+    }
+
     // MARK: - Shared HTTP
 
     private static func apiRequest(url: URL, body: [String: Any], bearerToken: String?) async throws -> Data {
@@ -201,13 +251,28 @@ enum APIProviderExecutor {
 
         let usage: TokenUsage
         if let meta = json["usageMetadata"] as? [String: Any] {
-            usage = TokenUsage(
-                inputTokens: meta["promptTokenCount"] as? Int ?? 0,
-                outputTokens: meta["candidatesTokenCount"] as? Int ?? 0,
-                totalTokens: meta["totalTokenCount"] as? Int ?? 0
-            )
+            // Check both camelCase (newer API) and snake_case (older API) key formats
+            let inputTokens = (meta["promptTokenCount"] as? Int)
+                ?? (meta["prompt_token_count"] as? Int)
+                ?? 0
+            let outputTokens = (meta["candidatesTokenCount"] as? Int)
+                ?? (meta["candidates_token_count"] as? Int)
+                ?? 0
+            let totalTokens = (meta["totalTokenCount"] as? Int)
+                ?? (meta["total_token_count"] as? Int)
+                ?? (inputTokens + outputTokens)
+
+            // If API returned 0 tokens but we got content, estimate from text length
+            if totalTokens == 0 && !text.isEmpty {
+                let estimatedTotal = max(text.count / 4, 1) // ~4 chars per token rough estimate
+                usage = TokenUsage(inputTokens: 0, outputTokens: estimatedTotal, totalTokens: estimatedTotal)
+            } else {
+                usage = TokenUsage(inputTokens: inputTokens, outputTokens: outputTokens, totalTokens: totalTokens)
+            }
         } else {
-            usage = TokenUsage(inputTokens: 0, outputTokens: 0, totalTokens: 0)
+            // No usage metadata at all — estimate from response
+            let estimatedTotal = max(text.count / 4, 1)
+            usage = TokenUsage(inputTokens: 0, outputTokens: estimatedTotal, totalTokens: estimatedTotal)
         }
 
         return (content: text, usage: usage)
