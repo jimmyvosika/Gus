@@ -164,6 +164,21 @@ final class AgentPipeline: @unchecked Sendable {
                 }
             }
 
+            // Q&A answers from intake
+            let questionDescriptor = FetchDescriptor<IntakeQuestion>(
+                predicate: #Predicate { $0.taskID == tid2 && $0.isSkipped == false },
+                sortBy: [SortDescriptor(\IntakeQuestion.round)]
+            )
+            if let questions = try? modelContext.fetch(questionDescriptor), !questions.isEmpty {
+                let answeredQuestions = questions.filter { $0.isAnswered }
+                if !answeredQuestions.isEmpty {
+                    planContent += "\n## Q&A Summary\n"
+                    for q in answeredQuestions {
+                        planContent += "**Q:** \(q.question)\n**A:** \(q.resolvedAnswer)\n\n"
+                    }
+                }
+            }
+
             // Success criteria
             if let spec = task.taskSpec, !spec.successCriteria.isEmpty {
                 planContent += "\n## Success Criteria\n"
