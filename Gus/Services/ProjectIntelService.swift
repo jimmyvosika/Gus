@@ -2,6 +2,50 @@ import Foundation
 import CryptoKit
 import os
 
+/// Lightweight project context snapshot used by IntakeEngine and Q&A prompts.
+///
+/// Originally nested inside the now-removed `ProjectContextScanner`. Kept as a
+/// standalone type for backward compatibility with IntakeEngine's prompt builder.
+struct ProjectContext: Sendable {
+    /// Contents of `.gus/gus.md` if it exists
+    var gusKnowledge: String?
+
+    /// Shallow file listing (top-level + 1 level deep), capped at 200
+    var fileTree: [String]
+
+    /// Known context files found: filename → first 100 lines of content
+    var contextFiles: [String: String]
+
+    /// Recent `.gus/tasks/*.md` file contents (most recent 5)
+    var pastTaskNotes: [String]
+
+    /// Whether the project has image/asset directories
+    var hasDesignAssets: Bool
+
+    /// Detected tech stack from file extensions and configs
+    var detectedStack: [String]
+
+    /// Brief human-readable summary of what was found
+    var summary: String {
+        var parts: [String] = []
+        parts.append("\(fileTree.count) files found")
+        if gusKnowledge != nil { parts.append("gus.md detected") }
+        if !detectedStack.isEmpty { parts.append(detectedStack.joined(separator: ", ") + " project") }
+        if hasDesignAssets { parts.append("design assets found") }
+        if !pastTaskNotes.isEmpty { parts.append("\(pastTaskNotes.count) past task notes") }
+        return parts.joined(separator: " · ")
+    }
+
+    static let empty = ProjectContext(
+        gusKnowledge: nil,
+        fileTree: [],
+        contextFiles: [:],
+        pastTaskNotes: [],
+        hasDesignAssets: false,
+        detectedStack: []
+    )
+}
+
 /// Core intelligence service that owns all project understanding via GusIntel.
 ///
 /// Replaces ProjectContextScanner and KnowledgeFileManager with a unified model
@@ -417,8 +461,8 @@ final class ProjectIntelService: @unchecked Sendable {
         return parts.joined(separator: "\n")
     }
 
-    /// Produces a ProjectContext-compatible struct from GusIntel for backward compatibility.
-    func toProjectContext(intel: GusIntel) -> ProjectContextScanner.ProjectContext {
+    /// Produces a ProjectContext snapshot from GusIntel for backward compatibility.
+    func toProjectContext(intel: GusIntel) -> ProjectContext {
         let fileTree = intel.fileIndex.files.prefix(200).map(\.path)
 
         var contextFiles: [String: String] = [:]
@@ -430,7 +474,7 @@ final class ProjectIntelService: @unchecked Sendable {
             intel.learnings.map { "## Task: \($0.taskTitle)\n\($0.insights.joined(separator: "\n"))" }
                 .joined(separator: "\n\n")
 
-        return ProjectContextScanner.ProjectContext(
+        return ProjectContext(
             gusKnowledge: gusKnowledge,
             fileTree: Array(fileTree),
             contextFiles: contextFiles,

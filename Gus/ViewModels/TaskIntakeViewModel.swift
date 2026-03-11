@@ -42,7 +42,7 @@ final class TaskIntakeViewModel: @unchecked Sendable {
 
     // MARK: - Context
 
-    var projectContext: ProjectContextScanner.ProjectContext?
+    var projectContext: ProjectContext?
     var scanSummary: String = ""
 
     // MARK: - Q&A

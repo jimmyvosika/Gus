@@ -39,7 +39,7 @@ final class IntakeEngine: @unchecked Sendable {
     /// - Returns: Array of `IntakeQuestion` models (not yet inserted into SwiftData)
     func generateQuestions(
         taskDescription: String,
-        projectContext: ProjectContextScanner.ProjectContext,
+        projectContext: ProjectContext,
         previousAnswers: [IntakeQuestion],
         round: Int,
         taskID: UUID,
@@ -69,7 +69,7 @@ final class IntakeEngine: @unchecked Sendable {
     /// Called after all Q&A rounds are complete (or user skipped).
     func determineScope(
         taskDescription: String,
-        projectContext: ProjectContextScanner.ProjectContext,
+        projectContext: ProjectContext,
         answers: [IntakeQuestion],
         additionalContext: String = "",
         attachmentSummaries: [String] = []
@@ -119,7 +119,7 @@ final class IntakeEngine: @unchecked Sendable {
 
     private func buildQuestionPrompt(
         taskDescription: String,
-        projectContext: ProjectContextScanner.ProjectContext,
+        projectContext: ProjectContext,
         previousAnswers: [IntakeQuestion],
         round: Int,
         projectID: UUID? = nil,
@@ -211,7 +211,7 @@ final class IntakeEngine: @unchecked Sendable {
 
     private func buildScopePrompt(
         taskDescription: String,
-        projectContext: ProjectContextScanner.ProjectContext,
+        projectContext: ProjectContext,
         answers: [IntakeQuestion],
         additionalContext: String = "",
         attachmentSummaries: [String] = []
