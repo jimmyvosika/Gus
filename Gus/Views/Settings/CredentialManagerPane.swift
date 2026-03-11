@@ -115,6 +115,7 @@ struct CredentialManagerPane: View {
             HStack {
                 Spacer()
                 Button("Cancel") {
+                    clearForm()
                     showAddSheet = false
                 }
                 Button(editingCredential == nil ? "Save" : "Update") {

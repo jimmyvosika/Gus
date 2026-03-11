@@ -18,7 +18,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
         case .localModels: "desktopcomputer"
         case .whatsApp: "message.fill"
         case .email: "envelope.fill"
-        case .credentials: "key"
+        case .credentials: "person.badge.key"
         case .secrets: "key.fill"
         }
     }
