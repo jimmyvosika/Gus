@@ -17,6 +17,11 @@ final class TaskMessage {
     var awaitingReply: Bool = false
     var replyDeadline: Date?
 
+    // Provider tracking
+    var providerRaw: String = ""
+    var modelRaw: String = ""
+    var stepNumber: Int = 0
+
     // MARK: - Computed Properties
 
     var sender: MessageSender {
@@ -32,6 +37,10 @@ final class TaskMessage {
     var artifactPaths: [String] {
         get { (try? JSONDecoder().decode([String].self, from: artifactPathsData)) ?? [] }
         set { artifactPathsData = (try? JSONEncoder().encode(newValue)) ?? Data() }
+    }
+
+    var provider: LLMProvider? {
+        providerRaw.isEmpty ? nil : LLMProvider(rawValue: providerRaw)
     }
 
     // MARK: - Init

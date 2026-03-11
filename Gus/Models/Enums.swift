@@ -197,6 +197,7 @@ enum TaskProgress: String, Codable, CaseIterable, Sendable {
     case investigating = "investigating"
     case inProgress = "in_progress"
     case awaitingReview = "awaiting_review"
+    case paused = "paused"
     case done = "done"
 
     var label: String {
@@ -205,6 +206,7 @@ enum TaskProgress: String, Codable, CaseIterable, Sendable {
         case .investigating: "Investigating"
         case .inProgress: "In Progress"
         case .awaitingReview: "Awaiting Review"
+        case .paused: "Paused"
         case .done: "Done"
         }
     }
@@ -215,6 +217,7 @@ enum TaskProgress: String, Codable, CaseIterable, Sendable {
         case .investigating: "magnifyingglass"
         case .inProgress: "circle.lefthalf.filled"
         case .awaitingReview: "eye"
+        case .paused: "pause.circle.fill"
         case .done: "checkmark.circle.fill"
         }
     }
@@ -290,6 +293,7 @@ enum ResourceWeight: String, Codable, CaseIterable, Sendable {
 enum MessageSender: String, Codable, CaseIterable, Sendable {
     case ai
     case human
+    case system
 }
 
 // MARK: - Task Message Type
@@ -301,6 +305,8 @@ enum TaskMessageType: String, Codable, CaseIterable, Sendable {
     case text
     case artifact
     case error
+    case plan
+    case verification
 
     var label: String {
         switch self {
@@ -310,6 +316,8 @@ enum TaskMessageType: String, Codable, CaseIterable, Sendable {
         case .text: "Message"
         case .artifact: "Artifact"
         case .error: "Error"
+        case .plan: "Plan"
+        case .verification: "Verification"
         }
     }
 }
@@ -562,6 +570,26 @@ enum LLMProvider: String, Codable, CaseIterable, Sendable {
         }
     }
 
+    var logoImageName: String {
+        switch self {
+        case .claude, .claudeCode: "logo-claude"
+        case .ollama: "logo-ollama"
+        case .openai: "logo-openai"
+        case .gemini: "logo-gemini"
+        case .grok: "logo-grok"
+        }
+    }
+
+    var brandColor: String {
+        switch self {
+        case .claude, .claudeCode: "#D97757"
+        case .ollama: "#FFFFFF"
+        case .openai: "#10A37F"
+        case .gemini: "#4285F4"
+        case .grok: "#999999"
+        }
+    }
+
     /// Whether this provider requires an API key stored in KeychainHelper
     var requiresAPIKey: Bool {
         switch self {
@@ -578,16 +606,31 @@ enum LLMProvider: String, Codable, CaseIterable, Sendable {
         }
     }
 
-    /// Default model name for API-based providers
-    var defaultModel: String {
+    /// Built-in fallback model name for API-based providers.
+    /// Prefer `defaultModel` which checks user overrides first.
+    var builtInModel: String {
         switch self {
         case .claude: "claude-sonnet-4-20250514"
         case .claudeCode: ""
         case .ollama: "llama3"
         case .openai: "gpt-4o"
-        case .gemini: "gemini-2.0-flash"
+        case .gemini: "gemini-2.5-flash"
         case .grok: "grok-3"
         }
+    }
+
+    /// UserDefaults key for the user-configured model override.
+    private var modelOverrideKey: String { "llm.model.\(rawValue)" }
+
+    /// Resolved model name: user override from Settings → AI Providers, falling back to built-in default.
+    var defaultModel: String {
+        let override = UserDefaults.standard.string(forKey: modelOverrideKey) ?? ""
+        return override.isEmpty ? builtInModel : override
+    }
+
+    /// Save a user-chosen model name (empty string resets to built-in default).
+    static func setModelOverride(_ model: String, for provider: LLMProvider) {
+        UserDefaults.standard.set(model.trimmingCharacters(in: .whitespacesAndNewlines), forKey: provider.modelOverrideKey)
     }
 
     /// KeychainHelper key for this provider's API key, if applicable
@@ -875,6 +918,62 @@ enum ProjectEmoji {
     static func randomUnused(excluding used: [String]) -> String {
         let available = all.filter { !used.contains($0) }
         return available.randomElement() ?? all.randomElement() ?? "📝"
+    }
+}
+
+// MARK: - Intake Question Type
+
+enum IntakeQuestionType: String, Codable, CaseIterable, Sendable {
+    case multipleChoice = "multiple_choice"
+    case freeText = "free_text"
+    case confirmation = "confirmation"
+
+    var label: String {
+        switch self {
+        case .multipleChoice: "Multiple Choice"
+        case .freeText: "Free Text"
+        case .confirmation: "Yes / No"
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .multipleChoice: "list.bullet"
+        case .freeText: "text.cursor"
+        case .confirmation: "checkmark.square"
+        }
+    }
+}
+
+// MARK: - Task Scope
+
+enum TaskScope: String, Codable, CaseIterable, Sendable {
+    case quick = "quick"           // ~5 minutes
+    case overnight = "overnight"   // ~4 hours
+    case multiDay = "multi_day"    // 1-7 days
+
+    var label: String {
+        switch self {
+        case .quick: "Quick"
+        case .overnight: "Overnight"
+        case .multiDay: "Multi-Day"
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .quick: "bolt.fill"
+        case .overnight: "moon.fill"
+        case .multiDay: "calendar"
+        }
+    }
+
+    var estimateDescription: String {
+        switch self {
+        case .quick: "~5 minutes"
+        case .overnight: "~4 hours"
+        case .multiDay: "1-7 days"
+        }
     }
 }
 
