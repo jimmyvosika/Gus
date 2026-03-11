@@ -1,0 +1,275 @@
+import SwiftUI
+import SwiftData
+
+/// Task Chat Hub — sidebar | chat thread | optional file preview.
+struct TaskChatView: View {
+    @State private var viewModel: TaskChatViewModel
+    @Binding var pendingTaskID: UUID?
+
+    init(modelContext: ModelContext, pendingTaskID: Binding<UUID?>) {
+        _viewModel = State(initialValue: TaskChatViewModel(modelContext: modelContext))
+        _pendingTaskID = pendingTaskID
+    }
+
+    var body: some View {
+        HSplitView {
+            taskChatSidebar
+                .frame(minWidth: 240, maxWidth: 300)
+
+            chatThread
+                .frame(minWidth: 400)
+
+            if viewModel.selectedArtifactPath != nil {
+                FilePreviewView(filePath: viewModel.selectedArtifactPath)
+                    .frame(minWidth: 250, maxWidth: 350)
+            }
+        }
+        .onChange(of: pendingTaskID) { _, newID in
+            if let taskID = newID {
+                viewModel.selectTask(taskID)
+                pendingTaskID = nil
+            }
+        }
+    }
+
+    // MARK: - Sidebar
+
+    private var taskChatSidebar: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Text("Task Chat")
+                    .font(.headline)
+                Spacer()
+                Button {
+                    viewModel.refresh()
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                        .font(.caption)
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.secondary)
+            }
+            .padding(12)
+
+            // Search bar
+            HStack(spacing: 6) {
+                Image(systemName: "magnifyingglass")
+                    .foregroundStyle(.secondary)
+                    .font(.caption)
+                TextField("Search tasks...", text: $viewModel.searchText)
+                    .textFieldStyle(.plain)
+                    .font(.callout)
+                if !viewModel.searchText.isEmpty {
+                    Button {
+                        viewModel.searchText = ""
+                        viewModel.refresh()
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .foregroundStyle(.secondary)
+                            .font(.caption)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 5)
+            .background(Color(.controlBackgroundColor), in: RoundedRectangle(cornerRadius: 6))
+            .padding(.horizontal, 12)
+            .padding(.bottom, 8)
+            .onChange(of: viewModel.searchText) {
+                viewModel.refresh()
+            }
+
+            Divider()
+
+            if viewModel.sections.isEmpty {
+                VStack(spacing: 12) {
+                    Spacer()
+                    Image(systemName: "bubble.left.and.bubble.right")
+                        .font(.system(size: 28))
+                        .foregroundStyle(.tertiary)
+                    Text("No Task Chats")
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(.secondary)
+                    Text("Conversations appear here once agents start working")
+                        .font(.caption)
+                        .foregroundStyle(.tertiary)
+                        .multilineTextAlignment(.center)
+                    Spacer()
+                }
+                .padding(.horizontal, 20)
+            } else {
+                List(selection: Binding(
+                    get: { viewModel.selectedTaskID },
+                    set: { id in
+                        if let id { viewModel.loadMessages(for: id) }
+                    }
+                )) {
+                    ForEach(viewModel.sections) { section in
+                        Section {
+                            ForEach(section.items) { item in
+                                TaskChatRowView(item: item)
+                                    .tag(item.id)
+                                    .contextMenu {
+                                        if item.progress == .paused {
+                                            Button {
+                                                viewModel.resumeTask(item.id)
+                                            } label: {
+                                                Label("Resume Task", systemImage: "play.fill")
+                                            }
+                                        } else if item.progress != .done {
+                                            Button {
+                                                viewModel.pauseTask(item.id)
+                                            } label: {
+                                                Label("Pause Task", systemImage: "pause.fill")
+                                            }
+                                        }
+
+                                        Divider()
+
+                                        Button(role: .destructive) {
+                                            viewModel.deleteTaskChat(item.id)
+                                        } label: {
+                                            Label("Clear Chat", systemImage: "bubble.left.and.bubble.right")
+                                        }
+
+                                        Button(role: .destructive) {
+                                            viewModel.deleteTask(item.id)
+                                        } label: {
+                                            Label("Delete Task", systemImage: "trash")
+                                        }
+                                    }
+                            }
+                        } header: {
+                            sectionHeader(section)
+                        }
+                    }
+                }
+                .listStyle(.sidebar)
+            }
+        }
+    }
+
+    // MARK: - Section Header
+
+    @ViewBuilder
+    private func sectionHeader(_ section: TaskChatSidebarSection) -> some View {
+        if section.id == "attention" {
+            Label("Needs Attention", systemImage: "exclamationmark.bubble.fill")
+                .font(.subheadline.bold())
+                .foregroundStyle(.orange)
+        } else if let project = section.project {
+            HStack(spacing: 6) {
+                ProjectIconView(project: project, size: 14)
+                Text(section.title)
+                    .font(.subheadline.bold())
+            }
+        } else {
+            Text(section.title)
+                .font(.subheadline.bold())
+        }
+    }
+
+    // MARK: - Chat Thread
+
+    private var chatThread: some View {
+        VStack(spacing: 0) {
+            if let task = viewModel.selectedTask {
+                TaskChatHeaderView(
+                    task: task,
+                    onPause: { viewModel.pauseTask(task.id) },
+                    onResume: { viewModel.resumeTask(task.id) },
+                    onDelete: { viewModel.deleteTask(task.id) },
+                    onExportJSON: { viewModel.exportChatJSON() }
+                )
+                Divider()
+
+                if viewModel.messages.isEmpty {
+                    emptyTaskState(task)
+                } else {
+                    ScrollViewReader { proxy in
+                        ScrollView {
+                            LazyVStack(spacing: 2) {
+                                ForEach(viewModel.messages, id: \.id) { message in
+                                    ChatMessageView(message: message) { path in
+                                        viewModel.selectedArtifactPath = path
+                                    }
+                                    .id(message.id)
+                                }
+                            }
+                            .padding(.vertical, 12)
+                        }
+                        .background(Color(.windowBackgroundColor))
+                        .onChange(of: viewModel.messages.count) {
+                            if let last = viewModel.messages.last {
+                                withAnimation(.easeOut(duration: 0.2)) {
+                                    proxy.scrollTo(last.id, anchor: .bottom)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Divider()
+                inputBar
+            } else {
+                // No task selected
+                VStack(spacing: 16) {
+                    Spacer()
+                    Image(systemName: "bubble.left.and.bubble.right")
+                        .font(.system(size: 40))
+                        .foregroundStyle(.tertiary)
+                    Text("Select a Task")
+                        .font(.title3.weight(.medium))
+                        .foregroundStyle(.secondary)
+                    Text("Choose a task from the sidebar to view its conversation")
+                        .font(.callout)
+                        .foregroundStyle(.tertiary)
+                    Spacer()
+                }
+                .frame(maxWidth: .infinity)
+            }
+        }
+    }
+
+    // MARK: - Empty State
+
+    @ViewBuilder
+    private func emptyTaskState(_ task: ProjectTask) -> some View {
+        VStack(spacing: 16) {
+            Spacer()
+            Image(systemName: "text.bubble")
+                .font(.system(size: 40))
+                .foregroundStyle(.tertiary)
+            Text(task.title)
+                .font(.title3)
+                .foregroundStyle(.secondary)
+            Text("The execution plan will appear here when the task starts.")
+                .font(.caption)
+                .foregroundStyle(.tertiary)
+            Spacer()
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    // MARK: - Input Bar
+
+    private var inputBar: some View {
+        HStack(spacing: 8) {
+            TextField("Reply...", text: $viewModel.replyText)
+                .textFieldStyle(.roundedBorder)
+                .onSubmit { viewModel.sendReply() }
+
+            Button {
+                viewModel.sendReply()
+            } label: {
+                Image(systemName: "arrow.up.circle.fill")
+                    .font(.title2)
+                    .foregroundStyle(viewModel.replyText.isEmpty ? Color.secondary : Color.accentColor)
+            }
+            .buttonStyle(.plain)
+            .disabled(viewModel.replyText.isEmpty)
+        }
+        .padding(12)
+    }
+}
