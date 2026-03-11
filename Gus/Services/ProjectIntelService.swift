@@ -382,6 +382,34 @@ final class ProjectIntelService: @unchecked Sendable {
         return parts.joined(separator: "\n")
     }
 
+    /// Produces a ProjectContext-compatible struct from GusIntel for backward compatibility.
+    func toProjectContext(intel: GusIntel) -> ProjectContextScanner.ProjectContext {
+        let fileTree = intel.fileIndex.files.prefix(200).map(\.path)
+
+        var contextFiles: [String: String] = [:]
+        for (name, content) in intel.dependencies.configFiles {
+            contextFiles[name] = String(content.prefix(3000))
+        }
+
+        let gusKnowledge: String? = intel.learnings.isEmpty ? nil :
+            intel.learnings.map { "## Task: \($0.taskTitle)\n\($0.insights.joined(separator: "\n"))" }
+                .joined(separator: "\n\n")
+
+        return ProjectContextScanner.ProjectContext(
+            gusKnowledge: gusKnowledge,
+            fileTree: Array(fileTree),
+            contextFiles: contextFiles,
+            pastTaskNotes: intel.learnings.suffix(5).map { l in
+                "## Task: \(l.taskTitle)\n" + l.insights.joined(separator: "\n")
+            },
+            hasDesignAssets: intel.fileIndex.files.contains { f in
+                let ext = URL(fileURLWithPath: f.path).pathExtension.lowercased()
+                return ["png", "jpg", "jpeg", "svg", "fig", "sketch", "psd", "ai"].contains(ext)
+            },
+            detectedStack: intel.techStack.languages + intel.techStack.frameworks
+        )
+    }
+
     // MARK: - Directory Walking
 
     private func walkDirectory(at url: URL, root: URL) -> [FileIndex.FileEntry] {
