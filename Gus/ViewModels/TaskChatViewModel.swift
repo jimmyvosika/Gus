@@ -551,10 +551,12 @@ final class TaskChatViewModel {
     var perModelStats: [(provider: String, model: String, inputTokens: Int, outputTokens: Int, cost: Double)] {
         guard let taskID = selectedTaskID else { return [] }
         let label = String(taskID.uuidString.prefix(8))
-        let desc = FetchDescriptor<TokenUsageRecord>(
-            predicate: #Predicate { $0.contextLabel.contains(label) }
-        )
-        let records = (try? modelContext.fetch(desc)) ?? []
+        // Fetch all records and filter in-memory — #Predicate with .contains() on a captured
+        // local variable can crash at runtime in some SwiftData versions.
+        let allDesc = FetchDescriptor<TokenUsageRecord>()
+        let records = ((try? modelContext.fetch(allDesc)) ?? []).filter {
+            $0.contextLabel.contains(label)
+        }
 
         var grouped: [String: (input: Int, output: Int, cost: Int)] = [:]
         for r in records {
