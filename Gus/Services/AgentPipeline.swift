@@ -827,18 +827,18 @@ final class AgentPipeline: @unchecked Sendable {
                                 case .fail: emoji = "❌"
                                 }
                                 let issuesSummary = vResult.issues.isEmpty ? "" : ": " + vResult.issues.joined(separator: "; ")
-                                postMessage(content: "\(emoji) Verified by \(vResult.verifierModel) — \(vResult.verdict.rawValue)\(issuesSummary)", type: .status)
+                                postMessage(content: "\(emoji) Verified by \(vResult.verifierModel) — \(vResult.verdict.rawValue)\(issuesSummary)", type: .verification, provider: .ollama, model: vResult.verifierModel, stepNumber: step.stepNumber)
 
                                 switch vResult.verdict {
                                 case .pass:
-                                    postMessage(content: "Step \(step.stepNumber) completed: \(step.title)", type: .status)
+                                    postMessage(content: "Step \(step.stepNumber) completed: \(step.title)", type: .status, provider: currentProvider, model: effectiveModel, stepNumber: step.stepNumber)
                                     modelRouter?.recordOutcome(stepProvider: currentProvider, stepModel: effectiveModel, taskType: "general", succeeded: true)
                                     succeeded = true
                                     break providerLoop
 
                                 case .warn:
                                     step.errorMessage = "Verification warning: " + vResult.issues.joined(separator: "; ")
-                                    postMessage(content: "Step \(step.stepNumber) completed (with warnings): \(step.title)", type: .status)
+                                    postMessage(content: "Step \(step.stepNumber) completed (with warnings): \(step.title)", type: .status, provider: currentProvider, model: effectiveModel, stepNumber: step.stepNumber)
                                     modelRouter?.recordOutcome(stepProvider: currentProvider, stepModel: effectiveModel, taskType: "general", succeeded: true)
                                     succeeded = true
                                     break providerLoop
@@ -864,7 +864,7 @@ final class AgentPipeline: @unchecked Sendable {
                                 }
                             } else {
                                 // No verifier — original behavior
-                                postMessage(content: "Step \(step.stepNumber) completed: \(step.title)", type: .status)
+                                postMessage(content: "Step \(step.stepNumber) completed: \(step.title)", type: .status, provider: currentProvider, model: effectiveModel, stepNumber: step.stepNumber)
                                 modelRouter?.recordOutcome(stepProvider: currentProvider, stepModel: effectiveModel, taskType: "general", succeeded: true)
                                 succeeded = true
                                 break providerLoop
@@ -1402,8 +1402,12 @@ final class AgentPipeline: @unchecked Sendable {
 
     // MARK: - Helpers
 
-    func postMessage(content: String, type: TaskMessageType = .text) {
-        let msg = TaskMessage(taskID: taskID, content: content, sender: .ai, messageType: type)
+    func postMessage(content: String, type: TaskMessageType = .text, provider: LLMProvider? = nil, model: String? = nil, stepNumber: Int = 0) {
+        let sender: MessageSender = (type == .plan || type == .verification) ? .system : .ai
+        let msg = TaskMessage(taskID: taskID, content: content, sender: sender, messageType: type)
+        if let provider { msg.providerRaw = provider.rawValue }
+        if let model { msg.modelRaw = model }
+        msg.stepNumber = stepNumber
         modelContext.insert(msg)
         try? modelContext.save()
         observer?.pipelineDidPostMessage(content, type: type.rawValue, taskID: taskID)
