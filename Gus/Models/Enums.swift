@@ -583,7 +583,7 @@ enum LLMProvider: String, Codable, CaseIterable, Sendable {
     var brandColor: String {
         switch self {
         case .claude, .claudeCode: "#D97757"
-        case .ollama: "#FFFFFF"
+        case .ollama: "#808080"
         case .openai: "#10A37F"
         case .gemini: "#4285F4"
         case .grok: "#999999"

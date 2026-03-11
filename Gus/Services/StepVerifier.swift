@@ -48,11 +48,11 @@ final class StepVerifier: @unchecked Sendable {
 
         issues.append(contentsOf: contentResult.issues)
 
+        // Structural issues (corrupt files, missing files) override to fail.
+        // For LLM-only issues, trust the LLM's verdict.
         let verdict: VerificationResult.Verdict
-        if issues.contains(where: { $0.lowercased().contains("fail") || $0.lowercased().contains("missing") || $0.lowercased().contains("corrupt") }) {
+        if !structuralIssues.isEmpty {
             verdict = .fail
-        } else if !issues.isEmpty {
-            verdict = .warn
         } else {
             verdict = contentResult.verdict
         }
@@ -91,12 +91,13 @@ final class StepVerifier: @unchecked Sendable {
             let ext = url.pathExtension.lowercased()
             if ["jpg", "jpeg", "png", "gif", "webp", "pdf"].contains(ext) {
                 if let data = FileManager.default.contents(atPath: path), data.count >= 4 {
-                    let bytes = [UInt8](data.prefix(4))
+                    let bytes = [UInt8](data.prefix(min(data.count, 12)))
                     let valid: Bool
                     switch ext {
                     case "jpg", "jpeg": valid = bytes[0] == 0xFF && bytes[1] == 0xD8
                     case "png": valid = bytes[0] == 0x89 && bytes[1] == 0x50 && bytes[2] == 0x4E && bytes[3] == 0x47
-                    case "gif": valid = bytes[0] == 0x47 && bytes[1] == 0x49 && bytes[2] == 0x46
+                    case "gif": valid = bytes.count >= 4 && bytes[0] == 0x47 && bytes[1] == 0x49 && bytes[2] == 0x46 && bytes[3] == 0x38 // GIF8
+                    case "webp": valid = bytes.count >= 12 && bytes[0] == 0x52 && bytes[1] == 0x49 && bytes[2] == 0x46 && bytes[3] == 0x46 && bytes[8] == 0x57 && bytes[9] == 0x45 && bytes[10] == 0x42 && bytes[11] == 0x50 // RIFF....WEBP
                     case "pdf": valid = bytes[0] == 0x25 && bytes[1] == 0x50 && bytes[2] == 0x44 && bytes[3] == 0x46
                     default: valid = true
                     }
@@ -152,7 +153,7 @@ final class StepVerifier: @unchecked Sendable {
                     proc.standardOutput = pipe
                     proc.standardError = Pipe()
                     try? proc.run()
-                    proc.waitUntilExit()
+                    proc.waitUntilExit() // Sync call is acceptable here — sips is sub-second for metadata
                     if let output = String(data: pipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) {
                         let dims = output.components(separatedBy: .newlines)
                             .filter { $0.contains("pixel") }
