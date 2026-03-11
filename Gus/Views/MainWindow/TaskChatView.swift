@@ -290,10 +290,18 @@ struct TaskChatView: View {
     // MARK: - Input Bar
 
     private var inputBar: some View {
-        HStack(spacing: 8) {
-            TextField("Reply...", text: $viewModel.replyText)
+        HStack(alignment: .bottom, spacing: 8) {
+            TextField("Reply...", text: $viewModel.replyText, axis: .vertical)
                 .textFieldStyle(.roundedBorder)
-                .onSubmit { viewModel.sendReply() }
+                .lineLimit(1...8)
+                .onKeyPress(.return, phases: .down) { press in
+                    // Shift+Return inserts newline (let it through), plain Return sends
+                    if press.modifiers.contains(.shift) {
+                        return .ignored
+                    }
+                    viewModel.sendReply()
+                    return .handled
+                }
 
             Button {
                 viewModel.sendReply()
