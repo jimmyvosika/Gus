@@ -1,263 +1,285 @@
 import SwiftUI
+import SwiftData
 
 struct ChatMessageView: View {
     let message: TaskMessage
     var onArtifactTap: ((String) -> Void)?
-
-    @State private var isExpanded: Bool = false
 
     var body: some View {
         switch message.messageType {
         case .status:
             statusView
         case .error:
-            errorView
+            messageRow(borderColor: .red)
         case .summary:
-            summaryCard
+            messageRow()
         case .question:
-            questionCard
+            questionRow
         case .artifact:
             artifactView
         case .text:
-            chatBubble
+            messageRow()
         case .plan:
-            statusView
+            planView
         case .verification:
-            statusView
+            verificationRow
         }
     }
 
-    // MARK: - Status (centered inline label, like iMessage date dividers)
+    // MARK: - Provider Header
 
-    private var statusView: some View {
-        HStack(spacing: 6) {
-            Image(systemName: "info.circle.fill")
-                .font(.caption2)
-            Text(message.content)
+    @ViewBuilder
+    private func providerHeader(overrideLabel: String? = nil) -> some View {
+        HStack(spacing: 8) {
+            // Provider logo
+            providerIcon
+                .frame(width: 28, height: 28)
+                .clipShape(RoundedRectangle(cornerRadius: 6))
+
+            // Provider name + model
+            Text(overrideLabel ?? providerLabel)
                 .font(.caption)
-                .fontWeight(.medium)
+                .fontWeight(.semibold)
+                .foregroundStyle(providerColor)
+
+            Spacer()
+
+            // Step number + timestamp
+            HStack(spacing: 4) {
+                if message.stepNumber > 0 {
+                    Text("Step \(message.stepNumber)")
+                        .font(.caption2)
+                        .foregroundStyle(.tertiary)
+                    Text("·")
+                        .font(.caption2)
+                        .foregroundStyle(.tertiary)
+                }
+                Text(message.createdAt, style: .time)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
         }
-        .foregroundStyle(.secondary)
-        .padding(.horizontal, 12)
-        .padding(.vertical, 5)
-        .background(.quaternary.opacity(0.5), in: Capsule())
-        .frame(maxWidth: .infinity)
+    }
+
+    @ViewBuilder
+    private var providerIcon: some View {
+        if let provider = message.provider, let img = NSImage(named: provider.logoImageName) {
+            Image(nsImage: img)
+                .resizable()
+                .aspectRatio(contentMode: .fit)
+        } else if message.sender == .human {
+            Image(systemName: "person.crop.circle.fill")
+                .resizable()
+                .aspectRatio(contentMode: .fit)
+                .foregroundStyle(.blue)
+        } else if message.sender == .system {
+            Image(systemName: "gearshape.fill")
+                .resizable()
+                .aspectRatio(contentMode: .fit)
+                .foregroundStyle(.secondary)
+        } else {
+            // Fallback: use SF Symbol from LLMProvider.icon
+            let iconName = message.provider?.icon ?? "sparkle"
+            Image(systemName: iconName)
+                .resizable()
+                .aspectRatio(contentMode: .fit)
+                .foregroundStyle(providerColor)
+        }
+    }
+
+    private var providerLabel: String {
+        if message.sender == .human { return "You" }
+        if message.sender == .system { return "System" }
+        let providerName = message.provider?.label ?? "Gus"
+        let modelName = message.modelRaw.isEmpty ? "" : " · \(message.modelRaw)"
+        return "\(providerName)\(modelName)"
+    }
+
+    private var providerColor: Color {
+        if message.sender == .human { return .blue }
+        if message.sender == .system { return .secondary }
+        guard let provider = message.provider else { return .purple }
+        return Color(hex: provider.brandColor)
+    }
+
+    // MARK: - Expandable Text State
+    @State private var isExpanded: Bool = false
+    private var isLongMessage: Bool { message.content.count > 400 }
+
+    // MARK: - Message Row (generic)
+
+    private func messageRow(borderColor: Color? = nil) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            providerHeader()
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text(isExpanded || !isLongMessage ? message.content : String(message.content.prefix(400)) + "…")
+                    .font(.body)
+                    .textSelection(.enabled)
+                if isLongMessage {
+                    Button(isExpanded ? "Show less" : "Show more") {
+                        withAnimation { isExpanded.toggle() }
+                    }
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .buttonStyle(.plain)
+                }
+            }
+                .padding(12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(cardBackground)
+                .clipShape(RoundedRectangle(cornerRadius: 10))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10)
+                        .stroke(borderColor ?? .clear, lineWidth: borderColor != nil ? 1.5 : 0)
+                )
+
+            if !message.artifactPaths.isEmpty {
+                artifactChips
+            }
+        }
+        .padding(.horizontal, 16)
         .padding(.vertical, 4)
     }
 
-    // MARK: - Error (red inline warning banner)
+    // MARK: - Card Background
 
-    private var errorView: some View {
-        HStack(alignment: .top, spacing: 8) {
-            Image(systemName: "exclamationmark.triangle.fill")
-                .font(.callout)
-                .foregroundStyle(.red)
-
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Error")
-                    .font(.caption.bold())
-                    .foregroundStyle(.red)
-                expandableText
-                    .foregroundStyle(.primary.opacity(0.85))
-            }
-
-            Spacer(minLength: 0)
+    private var cardBackground: Color {
+        switch message.sender {
+        case .human: Color.blue.opacity(0.12)
+        case .system: Color.secondary.opacity(0.08)
+        case .ai: Color.primary.opacity(0.06)
         }
-        .padding(10)
-        .background(Color.red.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
-        .overlay(
-            RoundedRectangle(cornerRadius: 8)
-                .strokeBorder(Color.red.opacity(0.2), lineWidth: 1)
-        )
-        .padding(.horizontal, 14)
-        .padding(.vertical, 3)
     }
 
-    // MARK: - Summary (purple-tinted card)
+    // MARK: - Status View
 
-    private var summaryCard: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 5) {
-                Image(systemName: "doc.text.fill")
-                    .font(.caption)
-                Text("Summary")
-                    .font(.caption.bold())
-                Spacer()
-                Text(message.createdAt, style: .time)
-                    .font(.caption2)
-                    .foregroundStyle(.tertiary)
-            }
-            .foregroundStyle(.purple)
-
-            Divider()
-
-            expandableText
-
-            artifactChips
+    private var statusView: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "info.circle")
+                .foregroundStyle(.secondary)
+            Text(message.content)
+                .font(.caption)
+                .foregroundStyle(.secondary)
         }
-        .padding(12)
-        .background(Color.purple.opacity(0.06), in: RoundedRectangle(cornerRadius: 10))
-        .overlay(
-            RoundedRectangle(cornerRadius: 10)
-                .strokeBorder(Color.purple.opacity(0.15), lineWidth: 1)
-        )
-        .padding(.horizontal, 14)
-        .padding(.vertical, 3)
+        .padding(.vertical, 4)
+        .padding(.horizontal, 16)
     }
 
-    // MARK: - Question (orange card with reply needed badge)
+    // MARK: - Question Row
 
-    private var questionCard: some View {
+    private var questionRow: some View {
         VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 5) {
-                Image(systemName: "questionmark.circle.fill")
-                    .font(.caption)
-                Text("Question")
-                    .font(.caption.bold())
-                Spacer()
+            providerHeader()
+
+            VStack(alignment: .leading, spacing: 8) {
                 if message.awaitingReply {
-                    HStack(spacing: 3) {
-                        Circle()
-                            .fill(.orange)
-                            .frame(width: 6, height: 6)
-                        Text("Reply needed")
-                            .font(.caption2.bold())
-                    }
-                    .foregroundStyle(.orange)
+                    Label("Reply needed", systemImage: "exclamationmark.bubble")
+                        .font(.caption)
+                        .fontWeight(.medium)
+                        .foregroundStyle(.orange)
                 }
+                Text(message.content)
+                    .font(.body)
+                    .textSelection(.enabled)
             }
-            .foregroundStyle(.orange)
-
-            Divider()
-
-            expandableText
-
-            Text(message.createdAt, style: .time)
-                .font(.caption2)
-                .foregroundStyle(.tertiary)
+            .padding(12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color.orange.opacity(0.08))
+            .clipShape(RoundedRectangle(cornerRadius: 10))
+            .overlay(
+                RoundedRectangle(cornerRadius: 10)
+                    .stroke(Color.orange.opacity(0.3), lineWidth: 1)
+            )
         }
-        .padding(12)
-        .background(Color.orange.opacity(0.06), in: RoundedRectangle(cornerRadius: 10))
-        .overlay(
-            RoundedRectangle(cornerRadius: 10)
-                .strokeBorder(Color.orange.opacity(0.2), lineWidth: 1)
-        )
-        .padding(.horizontal, 14)
-        .padding(.vertical, 3)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 4)
     }
 
-    // MARK: - Artifact (green file chips)
+    // MARK: - Plan View
+
+    private var planView: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            providerHeader(overrideLabel: "Task Plan")
+
+            Text(message.content)
+                .font(.body)
+                .textSelection(.enabled)
+                .padding(12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color.purple.opacity(0.06))
+                .clipShape(RoundedRectangle(cornerRadius: 10))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10)
+                        .stroke(Color.purple.opacity(0.2), lineWidth: 1)
+                )
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 4)
+    }
+
+    // MARK: - Verification Row
+
+    private var verificationRow: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            providerHeader(overrideLabel: "Verification · \(message.modelRaw.isEmpty ? "check" : message.modelRaw)")
+
+            Text(message.content)
+                .font(.body)
+                .textSelection(.enabled)
+                .padding(12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(verificationBackground)
+                .clipShape(RoundedRectangle(cornerRadius: 10))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10)
+                        .stroke(verificationBorderColor, lineWidth: 1.5)
+                )
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 4)
+    }
+
+    private var verificationBackground: Color {
+        if message.content.contains("✅") { return Color.green.opacity(0.06) }
+        if message.content.contains("❌") { return Color.red.opacity(0.06) }
+        return Color.orange.opacity(0.06)
+    }
+
+    private var verificationBorderColor: Color {
+        if message.content.contains("✅") { return .green.opacity(0.3) }
+        if message.content.contains("❌") { return .red.opacity(0.3) }
+        return .orange.opacity(0.3)
+    }
+
+    // MARK: - Artifact View
 
     private var artifactView: some View {
         VStack(alignment: .leading, spacing: 6) {
-            if !message.content.isEmpty {
-                Text(message.content)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
+            providerHeader()
             artifactChips
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 14)
-        .padding(.vertical, 3)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 4)
     }
 
-    // MARK: - Text (iMessage-style bubbles)
-
-    private var chatBubble: some View {
-        let isAI = message.sender == .ai || message.sender == .system
-        return HStack(alignment: .top, spacing: 8) {
-            if isAI {
-                avatar(icon: "sparkle", color: .purple)
-            } else {
-                Spacer(minLength: 60)
-            }
-
-            VStack(alignment: isAI ? .leading : .trailing, spacing: 4) {
-                VStack(alignment: .leading, spacing: 6) {
-                    expandableText
-                    artifactChips
-                }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 9)
-                .background(
-                    isAI ? Color(.controlBackgroundColor) : Color.blue.opacity(0.12),
-                    in: RoundedRectangle(cornerRadius: 14)
-                )
-
-                Text(message.createdAt, style: .time)
-                    .font(.caption2)
-                    .foregroundStyle(.quaternary)
-            }
-
-            if isAI {
-                Spacer(minLength: 60)
-            } else {
-                avatar(icon: "person.fill", color: .blue)
-            }
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 3)
-    }
-
-    // MARK: - Shared Components
-
-    private func avatar(icon: String, color: Color) -> some View {
-        Image(systemName: icon)
-            .font(.caption)
-            .foregroundStyle(color)
-            .frame(width: 26, height: 26)
-            .background(color.opacity(0.1))
-            .clipShape(Circle())
-    }
-
-    @ViewBuilder
-    private var expandableText: some View {
-        if isLongMessage && !isExpanded {
-            Text(String(message.content.prefix(300)) + "...")
-                .font(.callout)
-                .textSelection(.enabled)
-
-            Button("Show more") { isExpanded = true }
-                .font(.caption)
-                .foregroundStyle(Color.accentColor)
-                .buttonStyle(.plain)
-        } else {
-            Text(message.content)
-                .font(.callout)
-                .textSelection(.enabled)
-
-            if isLongMessage {
-                Button("Show less") { isExpanded = false }
-                    .font(.caption)
-                    .foregroundStyle(Color.accentColor)
-                    .buttonStyle(.plain)
-            }
-        }
-    }
-
-    @ViewBuilder
     private var artifactChips: some View {
-        if !message.artifactPaths.isEmpty {
-            HStack(spacing: 4) {
-                ForEach(message.artifactPaths, id: \.self) { path in
-                    Button {
-                        onArtifactTap?(path)
-                    } label: {
-                        Label(URL(fileURLWithPath: path).lastPathComponent, systemImage: "doc.fill")
-                            .font(.caption)
-                            .foregroundStyle(.green)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 4)
-                            .background(Color.green.opacity(0.1), in: Capsule())
-                    }
-                    .buttonStyle(.plain)
+        FlowLayout(spacing: 6) {
+            ForEach(message.artifactPaths, id: \.self) { path in
+                Button {
+                    onArtifactTap?(path)
+                } label: {
+                    Label(URL(fileURLWithPath: path).lastPathComponent, systemImage: "doc.fill")
+                        .font(.caption)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(Color.green.opacity(0.12))
+                        .clipShape(Capsule())
                 }
+                .buttonStyle(.plain)
             }
         }
-    }
-
-    private var isLongMessage: Bool {
-        message.content.count > 400
     }
 }
+
+// NOTE: FlowLayout is defined in Gus/Views/TaskIntake/TaskSpecReviewCard.swift — reused here.
