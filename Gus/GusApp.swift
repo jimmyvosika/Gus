@@ -10,6 +10,7 @@ struct GusApp: App {
     private var apiServer: APIServer?
     private var workbenchManager: WorkbenchManager?
     private var workGraphService: WorkGraphService?
+    private let credentialVault = CredentialVault()
 
     private static let schema = Schema([
         Project.self, ProjectRules.self, Week.self,

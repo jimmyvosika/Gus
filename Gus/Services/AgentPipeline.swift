@@ -14,6 +14,8 @@ final class AgentPipeline: @unchecked Sendable {
     var costGuard: CostGuard = CostGuard()
     var circuitBreaker: CircuitBreaker = CircuitBreaker()
     var whatsAppService: WhatsAppService?
+    /// Credential vault — allows pipeline steps to retrieve stored credentials for automation tasks.
+    var credentialVault: CredentialVault?
     /// Smart model router — classifies steps and assigns best provider/model.
     var modelRouter: ModelRouter?
     /// Optional step verifier — runs structural + content checks after step completion.
