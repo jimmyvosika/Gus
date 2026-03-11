@@ -4,9 +4,57 @@ import os
 final class BrowserAutomationService: @unchecked Sendable {
     private let logger = Logger(subsystem: "com.gus.app", category: "BrowserAutomation")
     let credentialVault: CredentialVault
+    private let processTimeout: TimeInterval = 300 // 5 minutes
 
     init(credentialVault: CredentialVault) {
         self.credentialVault = credentialVault
+    }
+
+    // MARK: - Availability
+
+    private let lock = NSLock()
+    private var _nodeAvailable: Bool?
+
+    /// Check if Node.js is available on the system
+    func isNodeAvailable() -> Bool {
+        lock.lock()
+        let cached = _nodeAvailable
+        lock.unlock()
+        if let cached { return cached }
+
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+        proc.arguments = ["node", "--version"]
+        proc.standardOutput = FileHandle.nullDevice
+        proc.standardError = FileHandle.nullDevice
+        let available: Bool
+        do {
+            try proc.run()
+            proc.waitUntilExit()
+            available = proc.terminationStatus == 0
+        } catch {
+            available = false
+        }
+        lock.lock()
+        _nodeAvailable = available
+        lock.unlock()
+        return available
+    }
+
+    /// Check if Playwright is installed
+    func isPlaywrightAvailable() -> Bool {
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+        proc.arguments = ["node", "-e", "require('playwright')"]
+        proc.standardOutput = FileHandle.nullDevice
+        proc.standardError = FileHandle.nullDevice
+        do {
+            try proc.run()
+            proc.waitUntilExit()
+            return proc.terminationStatus == 0
+        } catch {
+            return false
+        }
     }
 
     /// Execute a web task
@@ -15,6 +63,16 @@ final class BrowserAutomationService: @unchecked Sendable {
         logger.info("Starting web task: \(task.name)")
 
         var result = WebTaskResult(success: false)
+
+        // Check Node.js + Playwright availability
+        guard isNodeAvailable() else {
+            result.errorMessage = "Node.js is not installed. Install it via: brew install node"
+            return result
+        }
+        guard isPlaywrightAvailable() else {
+            result.errorMessage = "Playwright is not installed. Install it via: npm install -g playwright"
+            return result
+        }
 
         // Retrieve credentials if needed
         var username: String?
@@ -34,19 +92,23 @@ final class BrowserAutomationService: @unchecked Sendable {
             }
         }
 
-        // Build Playwright script
+        // Build Playwright script (credentials passed via env vars, not in script)
         let script = buildPlaywrightScript(
             steps: task.steps,
-            username: username,
-            password: password,
+            hasCredentials: username != nil,
             downloadPath: task.downloadPath,
             screenshotOnFailure: task.screenshotOnFailure
         )
 
+        // Build environment for credential passing
+        var env: [String: String] = [:]
+        if let username { env["GUS_CRED_USER"] = username }
+        if let password { env["GUS_CRED_PASS"] = password }
+
         // Execute via Node.js + Playwright
         var retries = 0
         while retries <= task.maxRetries {
-            let output = await executeScript(script, downloadPath: task.downloadPath)
+            let output = await executeScript(script, downloadPath: task.downloadPath, environment: env)
 
             if output.success {
                 result.success = true
@@ -75,8 +137,7 @@ final class BrowserAutomationService: @unchecked Sendable {
 
     private func buildPlaywrightScript(
         steps: [WebTaskStep],
-        username: String?,
-        password: String?,
+        hasCredentials: Bool,
         downloadPath: String,
         screenshotOnFailure: Bool
     ) -> String {
@@ -84,6 +145,13 @@ final class BrowserAutomationService: @unchecked Sendable {
         lines.append("const { chromium } = require('playwright');")
         lines.append("")
         lines.append("(async () => {")
+
+        // Read credentials from environment variables (never written to disk)
+        if hasCredentials {
+            lines.append("  const GUS_USER = process.env.GUS_CRED_USER || '';")
+            lines.append("  const GUS_PASS = process.env.GUS_CRED_PASS || '';")
+        }
+
         lines.append("  const browser = await chromium.launch({ headless: true });")
         lines.append("  const context = await browser.newContext({")
         lines.append("    acceptDownloads: true,")
@@ -98,13 +166,9 @@ final class BrowserAutomationService: @unchecked Sendable {
             case .navigate:
                 lines.append("    await page.goto('\(escapeJS(step.value))');")
             case .fillUsername:
-                if let username {
-                    lines.append("    await page.fill('\(escapeJS(step.selector))', '\(escapeJS(username))');")
-                }
+                lines.append("    await page.fill('\(escapeJS(step.selector))', GUS_USER);")
             case .fillPassword:
-                if let password {
-                    lines.append("    await page.fill('\(escapeJS(step.selector))', '\(escapeJS(password))');")
-                }
+                lines.append("    await page.fill('\(escapeJS(step.selector))', GUS_PASS);")
             case .click:
                 lines.append("    await page.click('\(escapeJS(step.selector))');")
             case .waitForSelector:
@@ -123,21 +187,23 @@ final class BrowserAutomationService: @unchecked Sendable {
                 lines.append("    await download_\(index).saveAs(dlPath_\(index));")
                 lines.append("    results.downloads.push(dlPath_\(index));")
             case .screenshot:
-                let label = step.label.isEmpty ? UUID().uuidString : step.label
-                let screenshotPath = "/tmp/gus-screenshot-\(label).png"
+                // Use index-based filename for unique concurrent-safe paths
+                let screenshotPath = "/tmp/gus-screenshot-\(UUID().uuidString).png"
                 lines.append("    await page.screenshot({ path: '\(escapeJS(screenshotPath))' });")
                 lines.append("    results.screenshots.push('\(escapeJS(screenshotPath))');")
             case .extractText:
-                lines.append("    const text_\(index) = await page.textContent('\(escapeJS(step.selector))');")
-                lines.append("    results.extracted['\(escapeJS(step.label))'] = text_\(index);")
+                // Use index-based variable name to avoid JS syntax errors from user labels
+                lines.append("    const extracted_\(index) = await page.textContent('\(escapeJS(step.selector))');")
+                lines.append("    results.extracted['\(escapeJS(step.label))'] = extracted_\(index);")
             }
         }
 
         lines.append("    console.log('GUS_RESULT:' + JSON.stringify(results));")
         lines.append("  } catch (error) {")
         if screenshotOnFailure {
-            lines.append("    await page.screenshot({ path: '/tmp/gus-failure-screenshot.png' }).catch(() => {});")
-            lines.append("    results.screenshots.push('/tmp/gus-failure-screenshot.png');")
+            let failurePath = "/tmp/gus-failure-\(UUID().uuidString).png"
+            lines.append("    await page.screenshot({ path: '\(escapeJS(failurePath))' }).catch(() => {});")
+            lines.append("    results.screenshots.push('\(escapeJS(failurePath))');")
         }
         lines.append("    console.error('GUS_ERROR:' + error.message);")
         lines.append("  } finally {")
@@ -149,8 +215,11 @@ final class BrowserAutomationService: @unchecked Sendable {
     }
 
     private func escapeJS(_ str: String) -> String {
-        str.replacingOccurrences(of: "'", with: "\\'")
+        str.replacingOccurrences(of: "\\", with: "\\\\")   // backslash first
+           .replacingOccurrences(of: "'", with: "\\'")
            .replacingOccurrences(of: "\n", with: "\\n")
+           .replacingOccurrences(of: "\r", with: "\\r")
+           .replacingOccurrences(of: "\0", with: "")        // strip null bytes
     }
 
     // MARK: - Script Execution
@@ -163,7 +232,7 @@ final class BrowserAutomationService: @unchecked Sendable {
         var errorMessage: String?
     }
 
-    private func executeScript(_ script: String, downloadPath: String) async -> ScriptOutput {
+    private func executeScript(_ script: String, downloadPath: String, environment: [String: String] = [:]) async -> ScriptOutput {
         if !downloadPath.isEmpty {
             try? FileManager.default.createDirectory(atPath: downloadPath, withIntermediateDirectories: true)
         }
@@ -178,6 +247,13 @@ final class BrowserAutomationService: @unchecked Sendable {
             proc.executableURL = URL(fileURLWithPath: "/usr/bin/env")
             proc.arguments = ["node", tempScript.path]
 
+            // Pass credentials via environment (never written to disk)
+            var env = ProcessInfo.processInfo.environment
+            for (key, value) in environment {
+                env[key] = value
+            }
+            proc.environment = env
+
             let stdout = Pipe()
             let stderr = Pipe()
             proc.standardOutput = stdout
@@ -185,7 +261,20 @@ final class BrowserAutomationService: @unchecked Sendable {
 
             do {
                 try proc.run()
+
+                // Enforce process timeout to prevent indefinite hangs
+                let timeoutItem = DispatchWorkItem {
+                    if proc.isRunning {
+                        proc.terminate()
+                    }
+                }
+                DispatchQueue.global().asyncAfter(
+                    deadline: .now() + self.processTimeout,
+                    execute: timeoutItem
+                )
+
                 proc.waitUntilExit()
+                timeoutItem.cancel()
 
                 let outData = stdout.fileHandleForReading.readDataToEndOfFile()
                 let errData = stderr.fileHandleForReading.readDataToEndOfFile()
@@ -193,6 +282,13 @@ final class BrowserAutomationService: @unchecked Sendable {
                 let errStr = String(data: errData, encoding: .utf8) ?? ""
 
                 var output = ScriptOutput(success: false)
+
+                // Check for timeout (SIGTERM = 15)
+                if proc.terminationStatus == 15 || proc.terminationReason == .uncaughtSignal {
+                    output.errorMessage = "Task timed out after \(Int(self.processTimeout))s"
+                    continuation.resume(returning: output)
+                    return
+                }
 
                 if let resultLine = outStr.components(separatedBy: .newlines).first(where: { $0.hasPrefix("GUS_RESULT:") }) {
                     let jsonStr = String(resultLine.dropFirst("GUS_RESULT:".count))
@@ -206,10 +302,19 @@ final class BrowserAutomationService: @unchecked Sendable {
                 }
 
                 if let errorLine = errStr.components(separatedBy: .newlines).first(where: { $0.hasPrefix("GUS_ERROR:") }) {
-                    output.errorMessage = String(errorLine.dropFirst("GUS_ERROR:".count))
+                    // Scrub credential values from error messages
+                    var msg = String(errorLine.dropFirst("GUS_ERROR:".count))
+                    for value in environment.values where !value.isEmpty {
+                        msg = msg.replacingOccurrences(of: value, with: "***")
+                    }
+                    output.errorMessage = msg
                     output.success = false
                 } else if proc.terminationStatus != 0 {
-                    output.errorMessage = errStr.isEmpty ? "Process exited with code \(proc.terminationStatus)" : errStr
+                    var msg = errStr.isEmpty ? "Process exited with code \(proc.terminationStatus)" : errStr
+                    for value in environment.values where !value.isEmpty {
+                        msg = msg.replacingOccurrences(of: value, with: "***")
+                    }
+                    output.errorMessage = msg
                     output.success = false
                 }
 

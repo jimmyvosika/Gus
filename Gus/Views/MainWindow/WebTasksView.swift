@@ -9,6 +9,8 @@ struct WebTasksView: View {
 
     @State private var showAddSheet = false
     @State private var isRunning: Set<UUID> = []
+    @State private var showNoServiceAlert = false
+    @State private var taskToDelete: WebTask?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -38,7 +40,7 @@ struct WebTasksView: View {
                         task: task,
                         isRunning: isRunning.contains(task.id),
                         onRun: { runTask(task) },
-                        onDelete: { deleteTask(task) }
+                        onDelete: { taskToDelete = task }
                     )
                 }
             }
@@ -46,27 +48,69 @@ struct WebTasksView: View {
         .sheet(isPresented: $showAddSheet) {
             WebTaskEditView(modelContext: modelContext)
         }
+        .alert("Browser Automation Unavailable", isPresented: $showNoServiceAlert) {
+            Button("OK") {}
+        } message: {
+            Text("The browser automation service is not configured. Check that Node.js and Playwright are installed.")
+        }
+        .alert("Delete Task?", isPresented: .init(
+            get: { taskToDelete != nil },
+            set: { if !$0 { taskToDelete = nil } }
+        )) {
+            Button("Cancel", role: .cancel) { taskToDelete = nil }
+            Button("Delete", role: .destructive) {
+                if let task = taskToDelete {
+                    modelContext.delete(task)
+                    try? modelContext.save()
+                    taskToDelete = nil
+                }
+            }
+        } message: {
+            if let task = taskToDelete {
+                Text("Are you sure you want to delete \"\(task.name)\"? This cannot be undone.")
+            }
+        }
     }
 
     private func runTask(_ task: WebTask) {
-        guard let service = automationService else { return }
-        isRunning.insert(task.id)
+        guard let service = automationService else {
+            showNoServiceAlert = true
+            return
+        }
+
+        // Capture values from SwiftData model on MainActor before crossing actor boundary
+        let taskID = task.id
+        let taskName = task.name
+        let taskURL = task.url
+        let taskSteps = task.steps
+        let taskCredentialService = task.credentialService
+        let taskDownloadPath = task.downloadPath
+        let taskMaxRetries = task.maxRetries
+        let taskScreenshotOnFailure = task.screenshotOnFailure
+
+        isRunning.insert(taskID)
 
         Task {
-            let result = await service.execute(task: task)
+            // Build a sendable snapshot for the background work
+            let snapshot = WebTask()
+            snapshot.name = taskName
+            snapshot.url = taskURL
+            snapshot.steps = taskSteps
+            snapshot.credentialService = taskCredentialService
+            snapshot.downloadPath = taskDownloadPath
+            snapshot.maxRetries = taskMaxRetries
+            snapshot.screenshotOnFailure = taskScreenshotOnFailure
+
+            let result = await service.execute(task: snapshot)
+
             await MainActor.run {
                 task.lastRunAt = Date()
                 task.lastRunStatus = result.success ? .success : .failed
                 task.lastErrorMessage = result.errorMessage ?? ""
                 try? modelContext.save()
-                isRunning.remove(task.id)
+                isRunning.remove(taskID)
             }
         }
-    }
-
-    private func deleteTask(_ task: WebTask) {
-        modelContext.delete(task)
-        try? modelContext.save()
     }
 }
 
