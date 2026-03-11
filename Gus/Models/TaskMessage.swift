@@ -21,6 +21,7 @@ final class TaskMessage {
     var providerRaw: String = ""
     var modelRaw: String = ""
     var stepNumber: Int = 0
+    var isDev: Bool = false  // true = dev-level detail, hidden by default
 
     // MARK: - Computed Properties
 

@@ -850,6 +850,11 @@ final class AgentPipeline: @unchecked Sendable {
                             recordTokenUsage(provider: currentProvider, usage: result.usage, label: "step-\(step.stepNumber)")
 
                             observer?.pipelineDidReceiveAPIResponse(provider: currentProvider, model: effectiveModel, responseTokens: result.usage.outputTokens, costCents: Double(costCents), durationMs: stepCallDurationMs, truncatedOutput: String(result.output.prefix(500)), taskID: taskID)
+
+                            // Dev-level message with API call details
+                            let devContent = "\(currentProvider.label) [\(effectiveModel)] — \(result.usage.inputTokens) in / \(result.usage.outputTokens) out, \(stepCallDurationMs)ms, $\(String(format: "%.4f", Double(costCents) / 100))\n\(String(result.output.prefix(200)))"
+                            postMessage(content: devContent, type: .status, provider: currentProvider, model: effectiveModel, stepNumber: step.stepNumber, isDev: true)
+
                             observer?.pipelineDidCompleteStep(step.title, index: step.stepNumber - 1, output: String(step.output.prefix(1000)), taskID: taskID)
                             observer?.pipelineDidRecordCost(taskCents: Double(costGuard.taskCosts[taskID] ?? 0), dailyCents: Double(costGuard.dailyCosts), taskID: taskID)
 
@@ -1480,12 +1485,13 @@ final class AgentPipeline: @unchecked Sendable {
 
     // MARK: - Helpers
 
-    func postMessage(content: String, type: TaskMessageType = .text, provider: LLMProvider? = nil, model: String? = nil, stepNumber: Int = 0) {
+    func postMessage(content: String, type: TaskMessageType = .text, provider: LLMProvider? = nil, model: String? = nil, stepNumber: Int = 0, isDev: Bool = false) {
         let sender: MessageSender = (type == .plan || type == .verification) ? .system : .ai
         let msg = TaskMessage(taskID: taskID, content: content, sender: sender, messageType: type)
         if let provider { msg.providerRaw = provider.rawValue }
         if let model { msg.modelRaw = model }
         msg.stepNumber = stepNumber
+        msg.isDev = isDev
         modelContext.insert(msg)
         try? modelContext.save()
         observer?.pipelineDidPostMessage(content, type: type.rawValue, taskID: taskID)
