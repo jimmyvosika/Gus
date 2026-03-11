@@ -21,6 +21,7 @@ final class MenuBarViewModel {
     let emailSyncService: EmailSyncService
     let idleDetectionService: IdleDetectionService
     let calendarService: CalendarService
+    let ollamaService: OllamaService
     private let modelContext: ModelContext
 
     /// Bumped when task data changes in another window, forcing re-evaluation of task queries
@@ -40,6 +41,7 @@ final class MenuBarViewModel {
     private var taskTimingTimer: AnyCancellable?
     private var calendarNotificationTimer: AnyCancellable?
     private var taskTimerObserver: Any?
+    private var ollamaHealthTask: Task<Void, Never>?
 
     // Task timing icon fields (carried via notification)
     private(set) var taskTimingIconType: String = "circle"
@@ -64,6 +66,9 @@ final class MenuBarViewModel {
         self.emailSyncService = EmailSyncService(modelContext: modelContext, oauthService: self.oauthService)
         self.idleDetectionService = IdleDetectionService()
         self.calendarService = CalendarService()
+        self.ollamaService = OllamaService()
+        self.agentScheduler.ollamaService = self.ollamaService
+
         self.agentScheduler.idleDetectionService = self.idleDetectionService
         self.agentScheduler.calendarService = self.calendarService
         self.idleDetectionService.startMonitoring()
@@ -176,6 +181,16 @@ final class MenuBarViewModel {
                 await service.sendTrustPatternGraduated(signature: signature)
             }
         }
+
+        // Start Ollama health check — runs on launch and every 5 minutes
+        let ollama = self.ollamaService
+        ollamaHealthTask = Task {
+            await ollama.checkStatus()
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(300))
+                await ollama.checkStatus()
+            }
+        }
     }
 
     deinit {
@@ -202,6 +217,7 @@ final class MenuBarViewModel {
         }
         taskTimingTimer?.cancel()
         calendarNotificationTimer?.cancel()
+        ollamaHealthTask?.cancel()
     }
 
     // MARK: - Falling Behind
