@@ -16,6 +16,8 @@ final class AgentPipeline: @unchecked Sendable {
     var whatsAppService: WhatsAppService?
     /// Smart model router — classifies steps and assigns best provider/model.
     var modelRouter: ModelRouter?
+    /// Optional step verifier — runs structural + content checks after step completion.
+    var stepVerifier: StepVerifier?
     /// Optional observer for verbose logging.
     weak var observer: PipelineObserver?
     /// Optional intake engine — when set, the pipeline supports the `.intake` phase.
@@ -535,6 +537,9 @@ final class AgentPipeline: @unchecked Sendable {
         let taskContext = buildTaskContext()
 
         for step in steps {
+            // Track verification correction for retry loops
+            var verificationCorrection: String? = nil
+
             // a. Check if paused
             guard !isPaused else {
                 postMessage(content: "Pipeline paused at step: \(step.title)", type: .status)
@@ -717,6 +722,10 @@ final class AgentPipeline: @unchecked Sendable {
                             """
                         }
 
+                        if let correction = verificationCorrection {
+                            enrichedPrompt += "\n\nCORRECTION NEEDED: " + correction
+                        }
+
                         observer?.pipelineDidSendAPIRequest(provider: currentProvider, model: effectiveModel, promptTokens: 0, taskID: taskID)
                         let stepCallStart = Date()
                         let result = try await APIProviderExecutor.execute(
@@ -803,10 +812,63 @@ final class AgentPipeline: @unchecked Sendable {
                             observer?.pipelineDidCompleteStep(step.title, index: step.stepNumber - 1, output: String(step.output.prefix(1000)), taskID: taskID)
                             observer?.pipelineDidRecordCost(taskCents: Double(costGuard.taskCosts[taskID] ?? 0), dailyCents: Double(costGuard.dailyCosts), taskID: taskID)
 
-                            postMessage(content: "Step \(step.stepNumber) completed: \(step.title)", type: .status)
-                            modelRouter?.recordOutcome(stepProvider: currentProvider, stepModel: effectiveModel, taskType: "general", succeeded: true)
-                            succeeded = true
-                            break providerLoop
+                            // -- Verification gate --
+                            if let verifier = stepVerifier {
+                                let vResult = await verifier.verify(
+                                    stepInstruction: step.instruction,
+                                    stepOutput: step.output,
+                                    artifactPaths: step.artifactPaths,
+                                    commandResults: stepResult.commandResults
+                                )
+                                let emoji: String
+                                switch vResult.verdict {
+                                case .pass: emoji = "✅"
+                                case .warn: emoji = "⚠️"
+                                case .fail: emoji = "❌"
+                                }
+                                let issuesSummary = vResult.issues.isEmpty ? "" : ": " + vResult.issues.joined(separator: "; ")
+                                postMessage(content: "\(emoji) Verified by \(vResult.verifierModel) — \(vResult.verdict.rawValue)\(issuesSummary)", type: .status)
+
+                                switch vResult.verdict {
+                                case .pass:
+                                    postMessage(content: "Step \(step.stepNumber) completed: \(step.title)", type: .status)
+                                    modelRouter?.recordOutcome(stepProvider: currentProvider, stepModel: effectiveModel, taskType: "general", succeeded: true)
+                                    succeeded = true
+                                    break providerLoop
+
+                                case .warn:
+                                    step.errorMessage = "Verification warning: " + vResult.issues.joined(separator: "; ")
+                                    postMessage(content: "Step \(step.stepNumber) completed (with warnings): \(step.title)", type: .status)
+                                    modelRouter?.recordOutcome(stepProvider: currentProvider, stepModel: effectiveModel, taskType: "general", succeeded: true)
+                                    succeeded = true
+                                    break providerLoop
+
+                                case .fail:
+                                    if providerAttempts < maxRetries {
+                                        // Retry with correction context
+                                        verificationCorrection = "Verification FAILED. Issues: " + vResult.issues.joined(separator: "; ") + ". Please fix these issues and regenerate the output."
+                                        step.status = .running
+                                        step.completedAt = nil
+                                        logger.info("Step \(step.stepNumber) verification failed — retrying (attempt \(providerAttempts)/\(maxRetries))")
+                                        postMessage(content: "Verification failed — retrying step \(step.stepNumber) with corrections...", type: .status)
+                                        continue // retry inner while loop
+                                    } else {
+                                        // Retries exhausted
+                                        step.status = .failed
+                                        step.completedAt = nil
+                                        step.errorMessage = "Verification failed after \(maxRetries) attempts: " + vResult.issues.joined(separator: "; ")
+                                        try? modelContext.save()
+                                        modelRouter?.recordOutcome(stepProvider: currentProvider, stepModel: effectiveModel, taskType: "general", succeeded: false)
+                                        break providerLoop
+                                    }
+                                }
+                            } else {
+                                // No verifier — original behavior
+                                postMessage(content: "Step \(step.stepNumber) completed: \(step.title)", type: .status)
+                                modelRouter?.recordOutcome(stepProvider: currentProvider, stepModel: effectiveModel, taskType: "general", succeeded: true)
+                                succeeded = true
+                                break providerLoop
+                            }
                         } else {
                             // Non-zero exit — check if it's a quota/rate-limit error that should trigger fallback
                             let errorText = result.output.lowercased()

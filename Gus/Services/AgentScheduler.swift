@@ -15,6 +15,7 @@ final class AgentScheduler: @unchecked Sendable {
     var questionRouter: QuestionRouter?
     var idleDetectionService: IdleDetectionService?
     var calendarService: CalendarService?
+    var ollamaService: OllamaService?
     private(set) var powerScheduler = PowerScheduler()
     private(set) var activePipelines: [UUID: AgentPipeline] = [:]
     private let logger = Logger(subsystem: "com.gus", category: "AgentScheduler")
@@ -54,6 +55,7 @@ final class AgentScheduler: @unchecked Sendable {
     private var timer: AnyCancellable?
     private var sessionObserver: Any?
     private var queueRequestObserver: Any?
+    private var resumePipelineObserver: Any?
 
     // MARK: - Init
 
@@ -100,6 +102,16 @@ final class AgentScheduler: @unchecked Sendable {
             self?.handleQueueTaskRequest(notification)
         }
 
+        // Observe resume requests from TaskChatViewModel (user replied to awaiting_review task)
+        resumePipelineObserver = NotificationCenter.default.addObserver(
+            forName: .resumeAgentPipelineRequested,
+            object: nil,
+            queue: .main
+        ) { [weak self] notification in
+            guard let taskID = notification.userInfo?["taskID"] as? UUID else { return }
+            self?.resumeOrStartPipeline(for: taskID)
+        }
+
         // Set up power scheduler for wake-from-sleep support
         powerScheduler.startObservingWake { [weak self] in
             self?.tick()
@@ -119,6 +131,9 @@ final class AgentScheduler: @unchecked Sendable {
             NotificationCenter.default.removeObserver(observer)
         }
         if let observer = queueRequestObserver {
+            NotificationCenter.default.removeObserver(observer)
+        }
+        if let observer = resumePipelineObserver {
             NotificationCenter.default.removeObserver(observer)
         }
     }
@@ -1255,6 +1270,39 @@ final class AgentScheduler: @unchecked Sendable {
     // MARK: - Agent Pipelines
 
     /// Start an AgentPipeline for a given task and track it.
+    /// Resume a pipeline for a task that was in awaiting_review and got a user reply.
+    /// Creates a new pipeline and calls resume() (which skips investigate/decompose
+    /// and jumps straight to executing any pending steps, including the new follow-up step).
+    func resumeOrStartPipeline(for taskID: UUID) {
+        // Don't start a duplicate
+        guard activePipelines[taskID] == nil else {
+            logger.info("Pipeline already active for task \(taskID) — skipping resume")
+            return
+        }
+        guard let router = questionRouter else {
+            logger.warning("Cannot resume pipeline — questionRouter not set")
+            return
+        }
+
+        let pipeline = AgentPipeline(taskID: taskID, modelContext: modelContext, questionRouter: router)
+        pipeline.whatsAppService = whatsAppService
+        if let ollama = ollamaService {
+            pipeline.modelRouter = ModelRouter(ollamaService: ollama)
+            pipeline.stepVerifier = StepVerifier(ollamaService: ollama)
+        }
+        activePipelines[taskID] = pipeline
+
+        Task {
+            // resume() checks for existing steps and skips investigate/decompose
+            await pipeline.resume()
+            await MainActor.run {
+                self.activePipelines.removeValue(forKey: taskID)
+            }
+        }
+
+        logger.info("Resumed agent pipeline for task \(taskID) after user reply")
+    }
+
     func startAgentPipeline(for taskID: UUID) {
         guard let router = questionRouter else {
             logger.warning("Cannot start pipeline — questionRouter not set")
@@ -1263,6 +1311,10 @@ final class AgentScheduler: @unchecked Sendable {
 
         let pipeline = AgentPipeline(taskID: taskID, modelContext: modelContext, questionRouter: router)
         pipeline.whatsAppService = whatsAppService
+        if let ollama = ollamaService {
+            pipeline.modelRouter = ModelRouter(ollamaService: ollama)
+            pipeline.stepVerifier = StepVerifier(ollamaService: ollama)
+        }
         activePipelines[taskID] = pipeline
 
         Task {
@@ -1273,6 +1325,19 @@ final class AgentScheduler: @unchecked Sendable {
         }
 
         logger.info("Started agent pipeline for task \(taskID)")
+    }
+
+    /// Register a pipeline started by TaskIntakeViewModel so the scheduler knows about it
+    /// and won't start a duplicate via `pickUpAgentTasks()`.
+    func registerExternalPipeline(taskID: UUID, pipeline: AgentPipeline) {
+        activePipelines[taskID] = pipeline
+        logger.info("Registered external pipeline for task \(taskID)")
+    }
+
+    /// Unregister a pipeline when TaskIntakeViewModel is done with it.
+    func unregisterExternalPipeline(taskID: UUID) {
+        activePipelines.removeValue(forKey: taskID)
+        logger.info("Unregistered external pipeline for task \(taskID)")
     }
 
     /// Remove pipelines that have reached a terminal phase.
@@ -1321,6 +1386,9 @@ extension Notification.Name {
     static let tonightQueueDidChange = Notification.Name("TonightQueueDidChange")
     /// Posted by ProjectTasksView to request queuing a task. userInfo: ["taskTitle": String, "projectID": UUID?, "cwd": String, "executionType": String]
     static let queueTaskForTonightRequested = Notification.Name("QueueTaskForTonightRequested")
+    /// Posted by TaskChatViewModel when a user replies to an awaiting_review task.
+    /// userInfo: ["taskID": UUID]
+    static let resumeAgentPipelineRequested = Notification.Name("ResumeAgentPipelineRequested")
     /// Posted by PolicyEngine when a trust pattern graduates to auto-approved. userInfo: ["signature": String]
     static let trustPatternDidGraduate = Notification.Name("TrustPatternDidGraduate")
 }
