@@ -1032,6 +1032,43 @@ final class AgentPipeline: @unchecked Sendable {
 
         let summaryContent = summaryParts.joined(separator: "\n\n")
 
+        // 4b. Verify deliverables exist on disk
+        var missingDeliverables: [String] = []
+        if let spec = task?.taskSpec {
+            for deliverable in spec.deliverables {
+                // Check if deliverable mentions a folder or file
+                let lower = deliverable.lowercased()
+                if lower.contains("folder") || lower.contains("directory") {
+                    // Extract folder name in quotes or after "named"
+                    if let match = deliverable.range(of: "'[^']+'", options: .regularExpression) {
+                        let folderName = String(deliverable[match]).trimmingCharacters(in: CharacterSet(charactersIn: "'"))
+                        // Check if any artifact path contains this folder
+                        let folderExists = allArtifacts.contains { $0.contains(folderName) } ||
+                            FileManager.default.fileExists(atPath: (task?.project?.localFolderPath ?? "") + "/" + folderName)
+                        if !folderExists {
+                            missingDeliverables.append(deliverable)
+                        }
+                    }
+                } else if lower.contains("image") || lower.contains("file") || lower.contains("comic") || lower.contains("photo") {
+                    // For file-based deliverables, check if any artifacts match
+                    if allArtifacts.isEmpty {
+                        missingDeliverables.append(deliverable)
+                    }
+                }
+            }
+        }
+
+        if !missingDeliverables.isEmpty {
+            let warningContent = "⚠️ Some deliverables may be missing:\n" + missingDeliverables.map { "- \($0)" }.joined(separator: "\n")
+            postMessage(content: warningContent, type: .verification)
+
+            // Block completion — set task back to inProgress for retry
+            task?.progressRaw = TaskProgress.inProgress.rawValue
+            try? modelContext.save()
+            logger.warning("Deliverable check failed — task not marked complete")
+            return  // Do not proceed to awaitingReview
+        }
+
         // 5. Post summary message with artifacts
         let msg = TaskMessage(taskID: taskID, content: summaryContent, sender: .ai, messageType: .summary)
         if !allArtifacts.isEmpty {
