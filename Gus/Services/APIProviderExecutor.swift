@@ -59,8 +59,12 @@ enum APIProviderExecutor {
                 let parsed = try await callGrok(apiKey: apiKey, model: effectiveModel, prompt: prompt)
                 output = parsed.content
                 responseUsage = parsed.usage
-            case .ollama, .bitnet:
+            case .ollama:
                 let parsed = try await callOllama(model: effectiveModel, prompt: prompt)
+                output = parsed.content
+                responseUsage = parsed.usage
+            case .bitnet:
+                let parsed = try await callBitNet(model: effectiveModel, prompt: prompt)
                 output = parsed.content
                 responseUsage = parsed.usage
             default:
@@ -184,6 +188,83 @@ enum APIProviderExecutor {
         )
 
         return (content: responseText, usage: usage)
+    }
+
+    // MARK: - BitNet (Local)
+
+    private static func callBitNet(model: String, prompt: String) async throws -> (content: String, usage: TokenUsage) {
+        let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
+        let repoDir = appSupport.appendingPathComponent("Gus/bitnet/BitNet")
+        let modelsDir = repoDir.appendingPathComponent("models")
+        let fm = FileManager.default
+
+        // Find the model gguf file
+        var ggufPath: String?
+        if let dirs = try? fm.contentsOfDirectory(atPath: modelsDir.path) {
+            for dir in dirs {
+                let dirPath = modelsDir.appendingPathComponent(dir)
+                if let files = try? fm.contentsOfDirectory(atPath: dirPath.path) {
+                    if let gguf = files.first(where: { $0.hasSuffix(".gguf") }) {
+                        ggufPath = dirPath.appendingPathComponent(gguf).path
+                        break
+                    }
+                }
+            }
+        }
+
+        guard let modelPath = ggufPath else {
+            return (content: "Error: BitNet model not found", usage: TokenUsage(inputTokens: 0, outputTokens: 0, totalTokens: 0))
+        }
+
+        // Write prompt to temp file to avoid shell injection
+        let promptFile = fm.temporaryDirectory.appendingPathComponent("gus-bitnet-\(UUID().uuidString).txt")
+        try prompt.write(to: promptFile, atomically: true, encoding: .utf8)
+        defer { try? fm.removeItem(at: promptFile) }
+
+        let result: (output: String, exitCode: Int32) = await withCheckedContinuation { continuation in
+            let proc = Process()
+            proc.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+            proc.arguments = ["conda", "run", "-n", "gus-bitnet",
+                             "python", "run_inference.py", "-m", modelPath, "-f", promptFile.path, "-t", "0.7"]
+            proc.currentDirectoryURL = repoDir
+            let pipe = Pipe()
+            let errPipe = Pipe()
+            proc.standardOutput = pipe
+            proc.standardError = errPipe
+            proc.terminationHandler = { _ in
+                let outData = pipe.fileHandleForReading.readDataToEndOfFile()
+                let errData = errPipe.fileHandleForReading.readDataToEndOfFile()
+                let output = String(data: outData, encoding: .utf8) ?? ""
+                let errOutput = String(data: errData, encoding: .utf8) ?? ""
+                continuation.resume(returning: (output: output + errOutput, exitCode: proc.terminationStatus))
+            }
+            do {
+                try proc.run()
+            } catch {
+                continuation.resume(returning: (output: error.localizedDescription, exitCode: -1))
+            }
+        }
+
+        guard result.exitCode == 0 else {
+            return (content: "Error: \(String(result.output.suffix(300)))",
+                    usage: TokenUsage(inputTokens: 0, outputTokens: 0, totalTokens: 0))
+        }
+
+        // Filter metadata lines from output
+        let lines = result.output.components(separatedBy: "\n")
+        let filtered = lines.filter { line in
+            !line.hasPrefix("llama_") && !line.hasPrefix("main:") &&
+            !line.hasPrefix("system_info:") && !line.hasPrefix("sampling:") &&
+            !line.hasPrefix("generate:") && !line.isEmpty
+        }
+        let content = filtered.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+
+        let estimatedTokens = max(1, content.count / 4)
+        let estimatedPromptTokens = max(1, prompt.count / 4)
+
+        return (content: content, usage: TokenUsage(
+            inputTokens: estimatedPromptTokens, outputTokens: estimatedTokens, totalTokens: estimatedPromptTokens + estimatedTokens
+        ))
     }
 
     // MARK: - Shared HTTP
