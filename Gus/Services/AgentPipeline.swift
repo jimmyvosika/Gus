@@ -353,7 +353,6 @@ final class AgentPipeline: @unchecked Sendable {
                     output: callResult.output, exitCode: 0, usage: callResult.usage
                 )
                 usedProvider = callResult.provider
-                recordTokenUsage(provider: callResult.provider, usage: callResult.usage, label: "investigate")
                 costGuard.recordCost(taskID: taskID, cents: costCents)
             } catch {
                 postMessage(content: "Investigation failed: \(error.localizedDescription)", type: .error)
@@ -529,7 +528,6 @@ final class AgentPipeline: @unchecked Sendable {
                     output: callResult.output, exitCode: 0, usage: callResult.usage
                 )
                 usedProvider = callResult.provider
-                recordTokenUsage(provider: callResult.provider, usage: callResult.usage, label: "decompose")
                 costGuard.recordCost(taskID: taskID, cents: costCents)
             } catch {
                 createFallbackStep(for: task)
@@ -978,7 +976,7 @@ final class AgentPipeline: @unchecked Sendable {
                     }
                 } catch {
                     step.status = .failed
-                    step.completedAt = Date()
+                    step.completedAt = nil
                     step.errorMessage = error.localizedDescription
                     try? modelContext.save()
                     circuitBreaker.recordFailure()
