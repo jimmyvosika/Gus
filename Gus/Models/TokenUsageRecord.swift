@@ -13,6 +13,13 @@ final class TokenUsageRecord {
     var contextLabel: String = ""
     var projectID: UUID?
     var createdAt: Date = Date()
+    var qualityGradeRaw: String = ""    // "pass", "marginal", "fail", or "" (not graded)
+    var didRetry: Bool = false
+    var retryImproved: Bool = false
+
+    var qualityGrade: QualityGate.QualityGrade? {
+        QualityGate.QualityGrade(rawValue: qualityGradeRaw)
+    }
 
     var provider: LLMProvider {
         LLMProvider(rawValue: providerRaw) ?? .claude
