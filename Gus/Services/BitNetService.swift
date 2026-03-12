@@ -334,7 +334,7 @@ final class BitNetService: @unchecked Sendable {
                 "run", "-n", condaEnvName,
                 "python", "run_inference.py",
                 "-m", installedModel.path,
-                "-p", fullPrompt,
+                "-f", promptFile.path,
                 "-t", "0.7"
             ],
             workingDirectory: repoDir,
