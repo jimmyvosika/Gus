@@ -4,7 +4,6 @@ import os
 @Observable
 final class BitNetService: @unchecked Sendable {
     private let logger = Logger(subsystem: "com.gus", category: "BitNetService")
-    private let lock = NSLock()
 
     // MARK: - Types
 

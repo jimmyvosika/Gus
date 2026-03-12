@@ -62,14 +62,7 @@ final class LLMExtractionService: @unchecked Sendable {
                 model: model ?? "llama3"
             )
 
-        case .bitnet:
-            return try await extractViaOllama(
-                transcript: transcript,
-                projectNames: projectNames,
-                model: model ?? LLMProvider.bitnet.builtInModel
-            )
-
-        case .claudeCode, .openai, .gemini, .grok:
+        case .bitnet, .claudeCode, .openai, .gemini, .grok:
             lastError = "\(provider.label) is not supported for transcript extraction"
             throw ExtractionError.missingAPIKey
         }
