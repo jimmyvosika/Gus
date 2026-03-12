@@ -5,9 +5,9 @@ import os
 /// Replaces the manual `for entry in availableProviders` loops in AgentPipeline.
 final class FallbackChainExecutor: @unchecked Sendable {
     private let logger = Logger(subsystem: "com.gus", category: "FallbackChain")
-    let healthTracker: ProviderHealthTracker
-    let qualityGate: QualityGate
-    let learningService: ModelLearningService
+    private let healthTracker: ProviderHealthTracker
+    private let qualityGate: QualityGate
+    private let learningService: ModelLearningService
 
     struct CallResult: Sendable {
         let output: String
@@ -52,8 +52,7 @@ extension FallbackChainExecutor {
     /// Build an ordered fallback chain starting from the preferred provider.
     /// Skips dead providers. Sorts same-tier alternatives by health.
     func buildChain(
-        preferred: (provider: LLMProvider, model: String, apiKey: String)? = nil,
-        stepType: ModelRouter.StepType? = nil
+        preferred: (provider: LLMProvider, model: String, apiKey: String)? = nil
     ) -> [ChainEntry] {
         var chain: [ChainEntry] = []
         var seen: Set<String> = []  // "provider:model" dedup
@@ -77,7 +76,9 @@ extension FallbackChainExecutor {
                    tier: pref.provider == .ollama ? .local : (pref.provider == .gemini ? .cloudCheap : .cloudPremium))
         }
 
-        // 2. Resolve all available providers
+        // 2. Resolve all available cloud providers.
+        // Note: .ollama is excluded because it requires OllamaService (not APIProviderExecutor)
+        // and is managed separately. .claudeCode is CLI-only, not suitable for API fallback.
         let providerKeys: [(LLMProvider, KeychainHelper.Key, ModelRouter.ModelTier)] = [
             (.gemini, .geminiAPIKey, .cloudCheap),
             (.openai, .openaiAPIKey, .cloudPremium),
@@ -112,10 +113,9 @@ extension FallbackChainExecutor {
         stepType: ModelRouter.StepType = .simple,
         preferred: (provider: LLMProvider, model: String, apiKey: String)? = nil,
         label: String = "fallback",
-        maxRetriesPerProvider: Int = 1,
         skipQualityGate: Bool = false
     ) async throws -> CallResult {
-        let chain = buildChain(preferred: preferred, stepType: stepType)
+        let chain = buildChain(preferred: preferred)
 
         guard !chain.isEmpty else {
             throw CallError.noProvidersAvailable
@@ -141,48 +141,54 @@ extension FallbackChainExecutor {
                     label: label
                 )
             } catch {
+                // Note: APIProviderExecutor catches HTTP errors internally and returns exitCode=1,
+                // so this catch block only fires for serialization or response-parse errors.
                 let latencyMs = Int(Date().timeIntervalSince(callStart) * 1000)
-                let isTimeout = error.localizedDescription.contains("timed out")
-                healthTracker.recordCall(provider: entry.provider, succeeded: false, latencyMs: latencyMs, isTimeout: isTimeout)
+                healthTracker.recordCall(provider: entry.provider, succeeded: false, latencyMs: latencyMs)
                 lastError = "\(entry.provider.rawValue): \(error.localizedDescription)"
                 logger.warning("Provider \(entry.provider.rawValue) threw: \(error.localizedDescription)")
+                continue
+            }
 
-                // Retry transient errors once with delay
-                if isTransientError(error) {
-                    try? await Task.sleep(nanoseconds: 2_000_000_000) // 2s
+            let latencyMs = Int(Date().timeIntervalSince(callStart) * 1000)
+
+            // Check for HTTP-level failure (APIProviderExecutor returns exitCode=1 for HTTP errors)
+            if firstResult.exitCode != 0 {
+                healthTracker.recordCall(provider: entry.provider, succeeded: false, latencyMs: latencyMs)
+                let errorText = firstResult.output.lowercased()
+                let isTransient = errorText.contains("429") || errorText.contains("503")
+                    || errorText.contains("quota") || errorText.contains("rate")
+                    || errorText.contains("timed out") || errorText.contains("temporarily")
+
+                if isTransient {
+                    // Retry transient errors once after a short delay
+                    logger.info("\(entry.provider.rawValue) transient error — retrying once after 2s")
+                    try? await Task.sleep(nanoseconds: 2_000_000_000)
+                    totalAttempts += 1
                     do {
                         let retryResult = try await APIProviderExecutor.execute(
                             provider: entry.provider, prompt: prompt, model: entry.model,
                             apiKey: entry.apiKey, outputPath: "", outputFormat: .plain, label: label
                         )
                         if retryResult.exitCode == 0 {
-                            let latencyMs2 = Int(Date().timeIntervalSince(callStart) * 1000)
-                            healthTracker.recordCall(provider: entry.provider, succeeded: true, latencyMs: latencyMs2)
+                            let retryLatencyMs = Int(Date().timeIntervalSince(callStart) * 1000)
+                            healthTracker.recordCall(provider: entry.provider, succeeded: true, latencyMs: retryLatencyMs)
+                            learningService.recordOutcome(
+                                provider: entry.provider, model: entry.model, stepType: stepType.rawValue,
+                                succeeded: true, totalTokens: retryResult.usage.totalTokens
+                            )
                             return CallResult(
                                 output: retryResult.output, provider: entry.provider, model: entry.model,
-                                usage: retryResult.usage, qualityGrade: .pass, didRetry: false,
+                                usage: retryResult.usage, qualityGrade: .pass, didRetry: true,
                                 retryImproved: false, attemptCount: totalAttempts
                             )
                         }
                     } catch {
-                        // Transient retry also failed — move to next provider
+                        // Transient retry also failed — fall through to escalate
                     }
                 }
-                continue
-            }
 
-            let latencyMs = Int(Date().timeIntervalSince(callStart) * 1000)
-
-            // Check for HTTP-level failure
-            if firstResult.exitCode != 0 {
-                healthTracker.recordCall(provider: entry.provider, succeeded: false, latencyMs: latencyMs)
-                let errorText = firstResult.output.lowercased()
-                if errorText.contains("429") || errorText.contains("quota") || errorText.contains("rate") || errorText.contains("limit") {
-                    logger.info("\(entry.provider.rawValue) rate limited — trying next")
-                    lastError = "\(entry.provider.rawValue): rate limited"
-                    continue
-                }
-                lastError = "\(entry.provider.rawValue): exit code \(firstResult.exitCode)"
+                lastError = "\(entry.provider.rawValue): \(isTransient ? "transient error" : "exit code \(firstResult.exitCode)")"
                 continue
             }
 
@@ -245,7 +251,7 @@ extension FallbackChainExecutor {
                         provider: entry.provider, model: entry.model, apiKey: entry.apiKey
                     )
 
-                    let retryImproved = retryAssessment.grade.rawValue >= assessment.grade.rawValue
+                    let retryImproved = retryAssessment.grade.ordinal >= assessment.grade.ordinal
                         && retryAssessment.grade != .fail
 
                     if retryAssessment.grade == .pass || (retryAssessment.grade == .marginal && qualityGate.shouldAcceptMarginal(stepType: stepType)) {
@@ -294,11 +300,5 @@ extension FallbackChainExecutor {
         }
 
         throw CallError.allProvidersFailed(lastError: lastError)
-    }
-
-    private func isTransientError(_ error: Error) -> Bool {
-        let desc = error.localizedDescription.lowercased()
-        return desc.contains("429") || desc.contains("503") || desc.contains("timed out")
-            || desc.contains("rate") || desc.contains("temporarily")
     }
 }

@@ -10,6 +10,14 @@ final class QualityGate: @unchecked Sendable {
         case pass
         case marginal
         case fail
+
+        var ordinal: Int {
+            switch self {
+            case .fail:     return 0
+            case .marginal: return 1
+            case .pass:     return 2
+            }
+        }
     }
 
     struct Assessment: Sendable {
