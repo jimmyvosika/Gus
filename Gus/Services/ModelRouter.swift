@@ -17,6 +17,7 @@ final class ModelRouter: @unchecked Sendable {
     var healthTracker: ProviderHealthTracker?
     var qualityGate: QualityGate?
     var learningService: ModelLearningService?
+    var bitNetService: BitNetService?
     private var _fallbackExecutor: FallbackChainExecutor?
 
     var fallbackExecutor: FallbackChainExecutor? {
@@ -125,6 +126,16 @@ final class ModelRouter: @unchecked Sendable {
                 models.append(ModelOption(
                     provider: .ollama, model: installed.name, apiKey: "", tier: .local,
                     capabilityScore: baseScore
+                ))
+            }
+        }
+
+        // 1b. BitNet local models
+        if let bitnet = bitNetService, case .installed = bitnet.installState {
+            for installed in bitnet.installedModels {
+                models.append(ModelOption(
+                    provider: .bitnet, model: installed.id, apiKey: "", tier: .local,
+                    capabilityScore: 0.3
                 ))
             }
         }
@@ -295,7 +306,7 @@ final class ModelRouter: @unchecked Sendable {
         var preferred: (provider: LLMProvider, model: String, apiKey: String)?
         if let prov = preferredProvider {
             let apiKey: String
-            if prov == .ollama {
+            if prov == .ollama || prov == .bitnet {
                 apiKey = ""
             } else if let keychainKey = prov.apiKeychainKey, let key = KeychainHelper.load(key: keychainKey) {
                 apiKey = key

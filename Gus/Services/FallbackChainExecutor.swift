@@ -49,6 +49,14 @@ extension FallbackChainExecutor {
         let tier: ModelRouter.ModelTier
     }
 
+    private static func tierFor(_ provider: LLMProvider) -> ModelRouter.ModelTier {
+        switch provider {
+        case .ollama, .bitnet: return .local
+        case .gemini: return .cloudCheap
+        default: return .cloudPremium
+        }
+    }
+
     /// Build an ordered fallback chain starting from the preferred provider.
     /// Skips dead providers. Sorts same-tier alternatives by health.
     func buildChain(
@@ -73,7 +81,7 @@ extension FallbackChainExecutor {
         // 1. Preferred provider first
         if let pref = preferred {
             tryAdd(provider: pref.provider, model: pref.model, apiKey: pref.apiKey,
-                   tier: pref.provider == .ollama ? .local : (pref.provider == .gemini ? .cloudCheap : .cloudPremium))
+                   tier: Self.tierFor(pref.provider))
         }
 
         // 2. Resolve all available cloud providers.
