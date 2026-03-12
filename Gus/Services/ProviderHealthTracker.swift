@@ -48,8 +48,11 @@ extension ProviderHealthTracker {
 
         var providerStats = stats[provider] ?? ProviderStats()
 
+        // A timeout is always a failure regardless of what the caller passes
+        let effectiveSucceeded = isTimeout ? false : succeeded
+
         let result = CallResult(
-            succeeded: succeeded,
+            succeeded: effectiveSucceeded,
             latencyMs: latencyMs,
             costCents: costCents,
             isTimeout: isTimeout,
@@ -95,7 +98,12 @@ extension ProviderHealthTracker {
     func healthState(for provider: LLMProvider) -> HealthState {
         lock.lock()
         defer { lock.unlock() }
-        return stats[provider]?.state ?? .healthy
+        return _healthState(for: provider)
+    }
+
+    /// Lock-free health state lookup — must be called with lock already held.
+    private func _healthState(for provider: LLMProvider) -> HealthState {
+        stats[provider]?.state ?? .healthy
     }
 
     /// Whether a dead provider is eligible for a probe (cooldown elapsed).
@@ -116,7 +124,9 @@ extension ProviderHealthTracker {
 
     /// Get the recommended timeout for a provider based on health state.
     func timeout(for provider: LLMProvider) -> TimeInterval {
-        switch healthState(for: provider) {
+        lock.lock()
+        defer { lock.unlock() }
+        switch _healthState(for: provider) {
         case .healthy: return 60
         case .degraded: return 15
         case .dead: return 10  // only used for probes
