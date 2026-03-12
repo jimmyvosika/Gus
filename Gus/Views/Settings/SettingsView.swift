@@ -32,6 +32,7 @@ struct SettingsView: View {
     var idleDetectionService: IdleDetectionService?
     var calendarService: CalendarService?
     var ollamaService: OllamaService?
+    var bitNetService: BitNetService?
 
     private var selectedSection: Binding<SettingsSection> {
         Binding(
@@ -61,7 +62,11 @@ struct SettingsView: View {
                 case .localModels:
                     if let ollamaService {
                         LocalModelsSettingsPane(
-                            viewModel: LocalModelsViewModel(ollamaService: ollamaService)
+                            viewModel: {
+                                let vm = LocalModelsViewModel(ollamaService: ollamaService)
+                                vm.bitNetService = bitNetService
+                                return vm
+                            }()
                         )
                     } else {
                         Text("Local model service unavailable")

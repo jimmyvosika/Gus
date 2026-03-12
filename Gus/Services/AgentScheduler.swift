@@ -19,6 +19,7 @@ final class AgentScheduler: @unchecked Sendable {
     var healthTracker: ProviderHealthTracker?
     var qualityGate: QualityGate?
     var learningService: ModelLearningService?
+    var bitNetService: BitNetService?
     private(set) var powerScheduler = PowerScheduler()
     private(set) var activePipelines: [UUID: AgentPipeline] = [:]
     private let logger = Logger(subsystem: "com.gus", category: "AgentScheduler")
@@ -1294,6 +1295,7 @@ final class AgentScheduler: @unchecked Sendable {
             pipeline.modelRouter?.healthTracker = healthTracker
             pipeline.modelRouter?.qualityGate = qualityGate
             pipeline.modelRouter?.learningService = learningService
+            pipeline.modelRouter?.bitNetService = bitNetService
         }
         pipeline.fallbackExecutor = pipeline.modelRouter?.fallbackExecutor
         // Always create verifier — structural checks work without Ollama
@@ -1324,6 +1326,7 @@ final class AgentScheduler: @unchecked Sendable {
             pipeline.modelRouter?.healthTracker = healthTracker
             pipeline.modelRouter?.qualityGate = qualityGate
             pipeline.modelRouter?.learningService = learningService
+            pipeline.modelRouter?.bitNetService = bitNetService
         }
         pipeline.fallbackExecutor = pipeline.modelRouter?.fallbackExecutor
         // Always create verifier — structural checks work without Ollama

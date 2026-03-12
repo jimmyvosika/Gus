@@ -15,6 +15,7 @@ struct GusApp: App {
     private var browserAutomationService: BrowserAutomationService?
     private var simulatorAutomationService: SimulatorAutomationService?
     private let healthTracker = ProviderHealthTracker()
+    private let bitNetService = BitNetService()
 
     private static let schema = Schema([
         Project.self, ProjectRules.self, Week.self,
@@ -116,6 +117,7 @@ struct GusApp: App {
         vm.agentScheduler.healthTracker = healthTracker
         vm.agentScheduler.qualityGate = qualityGate
         vm.agentScheduler.learningService = learningService
+        vm.agentScheduler.bitNetService = bitNetService
 
         // Start the local API server for agent integration
         let server = APIServer(container: container)
@@ -222,7 +224,8 @@ struct GusApp: App {
                 oauthService: menuBarViewModel?.oauthService,
                 idleDetectionService: menuBarViewModel?.idleDetectionService,
                 calendarService: menuBarViewModel?.calendarService,
-                ollamaService: menuBarViewModel?.ollamaService
+                ollamaService: menuBarViewModel?.ollamaService,
+                bitNetService: bitNetService
             )
             .modelContainer(container)
         }
