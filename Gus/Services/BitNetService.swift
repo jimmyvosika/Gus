@@ -248,7 +248,230 @@ final class BitNetService: @unchecked Sendable {
         installedModels = []
     }
 
+    // MARK: - Model Management
+
+    func pull(modelID: String, onProgress: @escaping @Sendable (Double, String) -> Void) async throws {
+        guard case .installed = installState else {
+            throw BitNetError.notInstalled
+        }
+
+        guard let catalogEntry = BitNetCatalogEntry.catalog.first(where: { $0.id == modelID }) else {
+            throw BitNetError.downloadFailed("Unknown model: \(modelID)")
+        }
+        _ = catalogEntry // validate exists; we derive dirName from modelID
+
+        let dirName = modelID.components(separatedBy: "/").last?
+            .replacingOccurrences(of: "-gguf", with: "") ?? modelID
+
+        onProgress(0.0, "Starting download...")
+        logger.info("Downloading BitNet model: \(modelID)")
+
+        // huggingface-cli download writes progress to stderr
+        let result = await runCommand("conda", arguments: [
+            "run", "-n", condaEnvName,
+            "huggingface-cli", "download", modelID,
+            "--local-dir", modelsDir.appendingPathComponent(dirName).path
+        ])
+
+        if result.exitCode != 0 {
+            let msg = "Download failed: \(String(result.output.suffix(300)))"
+            throw BitNetError.downloadFailed(msg)
+        }
+
+        onProgress(1.0, "Complete")
+        logger.info("Downloaded model: \(modelID)")
+        scanInstalledModels()
+    }
+
+    func delete(modelID: String) throws {
+        let dirName = modelID.components(separatedBy: "/").last?
+            .replacingOccurrences(of: "-gguf", with: "") ?? modelID
+        let modelDir = modelsDir.appendingPathComponent(dirName)
+
+        let fm = FileManager.default
+        if fm.fileExists(atPath: modelDir.path) {
+            try fm.removeItem(at: modelDir)
+        }
+
+        logger.info("Deleted model: \(modelID)")
+        scanInstalledModels()
+    }
+
+    func isModelInstalled(_ modelID: String) -> Bool {
+        installedModels.contains { $0.id == modelID }
+    }
+
+    // MARK: - Inference
+
+    func generate(model: String, prompt: String, system: String? = nil) async throws -> GenerateResponse {
+        guard case .installed = installState else {
+            throw BitNetError.notInstalled
+        }
+
+        guard let installedModel = installedModels.first(where: {
+            $0.id == model || $0.path.contains(model)
+        }) else {
+            throw BitNetError.inferenceFailed("Model not found: \(model)")
+        }
+
+        // Write prompt to temp file to avoid shell injection
+        let tempDir = FileManager.default.temporaryDirectory
+        let promptFile = tempDir.appendingPathComponent("gus-bitnet-prompt-\(UUID().uuidString).txt")
+        let fullPrompt: String
+        if let system {
+            fullPrompt = "System: \(system)\n\nUser: \(prompt)"
+        } else {
+            fullPrompt = prompt
+        }
+        try fullPrompt.write(to: promptFile, atomically: true, encoding: .utf8)
+        defer { try? FileManager.default.removeItem(at: promptFile) }
+
+        let startTime = Date()
+
+        // Run inference with timeout
+        let result = await runCommandWithTimeout(
+            "conda", arguments: [
+                "run", "-n", condaEnvName,
+                "python", "run_inference.py",
+                "-m", installedModel.path,
+                "-p", fullPrompt,
+                "-t", "0.7"
+            ],
+            workingDirectory: repoDir,
+            timeout: inferenceTimeout
+        )
+
+        let duration = Date().timeIntervalSince(startTime)
+
+        guard result.exitCode == 0 else {
+            if result.timedOut {
+                throw BitNetError.timeout
+            }
+            throw BitNetError.inferenceFailed(String(result.output.suffix(300)))
+        }
+
+        // Parse output — BitNet prints the generated text to stdout
+        // Strip any prompt echo and metadata lines
+        let responseText = parseInferenceOutput(result.output)
+
+        return GenerateResponse(
+            response: responseText,
+            promptEvalCount: 0, // BitNet doesn't report these in the same format
+            evalCount: estimateTokenCount(responseText),
+            totalDuration: Int64(duration * 1_000_000_000)
+        )
+    }
+
     // MARK: - Private Helpers
+
+    private func parseInferenceOutput(_ output: String) -> String {
+        // BitNet's run_inference.py outputs the generated text
+        // Filter out metadata/logging lines
+        let lines = output.components(separatedBy: "\n")
+        let filtered = lines.filter { line in
+            !line.hasPrefix("llama_") &&
+            !line.hasPrefix("main:") &&
+            !line.hasPrefix("system_info:") &&
+            !line.hasPrefix("sampling:") &&
+            !line.hasPrefix("generate:") &&
+            !line.isEmpty
+        }
+        return filtered.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private func estimateTokenCount(_ text: String) -> Int {
+        // Rough estimate: ~4 chars per token for English
+        max(1, text.count / 4)
+    }
+
+    private struct CommandResult: Sendable {
+        let output: String
+        let exitCode: Int32
+        let timedOut: Bool
+    }
+
+    /// Thread-safe coordinator for timeout vs. termination in `runCommandWithTimeout`.
+    private final class TimeoutProcessRunner: @unchecked Sendable {
+        private let lock = NSLock()
+        private var resumed = false
+        private var timeoutWork: DispatchWorkItem?
+
+        /// Returns `true` exactly once; all subsequent calls return `false`.
+        func tryResume() -> Bool {
+            lock.lock()
+            defer { lock.unlock() }
+            if resumed { return false }
+            resumed = true
+            return true
+        }
+
+        func cancelTimeout() {
+            lock.lock()
+            let work = timeoutWork
+            lock.unlock()
+            work?.cancel()
+        }
+
+        func setTimeoutWork(_ work: DispatchWorkItem) {
+            lock.lock()
+            timeoutWork = work
+            lock.unlock()
+        }
+    }
+
+    private func runCommandWithTimeout(
+        _ command: String,
+        arguments: [String] = [],
+        workingDirectory: URL? = nil,
+        timeout: TimeInterval
+    ) async -> CommandResult {
+        await withCheckedContinuation { continuation in
+            let proc = Process()
+            proc.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+            proc.arguments = [command] + arguments
+            if let wd = workingDirectory {
+                proc.currentDirectoryURL = wd
+            }
+            let pipe = Pipe()
+            let errPipe = Pipe()
+            proc.standardOutput = pipe
+            proc.standardError = errPipe
+
+            let runner = TimeoutProcessRunner()
+
+            // Timeout watchdog
+            let timeoutWork = DispatchWorkItem {
+                guard runner.tryResume() else { return }
+                proc.terminate()
+                let outData = pipe.fileHandleForReading.readDataToEndOfFile()
+                let output = String(data: outData, encoding: .utf8) ?? ""
+                continuation.resume(returning: CommandResult(output: output, exitCode: -1, timedOut: true))
+            }
+            runner.setTimeoutWork(timeoutWork)
+            DispatchQueue.global().asyncAfter(deadline: .now() + timeout, execute: timeoutWork)
+
+            proc.terminationHandler = { _ in
+                runner.cancelTimeout()
+                guard runner.tryResume() else { return }
+                let outData = pipe.fileHandleForReading.readDataToEndOfFile()
+                let errData = errPipe.fileHandleForReading.readDataToEndOfFile()
+                let output = String(data: outData, encoding: .utf8) ?? ""
+                let errOutput = String(data: errData, encoding: .utf8) ?? ""
+                continuation.resume(returning: CommandResult(
+                    output: output + errOutput, exitCode: proc.terminationStatus, timedOut: false
+                ))
+            }
+            do {
+                try proc.run()
+            } catch {
+                runner.cancelTimeout()
+                guard runner.tryResume() else { return }
+                continuation.resume(returning: CommandResult(
+                    output: error.localizedDescription, exitCode: -1, timedOut: false
+                ))
+            }
+        }
+    }
 
     private func runCommand(_ command: String, arguments: [String] = [], workingDirectory: URL? = nil, environment: [String: String]? = nil) async -> (output: String, exitCode: Int32) {
         await withCheckedContinuation { continuation in
