@@ -1295,6 +1295,7 @@ final class AgentScheduler: @unchecked Sendable {
             pipeline.modelRouter?.qualityGate = qualityGate
             pipeline.modelRouter?.learningService = learningService
         }
+        pipeline.fallbackExecutor = pipeline.modelRouter?.fallbackExecutor
         // Always create verifier — structural checks work without Ollama
         pipeline.stepVerifier = StepVerifier(ollamaService: ollamaService)
         activePipelines[taskID] = pipeline
@@ -1324,6 +1325,7 @@ final class AgentScheduler: @unchecked Sendable {
             pipeline.modelRouter?.qualityGate = qualityGate
             pipeline.modelRouter?.learningService = learningService
         }
+        pipeline.fallbackExecutor = pipeline.modelRouter?.fallbackExecutor
         // Always create verifier — structural checks work without Ollama
         pipeline.stepVerifier = StepVerifier(ollamaService: ollamaService)
         activePipelines[taskID] = pipeline

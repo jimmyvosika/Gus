@@ -18,6 +18,8 @@ final class AgentPipeline: @unchecked Sendable {
     var credentialVault: CredentialVault?
     /// Smart model router — classifies steps and assigns best provider/model.
     var modelRouter: ModelRouter?
+    /// Fallback chain executor — if nil, uses legacy manual fallback loops.
+    var fallbackExecutor: FallbackChainExecutor?
     /// Optional step verifier — runs structural + content checks after step completion.
     var stepVerifier: StepVerifier?
     /// Optional observer for verbose logging.
@@ -330,51 +332,81 @@ final class AgentPipeline: @unchecked Sendable {
         var investigateResult: APIProviderExecutor.Result?
         var usedProvider: LLMProvider?
 
-        for entry in availableProviders {
+        if let executor = fallbackExecutor {
             do {
-                observer?.pipelineDidSendAPIRequest(provider: entry.provider, model: entry.provider.defaultModel, promptTokens: 0, taskID: taskID)
-                let callStart = Date()
-                let result = try await APIProviderExecutor.execute(
-                    provider: entry.provider,
+                let callResult = try await executor.execute(
                     prompt: prompt,
-                    model: nil,
-                    apiKey: entry.apiKey,
-                    outputPath: "",
-                    outputFormat: .plain,
-                    label: "investigate-\(tid.uuidString.prefix(8))"
+                    stepType: .analysis,
+                    label: "investigate-\(tid.uuidString.prefix(8))",
+                    skipQualityGate: true
                 )
-                let callDurationMs = Int(Date().timeIntervalSince(callStart) * 1000)
-                let investigateCostCents = TokenCost.estimateCents(provider: entry.provider, model: entry.provider.defaultModel, inputTokens: result.usage.inputTokens, outputTokens: result.usage.outputTokens)
-                observer?.pipelineDidReceiveAPIResponse(provider: entry.provider, model: entry.provider.defaultModel, responseTokens: result.usage.outputTokens, costCents: Double(investigateCostCents), durationMs: callDurationMs, truncatedOutput: String(result.output.prefix(500)), taskID: taskID)
+                let costCents = TokenCost.estimateCents(
+                    provider: callResult.provider, model: callResult.model,
+                    inputTokens: callResult.usage.inputTokens, outputTokens: callResult.usage.outputTokens
+                )
+                observer?.pipelineDidReceiveAPIResponse(
+                    provider: callResult.provider, model: callResult.model,
+                    responseTokens: callResult.usage.outputTokens, costCents: Double(costCents),
+                    durationMs: 0, truncatedOutput: String(callResult.output.prefix(500)), taskID: taskID
+                )
+                investigateResult = APIProviderExecutor.Result(
+                    output: callResult.output, exitCode: 0, usage: callResult.usage
+                )
+                usedProvider = callResult.provider
+                recordTokenUsage(provider: callResult.provider, usage: callResult.usage, label: "investigate")
+                costGuard.recordCost(taskID: taskID, cents: costCents)
+            } catch {
+                postMessage(content: "Investigation failed: \(error.localizedDescription)", type: .error)
+                return
+            }
+        } else {
+            // Legacy fallback loop
+            for entry in availableProviders {
+                do {
+                    observer?.pipelineDidSendAPIRequest(provider: entry.provider, model: entry.provider.defaultModel, promptTokens: 0, taskID: taskID)
+                    let callStart = Date()
+                    let result = try await APIProviderExecutor.execute(
+                        provider: entry.provider,
+                        prompt: prompt,
+                        model: nil,
+                        apiKey: entry.apiKey,
+                        outputPath: "",
+                        outputFormat: .plain,
+                        label: "investigate-\(tid.uuidString.prefix(8))"
+                    )
+                    let callDurationMs = Int(Date().timeIntervalSince(callStart) * 1000)
+                    let investigateCostCents = TokenCost.estimateCents(provider: entry.provider, model: entry.provider.defaultModel, inputTokens: result.usage.inputTokens, outputTokens: result.usage.outputTokens)
+                    observer?.pipelineDidReceiveAPIResponse(provider: entry.provider, model: entry.provider.defaultModel, responseTokens: result.usage.outputTokens, costCents: Double(investigateCostCents), durationMs: callDurationMs, truncatedOutput: String(result.output.prefix(500)), taskID: taskID)
 
-                if result.exitCode == 0 {
-                    investigateResult = result
-                    usedProvider = entry.provider
-                    break
-                } else {
-                    // Check for quota/rate-limit errors — fall over to next provider
-                    let errorText = result.output.lowercased()
-                    if errorText.contains("quota") || errorText.contains("rate") || errorText.contains("limit") || errorText.contains("429") || errorText.contains("exceeded") || errorText.contains("billing") {
-                        logger.info("Provider \(entry.provider.label) hit rate limit/quota during investigation — trying next provider")
+                    if result.exitCode == 0 {
+                        investigateResult = result
+                        usedProvider = entry.provider
+                        break
+                    } else {
+                        // Check for quota/rate-limit errors — fall over to next provider
+                        let errorText = result.output.lowercased()
+                        if errorText.contains("quota") || errorText.contains("rate") || errorText.contains("limit") || errorText.contains("429") || errorText.contains("exceeded") || errorText.contains("billing") {
+                            logger.info("Provider \(entry.provider.label) hit rate limit/quota during investigation — trying next provider")
+                            postMessage(content: "\(entry.provider.label) unavailable — trying next provider...", type: .status)
+                            continue
+                        }
+                        // Non-quota error — use the result as-is
+                        logger.warning("Investigation LLM call returned non-zero exit: \(result.exitCode)")
+                        postMessage(content: "Investigation note: \(result.output)", type: .summary)
+                        recordTokenUsage(provider: entry.provider, usage: result.usage, label: "investigate")
+                        return
+                    }
+                } catch {
+                    let errorText = error.localizedDescription.lowercased()
+                    if errorText.contains("quota") || errorText.contains("rate") || errorText.contains("429") || errorText.contains("exceeded") || errorText.contains("billing") || errorText.contains("http 429") || errorText.contains("http 503") {
+                        logger.info("Provider \(entry.provider.label) threw quota/rate-limit error during investigation — trying next")
                         postMessage(content: "\(entry.provider.label) unavailable — trying next provider...", type: .status)
                         continue
                     }
-                    // Non-quota error — use the result as-is
-                    logger.warning("Investigation LLM call returned non-zero exit: \(result.exitCode)")
-                    postMessage(content: "Investigation note: \(result.output)", type: .summary)
-                    recordTokenUsage(provider: entry.provider, usage: result.usage, label: "investigate")
+                    logger.error("Investigation failed with \(entry.provider.label): \(error.localizedDescription)")
+                    postMessage(content: "Investigation failed: \(error.localizedDescription)", type: .error)
                     return
                 }
-            } catch {
-                let errorText = error.localizedDescription.lowercased()
-                if errorText.contains("quota") || errorText.contains("rate") || errorText.contains("429") || errorText.contains("exceeded") || errorText.contains("billing") || errorText.contains("http 429") || errorText.contains("http 503") {
-                    logger.info("Provider \(entry.provider.label) threw quota/rate-limit error during investigation — trying next")
-                    postMessage(content: "\(entry.provider.label) unavailable — trying next provider...", type: .status)
-                    continue
-                }
-                logger.error("Investigation failed with \(entry.provider.label): \(error.localizedDescription)")
-                postMessage(content: "Investigation failed: \(error.localizedDescription)", type: .error)
-                return
             }
         }
 
@@ -476,49 +508,79 @@ final class AgentPipeline: @unchecked Sendable {
         var decomposeResult: APIProviderExecutor.Result?
         var usedProvider: LLMProvider?
 
-        for entry in availableProviders {
+        if let executor = fallbackExecutor {
             do {
-                observer?.pipelineDidSendAPIRequest(provider: entry.provider, model: entry.provider.defaultModel, promptTokens: 0, taskID: taskID)
-                let callStart = Date()
-                let result = try await APIProviderExecutor.execute(
-                    provider: entry.provider,
+                let callResult = try await executor.execute(
                     prompt: prompt,
-                    model: nil,
-                    apiKey: entry.apiKey,
-                    outputPath: "",
-                    outputFormat: .plain,
-                    label: "decompose-\(tid.uuidString.prefix(8))"
+                    stepType: .analysis,
+                    label: "decompose-\(tid.uuidString.prefix(8))",
+                    skipQualityGate: true
                 )
-                let callDurationMs = Int(Date().timeIntervalSince(callStart) * 1000)
-                let decomposeCostCents = TokenCost.estimateCents(provider: entry.provider, model: entry.provider.defaultModel, inputTokens: result.usage.inputTokens, outputTokens: result.usage.outputTokens)
-                observer?.pipelineDidReceiveAPIResponse(provider: entry.provider, model: entry.provider.defaultModel, responseTokens: result.usage.outputTokens, costCents: Double(decomposeCostCents), durationMs: callDurationMs, truncatedOutput: String(result.output.prefix(500)), taskID: taskID)
+                let costCents = TokenCost.estimateCents(
+                    provider: callResult.provider, model: callResult.model,
+                    inputTokens: callResult.usage.inputTokens, outputTokens: callResult.usage.outputTokens
+                )
+                observer?.pipelineDidReceiveAPIResponse(
+                    provider: callResult.provider, model: callResult.model,
+                    responseTokens: callResult.usage.outputTokens, costCents: Double(costCents),
+                    durationMs: 0, truncatedOutput: String(callResult.output.prefix(500)), taskID: taskID
+                )
+                decomposeResult = APIProviderExecutor.Result(
+                    output: callResult.output, exitCode: 0, usage: callResult.usage
+                )
+                usedProvider = callResult.provider
+                recordTokenUsage(provider: callResult.provider, usage: callResult.usage, label: "decompose")
+                costGuard.recordCost(taskID: taskID, cents: costCents)
+            } catch {
+                createFallbackStep(for: task)
+                return
+            }
+        } else {
+            // Legacy fallback loop
+            for entry in availableProviders {
+                do {
+                    observer?.pipelineDidSendAPIRequest(provider: entry.provider, model: entry.provider.defaultModel, promptTokens: 0, taskID: taskID)
+                    let callStart = Date()
+                    let result = try await APIProviderExecutor.execute(
+                        provider: entry.provider,
+                        prompt: prompt,
+                        model: nil,
+                        apiKey: entry.apiKey,
+                        outputPath: "",
+                        outputFormat: .plain,
+                        label: "decompose-\(tid.uuidString.prefix(8))"
+                    )
+                    let callDurationMs = Int(Date().timeIntervalSince(callStart) * 1000)
+                    let decomposeCostCents = TokenCost.estimateCents(provider: entry.provider, model: entry.provider.defaultModel, inputTokens: result.usage.inputTokens, outputTokens: result.usage.outputTokens)
+                    observer?.pipelineDidReceiveAPIResponse(provider: entry.provider, model: entry.provider.defaultModel, responseTokens: result.usage.outputTokens, costCents: Double(decomposeCostCents), durationMs: callDurationMs, truncatedOutput: String(result.output.prefix(500)), taskID: taskID)
 
-                if result.exitCode == 0 {
-                    decomposeResult = result
-                    usedProvider = entry.provider
-                    break
-                } else {
-                    let errorText = result.output.lowercased()
-                    if errorText.contains("quota") || errorText.contains("rate") || errorText.contains("limit") || errorText.contains("429") || errorText.contains("exceeded") || errorText.contains("billing") {
-                        logger.info("Provider \(entry.provider.label) hit rate limit during decomposition — trying next")
+                    if result.exitCode == 0 {
+                        decomposeResult = result
+                        usedProvider = entry.provider
+                        break
+                    } else {
+                        let errorText = result.output.lowercased()
+                        if errorText.contains("quota") || errorText.contains("rate") || errorText.contains("limit") || errorText.contains("429") || errorText.contains("exceeded") || errorText.contains("billing") {
+                            logger.info("Provider \(entry.provider.label) hit rate limit during decomposition — trying next")
+                            postMessage(content: "\(entry.provider.label) unavailable — trying next provider...", type: .status)
+                            continue
+                        }
+                        logger.warning("Decomposition LLM call returned non-zero exit")
+                        createFallbackStep(for: task)
+                        recordTokenUsage(provider: entry.provider, usage: result.usage, label: "decompose")
+                        return
+                    }
+                } catch {
+                    let errorText = error.localizedDescription.lowercased()
+                    if errorText.contains("quota") || errorText.contains("rate") || errorText.contains("429") || errorText.contains("exceeded") || errorText.contains("billing") || errorText.contains("http 429") || errorText.contains("http 503") {
+                        logger.info("Provider \(entry.provider.label) threw quota/rate-limit during decomposition — trying next")
                         postMessage(content: "\(entry.provider.label) unavailable — trying next provider...", type: .status)
                         continue
                     }
-                    logger.warning("Decomposition LLM call returned non-zero exit")
+                    logger.error("Decomposition failed with \(entry.provider.label): \(error.localizedDescription)")
                     createFallbackStep(for: task)
-                    recordTokenUsage(provider: entry.provider, usage: result.usage, label: "decompose")
                     return
                 }
-            } catch {
-                let errorText = error.localizedDescription.lowercased()
-                if errorText.contains("quota") || errorText.contains("rate") || errorText.contains("429") || errorText.contains("exceeded") || errorText.contains("billing") || errorText.contains("http 429") || errorText.contains("http 503") {
-                    logger.info("Provider \(entry.provider.label) threw quota/rate-limit during decomposition — trying next")
-                    postMessage(content: "\(entry.provider.label) unavailable — trying next provider...", type: .status)
-                    continue
-                }
-                logger.error("Decomposition failed with \(entry.provider.label): \(error.localizedDescription)")
-                createFallbackStep(for: task)
-                return
             }
         }
 
@@ -677,315 +739,475 @@ final class AgentPipeline: @unchecked Sendable {
             var succeeded = false
             let maxRetries = step.maxAttempts
 
-            providerLoop: for (providerIndex, entry) in availableProviders.enumerated() {
-                let currentProvider = entry.provider
-                let currentAPIKey = entry.apiKey
-                // Each provider gets up to maxRetries attempts
-                var providerAttempts = 0
+            // Resolve project folder once for this step (used by both paths)
+            let projectFolder: String = {
+                let taskDesc = FetchDescriptor<ProjectTask>(predicate: #Predicate { $0.id == tid })
+                return (try? modelContext.fetch(taskDesc).first?.project?.localFolderPath) ?? ""
+            }()
 
-                while providerAttempts < maxRetries {
-                    providerAttempts += 1
-                    step.attemptCount += 1
+            // Build enriched prompt once (used by smart path; legacy path rebuilds per attempt for correction support)
+            var enrichedPromptBase = "You are an AI code agent executing step \(step.stepNumber) of a multi-step task.\n\n"
+            enrichedPromptBase += "=== TASK CONTEXT ===\n\(taskContext)\n\n"
+            let previousStepsForBase = steps.filter { $0.stepNumber < step.stepNumber && $0.status == .completed }
+            if !previousStepsForBase.isEmpty {
+                enrichedPromptBase += "=== PREVIOUS STEP RESULTS ===\n"
+                for prev in previousStepsForBase {
+                    let prevOutput = prev.output.isEmpty ? "(no output)" : String(prev.output.prefix(2000))
+                    enrichedPromptBase += "Step \(prev.stepNumber) (\(prev.title)): \(prevOutput)\n\n"
+                }
+            }
+            enrichedPromptBase += "=== YOUR STEP INSTRUCTION ===\n\(step.instruction)\n\n"
+            if !projectFolder.isEmpty {
+                enrichedPromptBase += """
+                === OUTPUT FORMAT ===
+                You MUST produce actual deliverables, not just descriptions or plans.
+                Return your response as JSON with this exact format:
+                {
+                  "commands": [{"command": "mkdir -p output", "description": "Create output directory"}],
+                  "files": [{"path": "relative/path/to/file.ext", "content": "full file content here"}],
+                  "summary": "Brief description of what was created/changed"
+                }
+
+                EXECUTION ORDER: files are written first, then commands run. This means you CAN write a script file and then run it in the same step.
+
+                COMMANDS — you can run shell commands in the project directory:
+                - Use "commands" for: mkdir, curl (download files/images), pip3 install, build tools, file conversions, git operations
+                - Each command runs in the project root: \(projectFolder)
+                - IMPORTANT shell rules:
+                  • IMAGES: You CANNOT guess or recall image URLs. You will hallucinate fake URLs for Unsplash, Pexels, Pixabay, and even Wikimedia Commons — they will ALL return 404.
+                    NEVER hardcode image URLs in curl commands. Instead, write a Python script that:
+                    1. Queries an API to FIND real image URLs at runtime
+                    2. Downloads them programmatically with proper headers
+
+                    Best approach — Wikimedia Commons API (no API key needed):
+                    ```python
+                    import urllib.request, urllib.parse, json, os
+                    def download_wiki_image(search_term, save_path):
+                        # Search for images
+                        params = urllib.parse.urlencode({
+                            'action': 'query', 'format': 'json',
+                            'generator': 'images', 'titles': search_term,
+                            'gimlimit': '10', 'prop': 'imageinfo',
+                            'iiprop': 'url|size', 'iiurlwidth': '1920'
+                        })
+                        url = f'https://en.wikipedia.org/w/api.php?{params}'
+                        req = urllib.request.Request(url, headers={'User-Agent': 'GusAgent/1.0'})
+                        data = json.loads(urllib.request.urlopen(req).read())
+                        # Find first valid image and download it
+                        for page in data.get('query', {}).get('pages', {}).values():
+                            info = page.get('imageinfo', [{}])[0]
+                            img_url = info.get('thumburl') or info.get('url', '')
+                            if img_url and any(img_url.lower().endswith(e) for e in ['.jpg','.jpeg','.png']):
+                                req2 = urllib.request.Request(img_url, headers={'User-Agent': 'GusAgent/1.0'})
+                                with open(save_path, 'wb') as f:
+                                    f.write(urllib.request.urlopen(req2).read())
+                                return True
+                        return False
+                    ```
+                    Write the full script as a file, then run it. This uses only stdlib (no pip install needed).
+                    For generic/decorative images where content doesn't matter, use picsum.photos:
+                      curl -L -o photo.jpeg "https://picsum.photos/seed/keyword/1920/1080"
+                  • DOWNLOADS: ALWAYS use curl -L -o (the -L flag follows redirects)
+                  • Use pip3, not pip (macOS does not have pip on PATH by default)
+                  • NEVER put complex multi-line scripts in python3 -c "..." — URLs with & characters will break the shell. Instead, write the script to a file first (via "files"), then run python3 script.py as a command.
+                  • For PDF conversion: prefer textutil (built-in macOS) or write a .py file using weasyprint/reportlab. Do NOT assume wkhtmltopdf or pandoc are installed — check with "which" first.
+                  • Escape all special shell characters in commands. When in doubt, use single-quoted strings.
+                - Commands are sandboxed to safe operations (file ops, downloads, build tools)
+
+                FILES — you can create/overwrite files:
+                - "path" should be relative to the project root (e.g., "src/pages/index.tsx")
+                - "content" must be the COMPLETE file content, ready to write to disk
+                - Write production-ready code, not pseudocode or placeholders
+                - Include ALL necessary imports, exports, and boilerplate
+                - Parent directories are auto-created
+
+                If this step only involves analysis with no output, return: {"commands": [], "files": [], "summary": "your analysis here"}
+                """
+            }
+
+            if let executor = fallbackExecutor {
+                // Smart fallback path — executor handles provider selection, health tracking, quality gating
+                let preferred: (provider: LLMProvider, model: String, apiKey: String)? = {
+                    guard let stepProvider = LLMProvider(rawValue: step.providerRaw),
+                          stepProvider != .claudeCode else { return nil }
+                    let apiKey: String
+                    if stepProvider == .ollama {
+                        apiKey = ""
+                    } else if let keychainKey = stepProvider.apiKeychainKey,
+                              let key = KeychainHelper.load(key: keychainKey) {
+                        apiKey = key
+                    } else {
+                        apiKey = ""
+                    }
+                    return (stepProvider, step.model.isEmpty ? stepProvider.defaultModel : step.model, apiKey)
+                }()
+
+                step.attemptCount += 1
+                try? modelContext.save()
+
+                do {
+                    let callResult = try await executor.execute(
+                        prompt: enrichedPromptBase,
+                        stepType: .simple,
+                        preferred: preferred,
+                        label: "step-\(step.stepNumber)-\(tid.uuidString.prefix(8))"
+                    )
+
+                    let currentProvider = callResult.provider
+                    let effectiveModel = callResult.model
+
+                    // Success — update step with results
+                    step.status = .completed
+                    step.completedAt = Date()
+                    step.inputTokens = callResult.usage.inputTokens
+                    step.outputTokens = callResult.usage.outputTokens
+                    step.totalTokens = callResult.usage.totalTokens
+
+                    // Process structured output: write files + run commands
+                    let stepResult = processStepOutput(from: callResult.output, projectFolder: projectFolder)
+
+                    if !stepResult.isEmpty {
+                        // Store artifact paths
+                        step.artifactPaths = stepResult.writtenFiles
+
+                        // Check if any commands failed
+                        let failedCommands = stepResult.commandResults.filter { !$0.succeeded }
+                        if !failedCommands.isEmpty {
+                            step.status = .failed
+                            step.completedAt = nil
+                            let failedNames = failedCommands.map { "`\($0.command)`" }.joined(separator: ", ")
+                            step.errorMessage = "\(failedCommands.count) command(s) failed: \(failedNames)"
+                            logger.warning("Step \(step.stepNumber) downgraded to failed: \(failedCommands.count) command(s) failed")
+                        }
+
+                        // Build human-readable output summary
+                        var outputParts: [String] = []
+
+                        if !stepResult.summary.isEmpty {
+                            outputParts.append(stepResult.summary)
+                        }
+
+                        if !stepResult.commandResults.isEmpty {
+                            let cmdLines = stepResult.commandResults.map { cmd in
+                                let status = cmd.succeeded ? "✓" : "✗"
+                                let preview = cmd.output.isEmpty ? "" : "\n    \(String(cmd.output.prefix(200)))"
+                                return "  \(status) `\(cmd.command)`\(preview)"
+                            }
+                            outputParts.append("Commands:\n" + cmdLines.joined(separator: "\n"))
+                        }
+
+                        if !stepResult.writtenFiles.isEmpty {
+                            let fileLines = stepResult.writtenFiles.map { path in
+                                let url = URL(fileURLWithPath: path)
+                                return "  • \(url.lastPathComponent)"
+                            }
+                            outputParts.append("Files created (\(stepResult.writtenFiles.count)):\n" + fileLines.joined(separator: "\n"))
+                            postMessage(content: "Created \(stepResult.writtenFiles.count) file(s) in project", type: .status)
+                        }
+
+                        step.output = outputParts.joined(separator: "\n\n")
+                    } else {
+                        // No structured output parsed — store raw output as before
+                        step.output = callResult.output
+                    }
+
+                    let costCents = TokenCost.estimateCents(
+                        provider: currentProvider,
+                        model: effectiveModel,
+                        inputTokens: callResult.usage.inputTokens,
+                        outputTokens: callResult.usage.outputTokens
+                    )
+                    step.estimatedCostCents = costCents
                     try? modelContext.save()
 
-                    do {
-                        let effectiveModel = step.model.isEmpty ? currentProvider.defaultModel : step.model
+                    circuitBreaker.recordSuccess()
+                    costGuard.recordCost(taskID: taskID, cents: costCents)
+                    recordTokenUsage(provider: currentProvider, usage: callResult.usage, label: "step-\(step.stepNumber)")
 
-                        // Resolve project folder for file writing
-                        let projectFolder: String = {
-                            let taskDesc = FetchDescriptor<ProjectTask>(predicate: #Predicate { $0.id == tid })
-                            return (try? modelContext.fetch(taskDesc).first?.project?.localFolderPath) ?? ""
-                        }()
+                    observer?.pipelineDidReceiveAPIResponse(provider: currentProvider, model: effectiveModel, responseTokens: callResult.usage.outputTokens, costCents: Double(costCents), durationMs: 0, truncatedOutput: String(callResult.output.prefix(500)), taskID: taskID)
 
-                        // Build enriched prompt: task context + previous step outputs + step instruction + file output format
-                        var enrichedPrompt = "You are an AI code agent executing step \(step.stepNumber) of a multi-step task.\n\n"
-                        enrichedPrompt += "=== TASK CONTEXT ===\n\(taskContext)\n\n"
+                    // Dev-level message with API call details
+                    let devContent = "\(currentProvider.label) [\(effectiveModel)] — \(callResult.usage.inputTokens) in / \(callResult.usage.outputTokens) out, $\(String(format: "%.4f", Double(costCents) / 100)) (attempts: \(callResult.attemptCount))\n\(String(callResult.output.prefix(200)))"
+                    postMessage(content: devContent, type: .status, provider: currentProvider, model: effectiveModel, stepNumber: step.stepNumber, isDev: true)
 
-                        // Include previous step outputs for continuity
-                        let previousSteps = steps.filter { $0.stepNumber < step.stepNumber && $0.status == .completed }
-                        if !previousSteps.isEmpty {
-                            enrichedPrompt += "=== PREVIOUS STEP RESULTS ===\n"
-                            for prev in previousSteps {
-                                let prevOutput = prev.output.isEmpty ? "(no output)" : String(prev.output.prefix(2000))
-                                enrichedPrompt += "Step \(prev.stepNumber) (\(prev.title)): \(prevOutput)\n\n"
-                            }
-                        }
+                    observer?.pipelineDidCompleteStep(step.title, index: step.stepNumber - 1, output: String(step.output.prefix(1000)), taskID: taskID)
+                    observer?.pipelineDidRecordCost(taskCents: Double(costGuard.taskCosts[taskID] ?? 0), dailyCents: Double(costGuard.dailyCosts), taskID: taskID)
 
-                        enrichedPrompt += "=== YOUR STEP INSTRUCTION ===\n\(step.instruction)\n\n"
-
-                        // File + command output instructions
-                        if !projectFolder.isEmpty {
-                            enrichedPrompt += """
-                            === OUTPUT FORMAT ===
-                            You MUST produce actual deliverables, not just descriptions or plans.
-                            Return your response as JSON with this exact format:
-                            {
-                              "commands": [{"command": "mkdir -p output", "description": "Create output directory"}],
-                              "files": [{"path": "relative/path/to/file.ext", "content": "full file content here"}],
-                              "summary": "Brief description of what was created/changed"
-                            }
-
-                            EXECUTION ORDER: files are written first, then commands run. This means you CAN write a script file and then run it in the same step.
-
-                            COMMANDS — you can run shell commands in the project directory:
-                            - Use "commands" for: mkdir, curl (download files/images), pip3 install, build tools, file conversions, git operations
-                            - Each command runs in the project root: \(projectFolder)
-                            - IMPORTANT shell rules:
-                              • IMAGES: You CANNOT guess or recall image URLs. You will hallucinate fake URLs for Unsplash, Pexels, Pixabay, and even Wikimedia Commons — they will ALL return 404.
-                                NEVER hardcode image URLs in curl commands. Instead, write a Python script that:
-                                1. Queries an API to FIND real image URLs at runtime
-                                2. Downloads them programmatically with proper headers
-
-                                Best approach — Wikimedia Commons API (no API key needed):
-                                ```python
-                                import urllib.request, urllib.parse, json, os
-                                def download_wiki_image(search_term, save_path):
-                                    # Search for images
-                                    params = urllib.parse.urlencode({
-                                        'action': 'query', 'format': 'json',
-                                        'generator': 'images', 'titles': search_term,
-                                        'gimlimit': '10', 'prop': 'imageinfo',
-                                        'iiprop': 'url|size', 'iiurlwidth': '1920'
-                                    })
-                                    url = f'https://en.wikipedia.org/w/api.php?{params}'
-                                    req = urllib.request.Request(url, headers={'User-Agent': 'GusAgent/1.0'})
-                                    data = json.loads(urllib.request.urlopen(req).read())
-                                    # Find first valid image and download it
-                                    for page in data.get('query', {}).get('pages', {}).values():
-                                        info = page.get('imageinfo', [{}])[0]
-                                        img_url = info.get('thumburl') or info.get('url', '')
-                                        if img_url and any(img_url.lower().endswith(e) for e in ['.jpg','.jpeg','.png']):
-                                            req2 = urllib.request.Request(img_url, headers={'User-Agent': 'GusAgent/1.0'})
-                                            with open(save_path, 'wb') as f:
-                                                f.write(urllib.request.urlopen(req2).read())
-                                            return True
-                                    return False
-                                ```
-                                Write the full script as a file, then run it. This uses only stdlib (no pip install needed).
-                                For generic/decorative images where content doesn't matter, use picsum.photos:
-                                  curl -L -o photo.jpeg "https://picsum.photos/seed/keyword/1920/1080"
-                              • DOWNLOADS: ALWAYS use curl -L -o (the -L flag follows redirects)
-                              • Use pip3, not pip (macOS does not have pip on PATH by default)
-                              • NEVER put complex multi-line scripts in python3 -c "..." — URLs with & characters will break the shell. Instead, write the script to a file first (via "files"), then run python3 script.py as a command.
-                              • For PDF conversion: prefer textutil (built-in macOS) or write a .py file using weasyprint/reportlab. Do NOT assume wkhtmltopdf or pandoc are installed — check with "which" first.
-                              • Escape all special shell characters in commands. When in doubt, use single-quoted strings.
-                            - Commands are sandboxed to safe operations (file ops, downloads, build tools)
-
-                            FILES — you can create/overwrite files:
-                            - "path" should be relative to the project root (e.g., "src/pages/index.tsx")
-                            - "content" must be the COMPLETE file content, ready to write to disk
-                            - Write production-ready code, not pseudocode or placeholders
-                            - Include ALL necessary imports, exports, and boilerplate
-                            - Parent directories are auto-created
-
-                            If this step only involves analysis with no output, return: {"commands": [], "files": [], "summary": "your analysis here"}
-                            """
-                        }
-
-                        if let correction = verificationCorrection {
-                            enrichedPrompt += "\n\nCORRECTION NEEDED: " + correction
-                        }
-
-                        observer?.pipelineDidSendAPIRequest(provider: currentProvider, model: effectiveModel, promptTokens: 0, taskID: taskID)
-                        let stepCallStart = Date()
-                        let result = try await APIProviderExecutor.execute(
-                            provider: currentProvider,
-                            prompt: enrichedPrompt,
-                            model: step.model.isEmpty ? nil : step.model,
-                            apiKey: currentAPIKey,
-                            outputPath: "",
-                            outputFormat: .plain,
-                            label: "step-\(step.stepNumber)-\(tid.uuidString.prefix(8))"
+                    // -- Verification gate --
+                    if let verifier = stepVerifier {
+                        let vResult = await verifier.verify(
+                            stepInstruction: step.instruction,
+                            stepOutput: step.output,
+                            artifactPaths: step.artifactPaths,
+                            commandResults: stepResult.commandResults
                         )
-                        let stepCallDurationMs = Int(Date().timeIntervalSince(stepCallStart) * 1000)
+                        let emoji: String
+                        switch vResult.verdict {
+                        case .pass: emoji = "✅"
+                        case .warn: emoji = "⚠️"
+                        case .fail: emoji = "❌"
+                        }
+                        let issuesSummary = vResult.issues.isEmpty ? "" : ": " + vResult.issues.joined(separator: "; ")
+                        postMessage(content: "\(emoji) Verified by \(vResult.verifierModel) — \(vResult.verdict.rawValue)\(issuesSummary)", type: .verification, provider: .ollama, model: vResult.verifierModel, stepNumber: step.stepNumber)
 
-                        if result.exitCode == 0 {
-                            // g. Success
-                            step.status = .completed
-                            step.completedAt = Date()
-                            step.inputTokens = result.usage.inputTokens
-                            step.outputTokens = result.usage.outputTokens
-                            step.totalTokens = result.usage.totalTokens
+                        switch vResult.verdict {
+                        case .pass:
+                            postMessage(content: "Step \(step.stepNumber) completed: \(step.title)", type: .status, provider: currentProvider, model: effectiveModel, stepNumber: step.stepNumber)
+                            modelRouter?.recordOutcome(stepProvider: currentProvider, stepModel: effectiveModel, taskType: "general", succeeded: true)
+                            succeeded = true
 
-                            // Process structured output: write files + run commands
-                            let stepResult = processStepOutput(from: result.output, projectFolder: projectFolder)
+                        case .warn:
+                            step.errorMessage = "Verification warning: " + vResult.issues.joined(separator: "; ")
+                            postMessage(content: "Step \(step.stepNumber) completed (with warnings): \(step.title)", type: .status, provider: currentProvider, model: effectiveModel, stepNumber: step.stepNumber)
+                            modelRouter?.recordOutcome(stepProvider: currentProvider, stepModel: effectiveModel, taskType: "general", succeeded: true)
+                            succeeded = true
 
-                            if !stepResult.isEmpty {
-                                // Store artifact paths
-                                step.artifactPaths = stepResult.writtenFiles
+                        case .fail:
+                            // No retry loop in smart path — executor already retried internally
+                            step.status = .failed
+                            step.completedAt = nil
+                            step.errorMessage = "Verification failed: " + vResult.issues.joined(separator: "; ")
+                            try? modelContext.save()
+                            modelRouter?.recordOutcome(stepProvider: currentProvider, stepModel: effectiveModel, taskType: "general", succeeded: false)
+                        }
+                    } else {
+                        // No verifier — mark succeeded
+                        postMessage(content: "Step \(step.stepNumber) completed: \(step.title)", type: .status, provider: currentProvider, model: effectiveModel, stepNumber: step.stepNumber)
+                        modelRouter?.recordOutcome(stepProvider: currentProvider, stepModel: effectiveModel, taskType: "general", succeeded: true)
+                        succeeded = true
+                    }
+                } catch {
+                    step.status = .failed
+                    step.completedAt = Date()
+                    step.errorMessage = error.localizedDescription
+                    try? modelContext.save()
+                    circuitBreaker.recordFailure()
+                    observer?.pipelineDidFailStep(step.title, index: step.stepNumber - 1, error: error.localizedDescription, attempt: step.attemptCount, maxAttempts: maxRetries, taskID: taskID)
+                    postMessage(content: "Step \(step.stepNumber) failed: \(error.localizedDescription)", type: .error)
+                }
+            } else {
+                // Legacy provider loop
+                providerLoop: for (providerIndex, entry) in availableProviders.enumerated() {
+                    let currentProvider = entry.provider
+                    let currentAPIKey = entry.apiKey
+                    // Each provider gets up to maxRetries attempts
+                    var providerAttempts = 0
 
-                                // Check if any commands failed
-                                let failedCommands = stepResult.commandResults.filter { !$0.succeeded }
-                                if !failedCommands.isEmpty {
-                                    step.status = .failed
-                                    step.completedAt = nil
-                                    let failedNames = failedCommands.map { "`\($0.command)`" }.joined(separator: ", ")
-                                    step.errorMessage = "\(failedCommands.count) command(s) failed: \(failedNames)"
-                                    logger.warning("Step \(step.stepNumber) downgraded to failed: \(failedCommands.count) command(s) failed")
-                                }
+                    while providerAttempts < maxRetries {
+                        providerAttempts += 1
+                        step.attemptCount += 1
+                        try? modelContext.save()
 
-                                // Build human-readable output summary
-                                var outputParts: [String] = []
+                        do {
+                            let effectiveModel = step.model.isEmpty ? currentProvider.defaultModel : step.model
 
-                                if !stepResult.summary.isEmpty {
-                                    outputParts.append(stepResult.summary)
-                                }
-
-                                if !stepResult.commandResults.isEmpty {
-                                    let cmdLines = stepResult.commandResults.map { cmd in
-                                        let status = cmd.succeeded ? "✓" : "✗"
-                                        let preview = cmd.output.isEmpty ? "" : "\n    \(String(cmd.output.prefix(200)))"
-                                        return "  \(status) `\(cmd.command)`\(preview)"
-                                    }
-                                    outputParts.append("Commands:\n" + cmdLines.joined(separator: "\n"))
-                                }
-
-                                if !stepResult.writtenFiles.isEmpty {
-                                    let fileLines = stepResult.writtenFiles.map { path in
-                                        let url = URL(fileURLWithPath: path)
-                                        return "  • \(url.lastPathComponent)"
-                                    }
-                                    outputParts.append("Files created (\(stepResult.writtenFiles.count)):\n" + fileLines.joined(separator: "\n"))
-                                    postMessage(content: "Created \(stepResult.writtenFiles.count) file(s) in project", type: .status)
-                                }
-
-                                step.output = outputParts.joined(separator: "\n\n")
-                            } else {
-                                // No structured output parsed — store raw output as before
-                                step.output = result.output
+                            // Build enriched prompt with optional correction context
+                            var enrichedPrompt = enrichedPromptBase
+                            if let correction = verificationCorrection {
+                                enrichedPrompt += "\n\nCORRECTION NEEDED: " + correction
                             }
 
-                            let costCents = TokenCost.estimateCents(
+                            observer?.pipelineDidSendAPIRequest(provider: currentProvider, model: effectiveModel, promptTokens: 0, taskID: taskID)
+                            let stepCallStart = Date()
+                            let result = try await APIProviderExecutor.execute(
                                 provider: currentProvider,
-                                model: step.model.isEmpty ? currentProvider.defaultModel : step.model,
-                                inputTokens: result.usage.inputTokens,
-                                outputTokens: result.usage.outputTokens
+                                prompt: enrichedPrompt,
+                                model: step.model.isEmpty ? nil : step.model,
+                                apiKey: currentAPIKey,
+                                outputPath: "",
+                                outputFormat: .plain,
+                                label: "step-\(step.stepNumber)-\(tid.uuidString.prefix(8))"
                             )
-                            step.estimatedCostCents = costCents
-                            try? modelContext.save()
+                            let stepCallDurationMs = Int(Date().timeIntervalSince(stepCallStart) * 1000)
 
-                            circuitBreaker.recordSuccess()
-                            costGuard.recordCost(taskID: taskID, cents: costCents)
-                            recordTokenUsage(provider: currentProvider, usage: result.usage, label: "step-\(step.stepNumber)")
+                            if result.exitCode == 0 {
+                                // g. Success
+                                step.status = .completed
+                                step.completedAt = Date()
+                                step.inputTokens = result.usage.inputTokens
+                                step.outputTokens = result.usage.outputTokens
+                                step.totalTokens = result.usage.totalTokens
 
-                            observer?.pipelineDidReceiveAPIResponse(provider: currentProvider, model: effectiveModel, responseTokens: result.usage.outputTokens, costCents: Double(costCents), durationMs: stepCallDurationMs, truncatedOutput: String(result.output.prefix(500)), taskID: taskID)
+                                // Process structured output: write files + run commands
+                                let stepResult = processStepOutput(from: result.output, projectFolder: projectFolder)
 
-                            // Dev-level message with API call details
-                            let devContent = "\(currentProvider.label) [\(effectiveModel)] — \(result.usage.inputTokens) in / \(result.usage.outputTokens) out, \(stepCallDurationMs)ms, $\(String(format: "%.4f", Double(costCents) / 100))\n\(String(result.output.prefix(200)))"
-                            postMessage(content: devContent, type: .status, provider: currentProvider, model: effectiveModel, stepNumber: step.stepNumber, isDev: true)
+                                if !stepResult.isEmpty {
+                                    // Store artifact paths
+                                    step.artifactPaths = stepResult.writtenFiles
 
-                            observer?.pipelineDidCompleteStep(step.title, index: step.stepNumber - 1, output: String(step.output.prefix(1000)), taskID: taskID)
-                            observer?.pipelineDidRecordCost(taskCents: Double(costGuard.taskCosts[taskID] ?? 0), dailyCents: Double(costGuard.dailyCosts), taskID: taskID)
+                                    // Check if any commands failed
+                                    let failedCommands = stepResult.commandResults.filter { !$0.succeeded }
+                                    if !failedCommands.isEmpty {
+                                        step.status = .failed
+                                        step.completedAt = nil
+                                        let failedNames = failedCommands.map { "`\($0.command)`" }.joined(separator: ", ")
+                                        step.errorMessage = "\(failedCommands.count) command(s) failed: \(failedNames)"
+                                        logger.warning("Step \(step.stepNumber) downgraded to failed: \(failedCommands.count) command(s) failed")
+                                    }
 
-                            // -- Verification gate --
-                            if let verifier = stepVerifier {
-                                let vResult = await verifier.verify(
-                                    stepInstruction: step.instruction,
-                                    stepOutput: step.output,
-                                    artifactPaths: step.artifactPaths,
-                                    commandResults: stepResult.commandResults
-                                )
-                                let emoji: String
-                                switch vResult.verdict {
-                                case .pass: emoji = "✅"
-                                case .warn: emoji = "⚠️"
-                                case .fail: emoji = "❌"
+                                    // Build human-readable output summary
+                                    var outputParts: [String] = []
+
+                                    if !stepResult.summary.isEmpty {
+                                        outputParts.append(stepResult.summary)
+                                    }
+
+                                    if !stepResult.commandResults.isEmpty {
+                                        let cmdLines = stepResult.commandResults.map { cmd in
+                                            let status = cmd.succeeded ? "✓" : "✗"
+                                            let preview = cmd.output.isEmpty ? "" : "\n    \(String(cmd.output.prefix(200)))"
+                                            return "  \(status) `\(cmd.command)`\(preview)"
+                                        }
+                                        outputParts.append("Commands:\n" + cmdLines.joined(separator: "\n"))
+                                    }
+
+                                    if !stepResult.writtenFiles.isEmpty {
+                                        let fileLines = stepResult.writtenFiles.map { path in
+                                            let url = URL(fileURLWithPath: path)
+                                            return "  • \(url.lastPathComponent)"
+                                        }
+                                        outputParts.append("Files created (\(stepResult.writtenFiles.count)):\n" + fileLines.joined(separator: "\n"))
+                                        postMessage(content: "Created \(stepResult.writtenFiles.count) file(s) in project", type: .status)
+                                    }
+
+                                    step.output = outputParts.joined(separator: "\n\n")
+                                } else {
+                                    // No structured output parsed — store raw output as before
+                                    step.output = result.output
                                 }
-                                let issuesSummary = vResult.issues.isEmpty ? "" : ": " + vResult.issues.joined(separator: "; ")
-                                postMessage(content: "\(emoji) Verified by \(vResult.verifierModel) — \(vResult.verdict.rawValue)\(issuesSummary)", type: .verification, provider: .ollama, model: vResult.verifierModel, stepNumber: step.stepNumber)
 
-                                switch vResult.verdict {
-                                case .pass:
+                                let costCents = TokenCost.estimateCents(
+                                    provider: currentProvider,
+                                    model: step.model.isEmpty ? currentProvider.defaultModel : step.model,
+                                    inputTokens: result.usage.inputTokens,
+                                    outputTokens: result.usage.outputTokens
+                                )
+                                step.estimatedCostCents = costCents
+                                try? modelContext.save()
+
+                                circuitBreaker.recordSuccess()
+                                costGuard.recordCost(taskID: taskID, cents: costCents)
+                                recordTokenUsage(provider: currentProvider, usage: result.usage, label: "step-\(step.stepNumber)")
+
+                                observer?.pipelineDidReceiveAPIResponse(provider: currentProvider, model: effectiveModel, responseTokens: result.usage.outputTokens, costCents: Double(costCents), durationMs: stepCallDurationMs, truncatedOutput: String(result.output.prefix(500)), taskID: taskID)
+
+                                // Dev-level message with API call details
+                                let devContent = "\(currentProvider.label) [\(effectiveModel)] — \(result.usage.inputTokens) in / \(result.usage.outputTokens) out, \(stepCallDurationMs)ms, $\(String(format: "%.4f", Double(costCents) / 100))\n\(String(result.output.prefix(200)))"
+                                postMessage(content: devContent, type: .status, provider: currentProvider, model: effectiveModel, stepNumber: step.stepNumber, isDev: true)
+
+                                observer?.pipelineDidCompleteStep(step.title, index: step.stepNumber - 1, output: String(step.output.prefix(1000)), taskID: taskID)
+                                observer?.pipelineDidRecordCost(taskCents: Double(costGuard.taskCosts[taskID] ?? 0), dailyCents: Double(costGuard.dailyCosts), taskID: taskID)
+
+                                // -- Verification gate --
+                                if let verifier = stepVerifier {
+                                    let vResult = await verifier.verify(
+                                        stepInstruction: step.instruction,
+                                        stepOutput: step.output,
+                                        artifactPaths: step.artifactPaths,
+                                        commandResults: stepResult.commandResults
+                                    )
+                                    let emoji: String
+                                    switch vResult.verdict {
+                                    case .pass: emoji = "✅"
+                                    case .warn: emoji = "⚠️"
+                                    case .fail: emoji = "❌"
+                                    }
+                                    let issuesSummary = vResult.issues.isEmpty ? "" : ": " + vResult.issues.joined(separator: "; ")
+                                    postMessage(content: "\(emoji) Verified by \(vResult.verifierModel) — \(vResult.verdict.rawValue)\(issuesSummary)", type: .verification, provider: .ollama, model: vResult.verifierModel, stepNumber: step.stepNumber)
+
+                                    switch vResult.verdict {
+                                    case .pass:
+                                        postMessage(content: "Step \(step.stepNumber) completed: \(step.title)", type: .status, provider: currentProvider, model: effectiveModel, stepNumber: step.stepNumber)
+                                        modelRouter?.recordOutcome(stepProvider: currentProvider, stepModel: effectiveModel, taskType: "general", succeeded: true)
+                                        succeeded = true
+                                        break providerLoop
+
+                                    case .warn:
+                                        step.errorMessage = "Verification warning: " + vResult.issues.joined(separator: "; ")
+                                        postMessage(content: "Step \(step.stepNumber) completed (with warnings): \(step.title)", type: .status, provider: currentProvider, model: effectiveModel, stepNumber: step.stepNumber)
+                                        modelRouter?.recordOutcome(stepProvider: currentProvider, stepModel: effectiveModel, taskType: "general", succeeded: true)
+                                        succeeded = true
+                                        break providerLoop
+
+                                    case .fail:
+                                        if providerAttempts < maxRetries {
+                                            // Retry with correction context
+                                            verificationCorrection = "Verification FAILED. Issues: " + vResult.issues.joined(separator: "; ") + ". Please fix these issues and regenerate the output."
+                                            step.status = .running
+                                            step.completedAt = nil
+                                            logger.info("Step \(step.stepNumber) verification failed — retrying (attempt \(providerAttempts)/\(maxRetries))")
+                                            postMessage(content: "Verification failed — retrying step \(step.stepNumber) with corrections...", type: .status)
+                                            continue // retry inner while loop
+                                        } else {
+                                            // Retries exhausted
+                                            step.status = .failed
+                                            step.completedAt = nil
+                                            step.errorMessage = "Verification failed after \(maxRetries) attempts: " + vResult.issues.joined(separator: "; ")
+                                            try? modelContext.save()
+                                            modelRouter?.recordOutcome(stepProvider: currentProvider, stepModel: effectiveModel, taskType: "general", succeeded: false)
+                                            break providerLoop
+                                        }
+                                    }
+                                } else {
+                                    // No verifier — original behavior
                                     postMessage(content: "Step \(step.stepNumber) completed: \(step.title)", type: .status, provider: currentProvider, model: effectiveModel, stepNumber: step.stepNumber)
                                     modelRouter?.recordOutcome(stepProvider: currentProvider, stepModel: effectiveModel, taskType: "general", succeeded: true)
                                     succeeded = true
                                     break providerLoop
-
-                                case .warn:
-                                    step.errorMessage = "Verification warning: " + vResult.issues.joined(separator: "; ")
-                                    postMessage(content: "Step \(step.stepNumber) completed (with warnings): \(step.title)", type: .status, provider: currentProvider, model: effectiveModel, stepNumber: step.stepNumber)
-                                    modelRouter?.recordOutcome(stepProvider: currentProvider, stepModel: effectiveModel, taskType: "general", succeeded: true)
-                                    succeeded = true
-                                    break providerLoop
-
-                                case .fail:
-                                    if providerAttempts < maxRetries {
-                                        // Retry with correction context
-                                        verificationCorrection = "Verification FAILED. Issues: " + vResult.issues.joined(separator: "; ") + ". Please fix these issues and regenerate the output."
-                                        step.status = .running
-                                        step.completedAt = nil
-                                        logger.info("Step \(step.stepNumber) verification failed — retrying (attempt \(providerAttempts)/\(maxRetries))")
-                                        postMessage(content: "Verification failed — retrying step \(step.stepNumber) with corrections...", type: .status)
-                                        continue // retry inner while loop
-                                    } else {
-                                        // Retries exhausted
-                                        step.status = .failed
-                                        step.completedAt = nil
-                                        step.errorMessage = "Verification failed after \(maxRetries) attempts: " + vResult.issues.joined(separator: "; ")
-                                        try? modelContext.save()
-                                        modelRouter?.recordOutcome(stepProvider: currentProvider, stepModel: effectiveModel, taskType: "general", succeeded: false)
-                                        break providerLoop
-                                    }
                                 }
                             } else {
-                                // No verifier — original behavior
-                                postMessage(content: "Step \(step.stepNumber) completed: \(step.title)", type: .status, provider: currentProvider, model: effectiveModel, stepNumber: step.stepNumber)
-                                modelRouter?.recordOutcome(stepProvider: currentProvider, stepModel: effectiveModel, taskType: "general", succeeded: true)
-                                succeeded = true
-                                break providerLoop
+                                // Non-zero exit — check if it's a quota/rate-limit error that should trigger fallback
+                                let errorText = result.output.lowercased()
+                                let isQuotaOrRateLimit = errorText.contains("quota") ||
+                                    errorText.contains("rate") ||
+                                    errorText.contains("limit") ||
+                                    errorText.contains("429") ||
+                                    errorText.contains("exceeded") ||
+                                    errorText.contains("billing")
+
+                                step.errorMessage = result.output
+                                circuitBreaker.recordFailure()
+                                observer?.pipelineDidReceiveAPIResponse(provider: currentProvider, model: effectiveModel, responseTokens: result.usage.outputTokens, costCents: 0, durationMs: stepCallDurationMs, truncatedOutput: String(result.output.prefix(500)), taskID: taskID)
+                                observer?.pipelineDidFailStep(step.title, index: step.stepNumber - 1, error: result.output, attempt: step.attemptCount, maxAttempts: maxRetries * availableProviders.count, taskID: taskID)
+
+                                // If quota/rate-limit error, immediately fall over to next provider
+                                if isQuotaOrRateLimit && providerIndex + 1 < availableProviders.count {
+                                    let nextProvider = availableProviders[providerIndex + 1].provider
+                                    logger.info("Provider \(currentProvider.label) hit rate limit/quota — falling over to \(nextProvider.label)")
+                                    postMessage(content: "\(currentProvider.label) unavailable (quota/rate limit) — trying \(nextProvider.label)...", type: .status)
+                                    continue providerLoop
+                                }
                             }
-                        } else {
-                            // Non-zero exit — check if it's a quota/rate-limit error that should trigger fallback
-                            let errorText = result.output.lowercased()
+                        } catch {
+                            let errorText = error.localizedDescription.lowercased()
                             let isQuotaOrRateLimit = errorText.contains("quota") ||
                                 errorText.contains("rate") ||
                                 errorText.contains("limit") ||
                                 errorText.contains("429") ||
                                 errorText.contains("exceeded") ||
-                                errorText.contains("billing")
+                                errorText.contains("billing") ||
+                                errorText.contains("http 429") ||
+                                errorText.contains("http 503")
 
-                            step.errorMessage = result.output
+                            step.errorMessage = error.localizedDescription
                             circuitBreaker.recordFailure()
-                            observer?.pipelineDidReceiveAPIResponse(provider: currentProvider, model: effectiveModel, responseTokens: result.usage.outputTokens, costCents: 0, durationMs: stepCallDurationMs, truncatedOutput: String(result.output.prefix(500)), taskID: taskID)
-                            observer?.pipelineDidFailStep(step.title, index: step.stepNumber - 1, error: result.output, attempt: step.attemptCount, maxAttempts: maxRetries * availableProviders.count, taskID: taskID)
+                            observer?.pipelineDidFailStep(step.title, index: step.stepNumber - 1, error: error.localizedDescription, attempt: step.attemptCount, maxAttempts: maxRetries * availableProviders.count, taskID: taskID)
+                            logger.warning("Step \(step.stepNumber) attempt \(step.attemptCount) failed with \(currentProvider.label): \(error.localizedDescription)")
 
-                            // If quota/rate-limit error, immediately fall over to next provider
+                            // Fall over to next provider on quota/rate-limit errors
                             if isQuotaOrRateLimit && providerIndex + 1 < availableProviders.count {
                                 let nextProvider = availableProviders[providerIndex + 1].provider
-                                logger.info("Provider \(currentProvider.label) hit rate limit/quota — falling over to \(nextProvider.label)")
-                                postMessage(content: "\(currentProvider.label) unavailable (quota/rate limit) — trying \(nextProvider.label)...", type: .status)
+                                logger.info("Provider \(currentProvider.label) threw rate limit/quota error — falling over to \(nextProvider.label)")
+                                postMessage(content: "\(currentProvider.label) unavailable — trying \(nextProvider.label)...", type: .status)
                                 continue providerLoop
                             }
                         }
-                    } catch {
-                        let errorText = error.localizedDescription.lowercased()
-                        let isQuotaOrRateLimit = errorText.contains("quota") ||
-                            errorText.contains("rate") ||
-                            errorText.contains("limit") ||
-                            errorText.contains("429") ||
-                            errorText.contains("exceeded") ||
-                            errorText.contains("billing") ||
-                            errorText.contains("http 429") ||
-                            errorText.contains("http 503")
 
-                        step.errorMessage = error.localizedDescription
-                        circuitBreaker.recordFailure()
-                        observer?.pipelineDidFailStep(step.title, index: step.stepNumber - 1, error: error.localizedDescription, attempt: step.attemptCount, maxAttempts: maxRetries * availableProviders.count, taskID: taskID)
-                        logger.warning("Step \(step.stepNumber) attempt \(step.attemptCount) failed with \(currentProvider.label): \(error.localizedDescription)")
-
-                        // Fall over to next provider on quota/rate-limit errors
-                        if isQuotaOrRateLimit && providerIndex + 1 < availableProviders.count {
-                            let nextProvider = availableProviders[providerIndex + 1].provider
-                            logger.info("Provider \(currentProvider.label) threw rate limit/quota error — falling over to \(nextProvider.label)")
-                            postMessage(content: "\(currentProvider.label) unavailable — trying \(nextProvider.label)...", type: .status)
-                            continue providerLoop
+                        // h. Retry same provider with exponential backoff if attempts remain
+                        if providerAttempts < maxRetries {
+                            let backoffSeconds = UInt64(pow(2.0, Double(providerAttempts - 1)))
+                            try? await Task.sleep(nanoseconds: backoffSeconds * 1_000_000_000)
                         }
-                    }
-
-                    // h. Retry same provider with exponential backoff if attempts remain
-                    if providerAttempts < maxRetries {
-                        let backoffSeconds = UInt64(pow(2.0, Double(providerAttempts - 1)))
-                        try? await Task.sleep(nanoseconds: backoffSeconds * 1_000_000_000)
                     }
                 }
             }
