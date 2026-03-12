@@ -59,7 +59,7 @@ enum APIProviderExecutor {
                 let parsed = try await callGrok(apiKey: apiKey, model: effectiveModel, prompt: prompt)
                 output = parsed.content
                 responseUsage = parsed.usage
-            case .ollama:
+            case .ollama, .bitnet:
                 let parsed = try await callOllama(model: effectiveModel, prompt: prompt)
                 output = parsed.content
                 responseUsage = parsed.usage

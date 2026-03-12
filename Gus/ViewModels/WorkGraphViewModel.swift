@@ -157,7 +157,7 @@ final class WorkGraphViewModel {
         case .openai: openaiAPIKey.isEmpty ? nil : openaiAPIKey
         case .gemini: geminiAPIKey.isEmpty ? nil : geminiAPIKey
         case .grok: grokAPIKey.isEmpty ? nil : grokAPIKey
-        case .ollama, .claudeCode: nil
+        case .ollama, .claudeCode, .bitnet: nil
         }
 
         // Reset form

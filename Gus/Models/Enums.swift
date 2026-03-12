@@ -545,6 +545,7 @@ enum LLMProvider: String, Codable, CaseIterable, Sendable {
     case claude = "claude"
     case claudeCode = "claude-code"
     case ollama = "ollama"
+    case bitnet = "bitnet"
     case openai = "openai"
     case gemini = "gemini"
     case grok = "grok"
@@ -554,6 +555,7 @@ enum LLMProvider: String, Codable, CaseIterable, Sendable {
         case .claude: "Claude (Anthropic)"
         case .claudeCode: "Claude Code (CLI)"
         case .ollama: "Ollama (Local)"
+        case .bitnet: "BitNet"
         case .openai: "OpenAI"
         case .gemini: "Gemini (Google)"
         case .grok: "Grok (xAI)"
@@ -564,16 +566,18 @@ enum LLMProvider: String, Codable, CaseIterable, Sendable {
         switch self {
         case .claude, .claudeCode: "sparkle"
         case .ollama: "desktopcomputer"
+        case .bitnet: "cpu"
         case .openai: "brain.head.profile"
         case .gemini: "diamond"
         case .grok: "bolt"
         }
     }
 
-    var logoImageName: String {
+    var logoImageName: String? {
         switch self {
         case .claude, .claudeCode: "logo-claude"
         case .ollama: "logo-ollama"
+        case .bitnet: nil
         case .openai: "logo-openai"
         case .gemini: "logo-gemini"
         case .grok: "logo-grok"
@@ -584,6 +588,7 @@ enum LLMProvider: String, Codable, CaseIterable, Sendable {
         switch self {
         case .claude, .claudeCode: "#D97757"
         case .ollama: "#808080"
+        case .bitnet: "#0078D4"
         case .openai: "#10A37F"
         case .gemini: "#4285F4"
         case .grok: "#999999"
@@ -594,7 +599,7 @@ enum LLMProvider: String, Codable, CaseIterable, Sendable {
     var requiresAPIKey: Bool {
         switch self {
         case .claude, .openai, .gemini, .grok: true
-        case .claudeCode, .ollama: false
+        case .claudeCode, .ollama, .bitnet: false
         }
     }
 
@@ -613,6 +618,7 @@ enum LLMProvider: String, Codable, CaseIterable, Sendable {
         case .claude: "claude-sonnet-4-20250514"
         case .claudeCode: ""
         case .ollama: "llama3"
+        case .bitnet: "bitnet-b1.58-2b-4t"
         case .openai: "gpt-4o"
         case .gemini: "gemini-2.5-flash"
         case .grok: "grok-3"
@@ -640,7 +646,7 @@ enum LLMProvider: String, Codable, CaseIterable, Sendable {
         case .openai: .openaiAPIKey
         case .gemini: .geminiAPIKey
         case .grok: .grokAPIKey
-        case .claudeCode, .ollama: nil
+        case .claudeCode, .ollama, .bitnet: nil
         }
     }
 

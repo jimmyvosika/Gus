@@ -63,7 +63,7 @@ struct ChatMessageView: View {
 
     @ViewBuilder
     private var providerIcon: some View {
-        if let provider = message.provider, let img = NSImage(named: provider.logoImageName) {
+        if let provider = message.provider, let logoName = provider.logoImageName, let img = NSImage(named: logoName) {
             Image(nsImage: img)
                 .resizable()
                 .aspectRatio(contentMode: .fit)

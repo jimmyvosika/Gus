@@ -77,7 +77,7 @@ enum TokenCost {
             // Claude Sonnet: $3.00/1M input, $15.00/1M output
             inputCostPerMillion = 3.00
             outputCostPerMillion = 15.0
-        case .claudeCode, .ollama:
+        case .claudeCode, .ollama, .bitnet:
             return 0
         }
 
