@@ -11,6 +11,7 @@ struct DashboardView: View {
     var agentScheduler: AgentScheduler?
     var dashboardVM: DashboardViewModel?
     var calendarService: CalendarService?
+    var healthTracker: ProviderHealthTracker?
 
     @State private var showingEditor = false
     @State private var batchCollapsed = false
@@ -29,6 +30,12 @@ struct DashboardView: View {
                         events: cal.todayEvents,
                         freeHours: cal.freeHoursToday()
                     )
+                }
+
+                // Model Router health card
+                if let ht = healthTracker {
+                    ModelRouterDashboardCard(healthTracker: ht, modelContext: modelContext)
+                        .padding(.horizontal, 16)
                 }
 
                 // Triage section
@@ -157,7 +164,7 @@ struct DashboardView: View {
 
     private func openAgentChat(taskID: UUID) {
         NotificationCenter.default.post(
-            name: .openAgentChat,
+            name: .openTaskChat,
             object: nil,
             userInfo: ["taskID": taskID]
         )

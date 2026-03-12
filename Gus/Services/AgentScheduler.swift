@@ -16,6 +16,9 @@ final class AgentScheduler: @unchecked Sendable {
     var idleDetectionService: IdleDetectionService?
     var calendarService: CalendarService?
     var ollamaService: OllamaService?
+    var healthTracker: ProviderHealthTracker?
+    var qualityGate: QualityGate?
+    var learningService: ModelLearningService?
     private(set) var powerScheduler = PowerScheduler()
     private(set) var activePipelines: [UUID: AgentPipeline] = [:]
     private let logger = Logger(subsystem: "com.gus", category: "AgentScheduler")
@@ -1288,6 +1291,9 @@ final class AgentScheduler: @unchecked Sendable {
         pipeline.whatsAppService = whatsAppService
         if let ollama = ollamaService {
             pipeline.modelRouter = ModelRouter(ollamaService: ollama)
+            pipeline.modelRouter?.healthTracker = healthTracker
+            pipeline.modelRouter?.qualityGate = qualityGate
+            pipeline.modelRouter?.learningService = learningService
         }
         // Always create verifier — structural checks work without Ollama
         pipeline.stepVerifier = StepVerifier(ollamaService: ollamaService)
@@ -1314,6 +1320,9 @@ final class AgentScheduler: @unchecked Sendable {
         pipeline.whatsAppService = whatsAppService
         if let ollama = ollamaService {
             pipeline.modelRouter = ModelRouter(ollamaService: ollama)
+            pipeline.modelRouter?.healthTracker = healthTracker
+            pipeline.modelRouter?.qualityGate = qualityGate
+            pipeline.modelRouter?.learningService = learningService
         }
         // Always create verifier — structural checks work without Ollama
         pipeline.stepVerifier = StepVerifier(ollamaService: ollamaService)

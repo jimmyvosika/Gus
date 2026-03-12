@@ -6,6 +6,7 @@ struct MainWindowView: View {
     let menuBarVM: MenuBarViewModel
     var browserAutomationService: BrowserAutomationService?
     var simulatorAutomationService: SimulatorAutomationService?
+    var healthTracker: ProviderHealthTracker?
     @State private var selectedTab: String = "dashboard"
     @State private var pendingAgentTaskID: UUID?
 
@@ -26,7 +27,8 @@ struct MainWindowView: View {
                     calendarService: menuBarVM.calendarService,
                     agentScheduler: menuBarVM.agentScheduler
                 ),
-                calendarService: menuBarVM.calendarService
+                calendarService: menuBarVM.calendarService,
+                healthTracker: healthTracker
             )
             .tabItem { Label("Dashboard", systemImage: "square.grid.2x2") }
             .tag("dashboard")

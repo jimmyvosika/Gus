@@ -14,6 +14,7 @@ struct GusApp: App {
     private let simulatorManager = SimulatorManager()
     private var browserAutomationService: BrowserAutomationService?
     private var simulatorAutomationService: SimulatorAutomationService?
+    private let healthTracker = ProviderHealthTracker()
 
     private static let schema = Schema([
         Project.self, ProjectRules.self, Week.self,
@@ -109,6 +110,13 @@ struct GusApp: App {
         let vm = MenuBarViewModel(modelContext: vmContext, workbenchManager: wb, workGraphService: wg)
         _menuBarViewModel = State(initialValue: vm)
 
+        // Smart model routing services (shared across all pipelines)
+        let qualityGate = QualityGate()
+        let learningService = ModelLearningService()
+        vm.agentScheduler.healthTracker = healthTracker
+        vm.agentScheduler.qualityGate = qualityGate
+        vm.agentScheduler.learningService = learningService
+
         // Start the local API server for agent integration
         let server = APIServer(container: container)
         server.workbenchManager = wb
@@ -155,7 +163,8 @@ struct GusApp: App {
                     modelContext: container.mainContext,
                     menuBarVM: vm,
                     browserAutomationService: browserAutomationService,
-                    simulatorAutomationService: simulatorAutomationService
+                    simulatorAutomationService: simulatorAutomationService,
+                    healthTracker: healthTracker
                 )
             }
         }
