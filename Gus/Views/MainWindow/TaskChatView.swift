@@ -5,10 +5,24 @@ import SwiftData
 struct TaskChatView: View {
     @State private var viewModel: TaskChatViewModel
     @Binding var pendingTaskID: UUID?
+    @State private var showCouncil = false
 
-    init(modelContext: ModelContext, pendingTaskID: Binding<UUID?>) {
+    var councilOrchestrator: CouncilOrchestrator?
+    var channelService: ChannelService?
+    var personalityRegistry: PersonalityRegistry?
+
+    init(
+        modelContext: ModelContext,
+        pendingTaskID: Binding<UUID?>,
+        councilOrchestrator: CouncilOrchestrator? = nil,
+        channelService: ChannelService? = nil,
+        personalityRegistry: PersonalityRegistry? = nil
+    ) {
         _viewModel = State(initialValue: TaskChatViewModel(modelContext: modelContext))
         _pendingTaskID = pendingTaskID
+        self.councilOrchestrator = councilOrchestrator
+        self.channelService = channelService
+        self.personalityRegistry = personalityRegistry
     }
 
     var body: some View {
@@ -190,39 +204,88 @@ struct TaskChatView: View {
                     }
                     .toggleStyle(.button)
                     .controlSize(.small)
-                    .padding(.trailing, 12)
+                    .padding(.trailing, councilOrchestrator?.activeSession?.taskID == viewModel.selectedTaskID ? 0 : 12)
+
+                    if councilOrchestrator?.activeSession?.taskID == viewModel.selectedTaskID {
+                        Picker("View", selection: $showCouncil) {
+                            Text("Chat").tag(false)
+                            Text("Council").tag(true)
+                        }
+                        .pickerStyle(.segmented)
+                        .frame(width: 160)
+                        .padding(.trailing, 12)
+                    }
                 }
                 Divider()
 
-                if viewModel.filteredMessages.isEmpty {
-                    emptyTaskState(task)
-                } else {
-                    ScrollViewReader { proxy in
-                        ScrollView {
-                            LazyVStack(spacing: 2) {
-                                ForEach(viewModel.filteredMessages, id: \.id) { message in
-                                    ChatMessageView(message: message) { path in
-                                        viewModel.selectedArtifactPath = path
-                                    }
-                                    .id(message.id)
-                                }
-                            }
-                            .padding(.vertical, 12)
+                // "Run Now" banner for stuck tasks
+                if isTaskStuck(task) {
+                    HStack(spacing: 10) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .foregroundStyle(.orange)
+                        Text(stuckBannerText(task))
+                            .font(.callout)
+                            .foregroundStyle(.primary)
+                        Spacer()
+                        Button("Run Now") {
+                            runStuckTask(task)
                         }
-                        .background(Color(.windowBackgroundColor))
-                        .onChange(of: viewModel.filteredMessages.count) {
-                            if let last = viewModel.filteredMessages.last {
-                                withAnimation(.easeOut(duration: 0.2)) {
-                                    proxy.scrollTo(last.id, anchor: .bottom)
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.small)
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 10)
+                    .background(Color.orange.opacity(0.08))
+                }
+
+                if showCouncil,
+                   let council = councilOrchestrator,
+                   let session = council.activeSession,
+                   session.taskID == viewModel.selectedTaskID,
+                   let channelSvc = channelService,
+                   let registry = personalityRegistry {
+                    CouncilChannelView(viewModel: CouncilChannelViewModel(
+                        channelID: session.channelID,
+                        channelService: channelSvc,
+                        registry: registry
+                    ))
+                } else {
+                    if viewModel.filteredMessages.isEmpty {
+                        emptyTaskState(task)
+                    } else {
+                        ScrollViewReader { proxy in
+                            ScrollView {
+                                LazyVStack(spacing: 2) {
+                                    ForEach(viewModel.filteredMessages, id: \.id) { message in
+                                        ChatMessageView(
+                                            message: message,
+                                            onAnswerQuestion: { msg, answer in
+                                                viewModel.answerQuestion(message: msg, answer: answer)
+                                            },
+                                            onArtifactTap: { path in
+                                                viewModel.selectedArtifactPath = path
+                                            }
+                                        )
+                                        .id(message.id)
+                                    }
+                                }
+                                .padding(.vertical, 12)
+                            }
+                            .background(Color(.windowBackgroundColor))
+                            .onChange(of: viewModel.filteredMessages.count) {
+                                if let last = viewModel.filteredMessages.last {
+                                    withAnimation(.easeOut(duration: 0.2)) {
+                                        proxy.scrollTo(last.id, anchor: .bottom)
+                                    }
                                 }
                             }
                         }
                     }
-                }
 
-                Divider()
-                inputBar
-                statsBar
+                    Divider()
+                    inputBar
+                    statsBar
+                }
             } else {
                 // No task selected
                 VStack(spacing: 16) {
@@ -315,5 +378,41 @@ struct TaskChatView: View {
             .disabled(viewModel.replyText.isEmpty)
         }
         .padding(12)
+    }
+
+    // MARK: - Stuck Task Helpers
+
+    /// A task is "stuck" if it's ready to run but nothing is driving it forward.
+    private func isTaskStuck(_ task: ProjectTask) -> Bool {
+        // Fresh task with intake completed but not running
+        if task.progress == .fresh && task.intakeCompleted {
+            return true
+        }
+        // awaitingHuman but no unanswered questions remain
+        if task.progress == .awaitingHuman {
+            let hasUnanswered = viewModel.messages.contains { $0.messageType == .question && $0.awaitingReply }
+            return !hasUnanswered
+        }
+        return false
+    }
+
+    private func stuckBannerText(_ task: ProjectTask) -> String {
+        if task.progress == .fresh && task.intakeCompleted {
+            return "This task is ready to run."
+        }
+        return "All questions answered — ready to resume."
+    }
+
+    private func runStuckTask(_ task: ProjectTask) {
+        task.progress = .inProgress
+        try? task.modelContext?.save()
+        viewModel.selectedTask = task
+        viewModel.refresh()
+
+        NotificationCenter.default.post(
+            name: .resumeAgentPipelineRequested,
+            object: nil,
+            userInfo: ["taskID": task.id]
+        )
     }
 }

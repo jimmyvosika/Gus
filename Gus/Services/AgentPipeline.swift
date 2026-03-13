@@ -30,6 +30,8 @@ final class AgentPipeline: @unchecked Sendable {
     var intakeEngine: IntakeEngine?
     /// Skip the intake phase (for overnight/scheduled tasks that already have a TaskSpec).
     var skipIntake: Bool = false
+    /// Optional personality — when set, the personality's system prompt is injected into all LLM calls.
+    var activePersonality: AgentPersonality?
 
     // MARK: - Types
 
@@ -445,6 +447,16 @@ final class AgentPipeline: @unchecked Sendable {
             }
             phase = .awaitingHuman
             observer?.pipelineDidChangePhase(.awaitingHuman, taskID: taskID)
+
+            // Sync task progress so UI and sendReply() can detect this state
+            let tid = taskID
+            let taskDesc = FetchDescriptor<ProjectTask>(
+                predicate: #Predicate { $0.id == tid }
+            )
+            if let task = (try? modelContext.fetch(taskDesc))?.first {
+                task.progress = .awaitingHuman
+                try? modelContext.save()
+            }
         }
 
         // 10. Record token usage
@@ -744,7 +756,11 @@ final class AgentPipeline: @unchecked Sendable {
             }()
 
             // Build enriched prompt once (used by smart path; legacy path rebuilds per attempt for correction support)
-            var enrichedPromptBase = "You are an AI code agent executing step \(step.stepNumber) of a multi-step task.\n\n"
+            var enrichedPromptBase = ""
+            if let personality = activePersonality {
+                enrichedPromptBase += personality.systemPrompt + "\n\n"
+            }
+            enrichedPromptBase += "You are an AI code agent executing step \(step.stepNumber) of a multi-step task.\n\n"
             enrichedPromptBase += "=== TASK CONTEXT ===\n\(taskContext)\n\n"
             let previousStepsForBase = steps.filter { $0.stepNumber < step.stepNumber && $0.status == .completed }
             if !previousStepsForBase.isEmpty {

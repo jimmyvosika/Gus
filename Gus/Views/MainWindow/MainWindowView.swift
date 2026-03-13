@@ -28,7 +28,8 @@ struct MainWindowView: View {
                     agentScheduler: menuBarVM.agentScheduler
                 ),
                 calendarService: menuBarVM.calendarService,
-                healthTracker: healthTracker
+                healthTracker: healthTracker,
+                councilOrchestrator: menuBarVM.agentScheduler.councilOrchestrator
             )
             .tabItem { Label("Dashboard", systemImage: "square.grid.2x2") }
             .tag("dashboard")
@@ -72,9 +73,15 @@ struct MainWindowView: View {
             .tabItem { Label("Email", systemImage: "envelope") }
             .tag("email")
 
-            TaskChatView(modelContext: modelContext, pendingTaskID: $pendingAgentTaskID)
-                .tabItem { Label("Task Chat", systemImage: "bubble.left.and.bubble.right") }
-                .tag("taskChat")
+            TaskChatView(
+                modelContext: modelContext,
+                pendingTaskID: $pendingAgentTaskID,
+                councilOrchestrator: menuBarVM.agentScheduler.councilOrchestrator,
+                channelService: menuBarVM.agentScheduler.councilOrchestrator?.channelService,
+                personalityRegistry: menuBarVM.agentScheduler.personalityRegistry
+            )
+            .tabItem { Label("Task Chat", systemImage: "bubble.left.and.bubble.right") }
+            .tag("taskChat")
 
             HistoryView(viewModel: HistoryViewModel(modelContext: modelContext))
                 .tabItem { Label("History", systemImage: "clock") }

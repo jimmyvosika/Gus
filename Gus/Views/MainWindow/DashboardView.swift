@@ -12,6 +12,7 @@ struct DashboardView: View {
     var dashboardVM: DashboardViewModel?
     var calendarService: CalendarService?
     var healthTracker: ProviderHealthTracker?
+    var councilOrchestrator: CouncilOrchestrator?
 
     @State private var showingEditor = false
     @State private var batchCollapsed = false
@@ -36,6 +37,28 @@ struct DashboardView: View {
                 if let ht = healthTracker {
                     ModelRouterDashboardCard(healthTracker: ht, modelContext: modelContext)
                         .padding(.horizontal, 16)
+                }
+
+                // Council decisions needing review
+                if let council = councilOrchestrator {
+                    let unreviewed = council.unreviewedDecisions()
+                    if !unreviewed.isEmpty {
+                        CouncilDecisionCard(
+                            decisions: unreviewed,
+                            onAccept: { decision in
+                                var updated = decision
+                                updated.reviewedAt = Date()
+                                council.persistDecision(updated)
+                            },
+                            onOverride: { decision in
+                                // TODO: Show override sheet
+                            },
+                            onViewDebate: { decision in
+                                // TODO: Navigate to council channel
+                            }
+                        )
+                        .padding(.horizontal, 16)
+                    }
                 }
 
                 // Triage section

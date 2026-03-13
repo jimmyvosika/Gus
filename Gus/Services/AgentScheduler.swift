@@ -20,6 +20,10 @@ final class AgentScheduler: @unchecked Sendable {
     var qualityGate: QualityGate?
     var learningService: ModelLearningService?
     var bitNetService: BitNetService?
+    var sanityChecker: ModelSanityChecker?
+    var councilOrchestrator: CouncilOrchestrator?
+    var personalityRegistry: PersonalityRegistry?
+    var personalityDiscovery: PersonalityDiscovery?
     private(set) var powerScheduler = PowerScheduler()
     private(set) var activePipelines: [UUID: AgentPipeline] = [:]
     private let logger = Logger(subsystem: "com.gus", category: "AgentScheduler")
@@ -1296,10 +1300,20 @@ final class AgentScheduler: @unchecked Sendable {
             pipeline.modelRouter?.qualityGate = qualityGate
             pipeline.modelRouter?.learningService = learningService
             pipeline.modelRouter?.bitNetService = bitNetService
+            pipeline.modelRouter?.sanityChecker = sanityChecker
         }
         pipeline.fallbackExecutor = pipeline.modelRouter?.fallbackExecutor
         // Always create verifier — structural checks work without Ollama
         pipeline.stepVerifier = StepVerifier(ollamaService: ollamaService)
+
+        // Assign personality from most recent council decision for this task
+        if let council = councilOrchestrator, let registry = personalityRegistry {
+            if let decision = council.loadDecisions().last(where: { $0.taskID == taskID }),
+               let personality = registry.personality(id: decision.winningProposal) {
+                pipeline.activePersonality = personality
+            }
+        }
+
         activePipelines[taskID] = pipeline
 
         Task {
@@ -1327,6 +1341,7 @@ final class AgentScheduler: @unchecked Sendable {
             pipeline.modelRouter?.qualityGate = qualityGate
             pipeline.modelRouter?.learningService = learningService
             pipeline.modelRouter?.bitNetService = bitNetService
+            pipeline.modelRouter?.sanityChecker = sanityChecker
         }
         pipeline.fallbackExecutor = pipeline.modelRouter?.fallbackExecutor
         // Always create verifier — structural checks work without Ollama
@@ -1334,6 +1349,46 @@ final class AgentScheduler: @unchecked Sendable {
         activePipelines[taskID] = pipeline
 
         Task {
+            // Run council deliberation if available
+            if let council = councilOrchestrator, let registry = personalityRegistry {
+                // Fetch task description from SwiftData
+                let taskDescription: String
+                let taskContext: String
+                let descriptor = FetchDescriptor<WorkItem>(predicate: #Predicate { $0.id == taskID })
+                if let workItem = try? modelContext.fetch(descriptor).first {
+                    taskDescription = workItem.title
+                    taskContext = "\(workItem.title)\n\n\(workItem.body)"
+                } else {
+                    taskDescription = "Task \(taskID)"
+                    taskContext = taskDescription
+                }
+
+                await council.startSession(
+                    taskID: taskID,
+                    taskDescription: taskDescription,
+                    taskContext: taskContext,
+                    modelContext: modelContext
+                )
+
+                // Assign winning personality to pipeline
+                if let decision = council.loadDecisions().last,
+                   decision.taskID == taskID,
+                   let personality = registry.personality(id: decision.winningProposal) {
+                    pipeline.activePersonality = personality
+                    logger.info("Council assigned personality '\(personality.name)' to task \(taskID)")
+                }
+
+                // Trigger personality discovery if decision was weak
+                if let decision = council.loadDecisions().last,
+                   decision.taskID == taskID,
+                   PersonalityDiscovery.shouldTrigger(decision: decision),
+                   let discovery = personalityDiscovery {
+                    Task.detached { [taskDescription] in
+                        let _ = await discovery.runDiscovery(taskDescription: taskDescription)
+                    }
+                }
+            }
+
             await pipeline.run()
             await MainActor.run {
                 self.activePipelines.removeValue(forKey: taskID)

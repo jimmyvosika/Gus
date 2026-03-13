@@ -87,7 +87,7 @@ final class WorkGraphTests: XCTestCase {
         XCTAssertEqual(TranscriptFormat.allCases.count, 3)
         XCTAssertEqual(TranscriptStatus.allCases.count, 4)
         XCTAssertEqual(WorkItemStatus.allCases.count, 4)
-        XCTAssertEqual(LLMProvider.allCases.count, 6)
+        XCTAssertEqual(LLMProvider.allCases.count, 7)
     }
 
     // MARK: - MeetingTranscript Model Tests

@@ -20,6 +20,9 @@ struct GusApp: App {
     private let bitNetService = BitNetService()
     private var sanityChecker: ModelSanityChecker?
     private let notificationDelegate = NotificationDelegate()
+    private var personalityRegistry: PersonalityRegistry?
+    private var councilOrchestrator: CouncilOrchestrator?
+    private var personalityDiscovery: PersonalityDiscovery?
 
     private static let schema = Schema([
         Project.self, ProjectRules.self, Week.self,
@@ -121,6 +124,18 @@ struct GusApp: App {
         let checker = ModelSanityChecker(ollamaService: vm.ollamaService)
         self.sanityChecker = checker
 
+        // Council system — multi-agent collaboration with personalities
+        let registry = PersonalityRegistry()
+        let channelService = ChannelService()
+        let votingEngine = CouncilVotingEngine()
+        let council = CouncilOrchestrator(registry: registry, channelService: channelService, votingEngine: votingEngine)
+        council.ollamaService = vm.ollamaService
+        let discovery = PersonalityDiscovery(registry: registry)
+        discovery.ollamaService = vm.ollamaService
+        self.personalityRegistry = registry
+        self.councilOrchestrator = council
+        self.personalityDiscovery = discovery
+
         // Smart model routing services (shared across all pipelines)
         let qualityGate = QualityGate()
         let learningService = ModelLearningService()
@@ -129,6 +144,17 @@ struct GusApp: App {
         vm.agentScheduler.learningService = learningService
         vm.agentScheduler.bitNetService = bitNetService
         vm.agentScheduler.sanityChecker = checker
+        vm.agentScheduler.councilOrchestrator = council
+        vm.agentScheduler.personalityRegistry = registry
+        vm.agentScheduler.personalityDiscovery = discovery
+
+        // Wire FallbackChainExecutor so council can use cloud providers (Claude, GPT-4, etc.)
+        let councilRouter = ModelRouter(ollamaService: vm.ollamaService)
+        councilRouter.healthTracker = healthTracker
+        councilRouter.qualityGate = qualityGate
+        councilRouter.learningService = learningService
+        council.fallbackExecutor = councilRouter.fallbackExecutor
+        discovery.fallbackExecutor = councilRouter.fallbackExecutor
 
         // Start the local API server for agent integration
         let server = APIServer(container: container)
@@ -241,7 +267,8 @@ struct GusApp: App {
                 calendarService: menuBarViewModel?.calendarService,
                 ollamaService: menuBarViewModel?.ollamaService,
                 bitNetService: bitNetService,
-                sanityChecker: sanityChecker
+                sanityChecker: sanityChecker,
+                personalityRegistry: personalityRegistry
             )
             .modelContainer(container)
         }

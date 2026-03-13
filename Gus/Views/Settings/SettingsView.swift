@@ -4,6 +4,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
     case general = "General"
     case aiProviders = "AI Providers"
     case localModels = "Local Models"
+    case personalities = "Personalities"
     case whatsApp = "WhatsApp"
     case email = "Email"
     case credentials = "Credentials"
@@ -16,6 +17,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
         case .general: "gear"
         case .aiProviders: "brain.head.profile"
         case .localModels: "desktopcomputer"
+        case .personalities: "person.3"
         case .whatsApp: "message.fill"
         case .email: "envelope.fill"
         case .credentials: "person.badge.key"
@@ -33,6 +35,8 @@ struct SettingsView: View {
     var calendarService: CalendarService?
     var ollamaService: OllamaService?
     var bitNetService: BitNetService?
+    var sanityChecker: ModelSanityChecker?
+    var personalityRegistry: PersonalityRegistry?
 
     private var selectedSection: Binding<SettingsSection> {
         Binding(
@@ -62,16 +66,18 @@ struct SettingsView: View {
                 case .localModels:
                     if let ollamaService {
                         LocalModelsSettingsPane(
-                            viewModel: {
-                                let vm = LocalModelsViewModel(ollamaService: ollamaService)
-                                vm.bitNetService = bitNetService
-                                return vm
-                            }()
+                            viewModel: LocalModelsViewModel(
+                                ollamaService: ollamaService,
+                                bitNetService: bitNetService,
+                                sanityChecker: sanityChecker
+                            )
                         )
                     } else {
                         Text("Local model service unavailable")
                             .foregroundStyle(.secondary)
                     }
+                case .personalities:
+                    PersonalitiesSettingsPane(registry: personalityRegistry)
                 case .whatsApp:
                     WhatsAppSettingsPane(whatsAppService: whatsAppService)
                 case .email:
