@@ -197,6 +197,7 @@ enum TaskProgress: String, Codable, CaseIterable, Sendable {
     case investigating = "investigating"
     case inProgress = "in_progress"
     case awaitingReview = "awaiting_review"
+    case awaitingHuman = "awaiting_human"
     case paused = "paused"
     case done = "done"
 
@@ -206,6 +207,7 @@ enum TaskProgress: String, Codable, CaseIterable, Sendable {
         case .investigating: "Investigating"
         case .inProgress: "In Progress"
         case .awaitingReview: "Awaiting Review"
+        case .awaitingHuman: "Needs Answer"
         case .paused: "Paused"
         case .done: "Done"
         }
@@ -217,6 +219,7 @@ enum TaskProgress: String, Codable, CaseIterable, Sendable {
         case .investigating: "magnifyingglass"
         case .inProgress: "circle.lefthalf.filled"
         case .awaitingReview: "eye"
+        case .awaitingHuman: "questionmark.bubble"
         case .paused: "pause.circle.fill"
         case .done: "checkmark.circle.fill"
         }
@@ -979,6 +982,88 @@ enum TaskScope: String, Codable, CaseIterable, Sendable {
         case .quick: "~5 minutes"
         case .overnight: "~4 hours"
         case .multiDay: "1-7 days"
+        }
+    }
+}
+
+// MARK: - Personality Category
+
+enum PersonalityCategory: String, Codable, CaseIterable, Sendable {
+    case ideation = "ideation"
+    case engineering = "engineering"
+    case research = "research"
+    case strategy = "strategy"
+    case qualityControl = "quality_control"
+
+    var label: String {
+        switch self {
+        case .ideation: "Idea Generation"
+        case .engineering: "Engineering"
+        case .research: "Research"
+        case .strategy: "Business Strategy"
+        case .qualityControl: "Quality Control"
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .ideation: "lightbulb"
+        case .engineering: "wrench.and.screwdriver"
+        case .research: "magnifyingglass"
+        case .strategy: "chart.line.uptrend.xyaxis"
+        case .qualityControl: "checkmark.shield"
+        }
+    }
+}
+
+// MARK: - Channel Message Type
+
+enum ChannelMessageType: String, Codable, Sendable {
+    case proposal = "proposal"
+    case critique = "critique"
+    case question = "question"
+    case answer = "answer"
+    case vote = "vote"
+    case consensus = "consensus"
+    case status = "status"
+    case humanDirective = "human_directive"
+}
+
+// MARK: - Council Phase
+
+enum CouncilPhase: String, Codable, Sendable {
+    case assembling = "assembling"
+    case proposing = "proposing"
+    case debating = "debating"
+    case voting = "voting"
+    case executing = "executing"
+    case delivering = "delivering"
+    case completed = "completed"
+    case failed = "failed"
+
+    var label: String {
+        switch self {
+        case .assembling: "Assembling Team"
+        case .proposing: "Proposals"
+        case .debating: "Debating"
+        case .voting: "Voting"
+        case .executing: "Executing"
+        case .delivering: "Delivering"
+        case .completed: "Completed"
+        case .failed: "Failed"
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .assembling: "person.3"
+        case .proposing: "doc.text"
+        case .debating: "bubble.left.and.bubble.right"
+        case .voting: "hand.thumbsup"
+        case .executing: "gearshape.2"
+        case .delivering: "shippingbox"
+        case .completed: "checkmark.circle"
+        case .failed: "xmark.circle"
         }
     }
 }

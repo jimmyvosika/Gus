@@ -106,4 +106,23 @@ final class EnumsTests: XCTestCase {
         XCTAssertEqual(TaskMessageType.artifact.rawValue, "artifact")
         XCTAssertEqual(TaskMessageType.error.rawValue, "error")
     }
+
+    // MARK: - PersonalityCategory
+    func testPersonalityCategoryRawValues() {
+        XCTAssertEqual(PersonalityCategory.ideation.rawValue, "ideation")
+        XCTAssertEqual(PersonalityCategory.qualityControl.rawValue, "quality_control")
+        XCTAssertEqual(PersonalityCategory.allCases.count, 5)
+    }
+
+    // MARK: - ChannelMessageType
+    func testChannelMessageTypeRawValues() {
+        XCTAssertEqual(ChannelMessageType.humanDirective.rawValue, "human_directive")
+        XCTAssertEqual(ChannelMessageType.proposal.rawValue, "proposal")
+    }
+
+    // MARK: - CouncilPhase
+    func testCouncilPhaseRawValues() {
+        XCTAssertEqual(CouncilPhase.assembling.rawValue, "assembling")
+        XCTAssertEqual(CouncilPhase.completed.label, "Completed")
+    }
 }
