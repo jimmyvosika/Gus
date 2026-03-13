@@ -1349,43 +1349,54 @@ final class AgentScheduler: @unchecked Sendable {
         activePipelines[taskID] = pipeline
 
         Task {
-            // Run council deliberation if available
+            // Run council deliberation for non-trivial tasks
             if let council = councilOrchestrator, let registry = personalityRegistry {
-                // Fetch task description from SwiftData
+                // Fetch task from SwiftData
                 let taskDescription: String
                 let taskContext: String
+                let estimatedMinutes: Int
                 let descriptor = FetchDescriptor<WorkItem>(predicate: #Predicate { $0.id == taskID })
                 if let workItem = try? modelContext.fetch(descriptor).first {
                     taskDescription = workItem.title
                     taskContext = "\(workItem.title)\n\n\(workItem.body)"
+                    estimatedMinutes = workItem.estimatedMinutes
                 } else {
                     taskDescription = "Task \(taskID)"
                     taskContext = taskDescription
+                    estimatedMinutes = 0
                 }
 
-                await council.startSession(
-                    taskID: taskID,
-                    taskDescription: taskDescription,
-                    taskContext: taskContext,
-                    modelContext: modelContext
-                )
+                // Complexity gate: skip council for trivial tasks
+                let isComplex = estimatedMinutes > 15
+                    || taskDescription.count >= 50
+                    || taskContext.contains("\n") && taskContext.count > 200
+                if isComplex {
+                    await council.startSession(
+                        taskID: taskID,
+                        taskDescription: taskDescription,
+                        taskContext: taskContext,
+                        modelContext: modelContext
+                    )
 
-                // Assign winning personality to pipeline
-                if let decision = council.loadDecisions().last,
-                   decision.taskID == taskID,
-                   let personality = registry.personality(id: decision.winningProposal) {
-                    pipeline.activePersonality = personality
-                    logger.info("Council assigned personality '\(personality.name)' to task \(taskID)")
-                }
-
-                // Trigger personality discovery if decision was weak
-                if let decision = council.loadDecisions().last,
-                   decision.taskID == taskID,
-                   PersonalityDiscovery.shouldTrigger(decision: decision),
-                   let discovery = personalityDiscovery {
-                    Task.detached { [taskDescription] in
-                        let _ = await discovery.runDiscovery(taskDescription: taskDescription)
+                    // Assign winning personality to pipeline
+                    if let decision = council.loadDecisions().last,
+                       decision.taskID == taskID,
+                       let personality = registry.personality(id: decision.winningProposal) {
+                        pipeline.activePersonality = personality
+                        logger.info("Council assigned personality '\(personality.name)' to task \(taskID)")
                     }
+
+                    // Trigger personality discovery if decision was weak
+                    if let decision = council.loadDecisions().last,
+                       decision.taskID == taskID,
+                       PersonalityDiscovery.shouldTrigger(decision: decision),
+                       let discovery = personalityDiscovery {
+                        Task.detached { [taskDescription] in
+                            let _ = await discovery.runDiscovery(taskDescription: taskDescription)
+                        }
+                    }
+                } else {
+                    logger.info("Skipping council for trivial task \(taskID) (est: \(estimatedMinutes)min, title: \(taskDescription.count) chars)")
                 }
             }
 

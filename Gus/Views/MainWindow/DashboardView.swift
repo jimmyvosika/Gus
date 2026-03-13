@@ -16,6 +16,8 @@ struct DashboardView: View {
 
     @State private var showingEditor = false
     @State private var batchCollapsed = false
+    @State private var overrideDecision: CouncilDecision?
+    @State private var overrideText: String = ""
     @Environment(\.openWindow) private var openWindow
 
     private let cardColumns = [
@@ -51,10 +53,16 @@ struct DashboardView: View {
                                 council.persistDecision(updated)
                             },
                             onOverride: { decision in
-                                // TODO: Show override sheet
+                                overrideDecision = decision
+                                overrideText = ""
                             },
                             onViewDebate: { decision in
-                                // TODO: Navigate to council channel
+                                // Navigate to Task Chat → Council tab for this task
+                                NotificationCenter.default.post(
+                                    name: .openTaskChat,
+                                    object: nil,
+                                    userInfo: ["taskID": decision.taskID]
+                                )
                             }
                         )
                         .padding(.horizontal, 16)
@@ -139,6 +147,59 @@ struct DashboardView: View {
         .sheet(isPresented: $showingEditor) {
             ProjectEditorView(viewModel: projectsVM)
         }
+        .sheet(item: $overrideDecision) { decision in
+            councilOverrideSheet(decision: decision)
+        }
+    }
+
+    // MARK: - Council Override Sheet
+
+    private func councilOverrideSheet(decision: CouncilDecision) -> some View {
+        VStack(spacing: 16) {
+            Text("Override Council Decision")
+                .font(.headline)
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Task: \(decision.question)")
+                    .font(.subheadline)
+                    .lineLimit(2)
+                Text("Council chose: \(decision.winningProposal) (\(String(format: "%.1f", decision.finalScore))/10)")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            Text("What should be done instead?")
+                .font(.subheadline)
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+            TextEditor(text: $overrideText)
+                .frame(height: 100)
+                .border(Color.secondary.opacity(0.3))
+                .font(.body)
+
+            HStack {
+                Button("Cancel") {
+                    overrideDecision = nil
+                }
+                .keyboardShortcut(.cancelAction)
+
+                Spacer()
+
+                Button("Submit Override") {
+                    guard !overrideText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+                    var updated = decision
+                    updated.humanOverride = overrideText.trimmingCharacters(in: .whitespacesAndNewlines)
+                    updated.reviewedAt = Date()
+                    councilOrchestrator?.persistDecision(updated)
+                    overrideDecision = nil
+                }
+                .keyboardShortcut(.defaultAction)
+                .disabled(overrideText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+        }
+        .padding(20)
+        .frame(width: 450)
     }
 
     // MARK: - Triage Section
