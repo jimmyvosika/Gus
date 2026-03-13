@@ -11,10 +11,14 @@ final class CouncilOrchestrator: @unchecked Sendable {
     var votingEngine: CouncilVotingEngine
     var fallbackExecutor: FallbackChainExecutor?
     var ollamaService: OllamaService?
+    var questionRouter: QuestionRouter?
 
     // Active session state
     private(set) var activeSession: CouncilSession?
     private(set) var isRunning = false
+
+    // 1d. Agent failure tracking
+    private var failureCounts: [String: Int] = [:]
 
     init(registry: PersonalityRegistry, channelService: ChannelService, votingEngine: CouncilVotingEngine) {
         self.personalityRegistry = registry
@@ -31,15 +35,19 @@ final class CouncilOrchestrator: @unchecked Sendable {
         minAgents: Int = 3,
         maxAgents: Int = 5
     ) -> [String] {
-        var team = Set(candidateIDs.prefix(maxAgents - 1)) // leave room for devil's advocate
+        // Filter candidates to only include enabled personalities
+        let enabledCandidates = candidateIDs.filter { id in
+            registry.personality(id: id)?.isEnabled ?? false
+        }
+        var team = Set(enabledCandidates.prefix(maxAgents - 1)) // leave room for devil's advocate
 
-        // Always include skeptical reviewer (devil's advocate)
+        // Always include skeptical reviewer (devil's advocate) regardless of enabled state
         team.insert("skeptical-reviewer")
 
-        // Pad to minimum if needed
+        // Pad to minimum if needed, using only enabled personalities
         if team.count < minAgents {
             let remaining = registry.allPersonalities
-                .filter { !team.contains($0.id) }
+                .filter { !team.contains($0.id) && $0.isEnabled }
                 .sorted { $0.confidence > $1.confidence }
             for p in remaining {
                 if team.count >= minAgents { break }
@@ -60,6 +68,7 @@ final class CouncilOrchestrator: @unchecked Sendable {
     ) async {
         guard !isRunning else { return }
         isRunning = true
+        failureCounts = [:] // Reset failure counts at session start
 
         // 1. Create channel
         let channel = AgentChannel(projectID: taskID, sessionID: UUID(), name: "Council: \(taskDescription.prefix(40))")
@@ -93,17 +102,76 @@ final class CouncilOrchestrator: @unchecked Sendable {
         await runProposalPhase(session: session, taskContext: taskContext, modelContext: modelContext)
         guard session.phase != .failed else { isRunning = false; return }
 
+        // Anti-groupthink check after proposals
+        let proposals = channelService.messages(channelID: session.channelID, ofType: .proposal)
+        let groupthinkAnalysis = detectGroupthink(proposals: proposals)
+        if groupthinkAnalysis.shouldTriggerDiscovery {
+            channelService.post(message: ChannelMessage(
+                id: UUID(), channelID: session.channelID,
+                senderPersonalityID: nil, senderModelID: nil,
+                recipientPersonalityID: nil,
+                messageType: .status,
+                content: "⚠️ Groupthink detected: proposals are short (\(proposals.map(\.content.count).reduce(0, +) / max(1, proposals.count)) avg chars) and highly similar. Consider adding diverse perspectives.",
+                metadata: ["groupthink": "true"],
+                timestamp: Date(), segmentIndex: 0
+            ))
+            logger.warning("Groupthink detected in council session for task \(session.taskID)")
+        }
+
         await runDebatePhase(session: session, modelContext: modelContext)
         guard session.phase != .failed else { isRunning = false; return }
 
         let tallyResult = await runVotingPhase(session: session, modelContext: modelContext)
         guard let tallyResult else { isRunning = false; return }
 
+        // 1c. Merge Resolution — if proposals are very close, merge them
+        var finalWinner = tallyResult.winner
+        if tallyResult.resolution == .mergeNeeded,
+           let runnerUp = tallyResult.runnerUp {
+            let proposals = channelService.messages(channelID: session.channelID, ofType: .proposal)
+            let winnerProposal = proposals.first { $0.senderPersonalityID == tallyResult.winner }?.content ?? ""
+            let runnerUpProposal = proposals.first { $0.senderPersonalityID == runnerUp }?.content ?? ""
+
+            let mergePrompt = """
+            Two proposals scored very close in a council vote. Merge the best elements of both into a single coherent approach.
+
+            Proposal A (\(tallyResult.winner)):
+            \(winnerProposal)
+
+            Proposal B (\(runnerUp)):
+            \(runnerUpProposal)
+
+            Produce a merged proposal that combines the strongest elements of both.
+            """
+
+            if let mergeResult = await callLLM(prompt: mergePrompt, personality: AgentPersonality.builtIn(
+                id: "consensus-builder", name: "Consensus Builder", category: .strategy,
+                mission: "Merge proposals", thinkingStyle: "Integrative", priorities: ["synthesis"]
+            )) {
+                channelService.post(message: ChannelMessage(
+                    id: UUID(), channelID: session.channelID,
+                    senderPersonalityID: "consensus-builder",
+                    senderModelID: mergeResult.model,
+                    recipientPersonalityID: nil,
+                    messageType: .consensus,
+                    content: mergeResult.output,
+                    metadata: [:], timestamp: Date(), segmentIndex: 0
+                ))
+                finalWinner = "merged: \(tallyResult.winner) + \(runnerUp)"
+            }
+        }
+
+        // 1e. QuestionRouter escalation — low agreement triggers human review
+        if tallyResult.agreementScore < 0.5, let router = questionRouter {
+            let questionContent = "Council couldn't reach consensus on: \(taskDescription). Agreement: \(Int(tallyResult.agreementScore * 100))%. Winner: \(tallyResult.winner) (\(String(format: "%.1f", tallyResult.winnerScore))/10). Please review."
+            router.ask(taskID: taskID, messageID: UUID(), content: questionContent)
+        }
+
         // 5. Record decision
         let decision = CouncilDecision(
             id: UUID(), sessionID: session.id, taskID: taskID,
             question: taskDescription,
-            winningProposal: tallyResult.winner,
+            winningProposal: finalWinner,
             runnerUp: tallyResult.runnerUp,
             finalScore: tallyResult.winnerScore,
             agreementScore: tallyResult.agreementScore,
@@ -111,6 +179,14 @@ final class CouncilOrchestrator: @unchecked Sendable {
             timestamp: Date()
         )
         persistDecision(decision)
+
+        // 1a. Update personality confidence based on council outcome
+        let winnerID = tallyResult.winner
+        for personalityID in session.assignedPersonalityIDs {
+            let isWinner = personalityID == winnerID
+            personalityRegistry.recordUsage(id: personalityID, success: isWinner)
+            personalityRegistry.updateConfidence(id: personalityID, delta: isWinner ? 0.02 : -0.01)
+        }
 
         // 6. Transition to executing
         session.phase = .executing
@@ -169,6 +245,12 @@ final class CouncilOrchestrator: @unchecked Sendable {
         try? modelContext.save()
 
         for round in 1...session.maxRounds {
+            // 1b. Budget check — skip remaining rounds if cost exceeded
+            if session.costCents >= session.budgetCents {
+                logger.info("Budget exceeded (\(session.costCents)/\(session.budgetCents)¢), ending debate early")
+                break
+            }
+
             session.roundNumber = round
             try? modelContext.save()
 
@@ -351,7 +433,9 @@ final class CouncilOrchestrator: @unchecked Sendable {
                 label: personality.id,
                 skipQualityGate: true
             ) {
-                return LLMResult(output: result.output, provider: result.provider.rawValue, model: result.model)
+                let llmResult = LLMResult(output: result.output, provider: result.provider.rawValue, model: result.model)
+                accumulateCost(promptChars: prompt.count, outputChars: result.output.count)
+                return llmResult
             }
         }
 
@@ -360,11 +444,37 @@ final class CouncilOrchestrator: @unchecked Sendable {
             let models = ollama.installedModels
             let modelName = personality.bestModelID ?? models.first?.name ?? "llama3"
             if let response = try? await ollama.generate(model: modelName, prompt: prompt, system: personality.systemPrompt) {
-                return LLMResult(output: response.response, provider: "ollama", model: modelName)
+                let llmResult = LLMResult(output: response.response, provider: "ollama", model: modelName)
+                accumulateCost(promptChars: prompt.count, outputChars: response.response.count)
+                return llmResult
             }
         }
 
+        // 1d. Track failures per personality
+        failureCounts[personality.id, default: 0] += 1
+        if failureCounts[personality.id, default: 0] >= 3 {
+            logger.warning("Personality \(personality.id) failed 3+ times, removing from session")
+            activeSession?.assignedPersonalityIDs.removeAll { $0 == personality.id }
+        }
+
         return nil
+    }
+
+    // 1b. Cost accumulation — heuristic: (promptChars + outputChars) / 4 tokens, at 0.3¢ per 1K tokens
+    private func accumulateCost(promptChars: Int, outputChars: Int) {
+        let tokenEstimate = (promptChars + outputChars) / 4
+        let costCents = tokenEstimate * 3 / 10000
+        activeSession?.costCents += max(1, costCents) // minimum 1 cent per call
+    }
+
+    // MARK: - Session Recovery (Chunk 2a)
+
+    func resetIfStale() {
+        if isRunning {
+            logger.warning("Council orchestrator was still marked as running — resetting")
+            isRunning = false
+            activeSession = nil
+        }
     }
 
     // MARK: - Classification
@@ -430,5 +540,50 @@ final class CouncilOrchestrator: @unchecked Sendable {
 
     func unreviewedDecisions() -> [CouncilDecision] {
         loadDecisions().filter(\.needsReview)
+    }
+
+    // MARK: - Anti-Groupthink Detection
+
+    struct GroupthinkAnalysis: Sendable {
+        let isShallow: Bool      // All proposals < 500 chars
+        let isSimilar: Bool      // Average Jaccard similarity > 0.7
+        let shouldTriggerDiscovery: Bool  // Both flags true
+    }
+
+    func detectGroupthink(proposals: [ChannelMessage]) -> GroupthinkAnalysis {
+        guard proposals.count >= 2 else {
+            return GroupthinkAnalysis(isShallow: false, isSimilar: false, shouldTriggerDiscovery: false)
+        }
+
+        // Check reasoning depth
+        let avgLength = proposals.map(\.content.count).reduce(0, +) / proposals.count
+        let isShallow = avgLength < 500
+
+        // Check answer similarity (Jaccard on word sets)
+        let wordSets = proposals.map { proposal -> Set<String> in
+            Set(proposal.content.lowercased()
+                .components(separatedBy: .alphanumerics.inverted)
+                .filter { $0.count > 3 })  // Skip small words
+        }
+
+        var totalSimilarity: Double = 0
+        var pairCount = 0
+        for i in 0..<wordSets.count {
+            for j in (i+1)..<wordSets.count {
+                let intersection = wordSets[i].intersection(wordSets[j]).count
+                let union = wordSets[i].union(wordSets[j]).count
+                let jaccard = union > 0 ? Double(intersection) / Double(union) : 0
+                totalSimilarity += jaccard
+                pairCount += 1
+            }
+        }
+        let avgSimilarity = pairCount > 0 ? totalSimilarity / Double(pairCount) : 0
+        let isSimilar = avgSimilarity > 0.7
+
+        return GroupthinkAnalysis(
+            isShallow: isShallow,
+            isSimilar: isSimilar,
+            shouldTriggerDiscovery: isShallow && isSimilar
+        )
     }
 }

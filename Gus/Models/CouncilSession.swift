@@ -11,6 +11,7 @@ final class CouncilSession {
     var roundNumber: Int = 0
     var maxRounds: Int = 3
     var costCents: Int = 0
+    var budgetCents: Int = 500
     var createdAt: Date = Date()
     var completedAt: Date?
 

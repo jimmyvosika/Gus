@@ -145,6 +145,7 @@ struct GusApp: App {
         vm.agentScheduler.bitNetService = bitNetService
         vm.agentScheduler.sanityChecker = checker
         vm.agentScheduler.councilOrchestrator = council
+        council.questionRouter = vm.agentScheduler.questionRouter
         vm.agentScheduler.personalityRegistry = registry
         vm.agentScheduler.personalityDiscovery = discovery
 

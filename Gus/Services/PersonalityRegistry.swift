@@ -6,6 +6,7 @@ final class PersonalityRegistry: @unchecked Sendable {
     private let logger = Logger(subsystem: "com.gus", category: "PersonalityRegistry")
     private let storageDirectory: URL
     private var personalities: [String: AgentPersonality] = [:]
+    private var enabledOverrides: [String: Bool] = [:]
 
     init(storageDirectory: URL? = nil) {
         let dir = storageDirectory ?? Self.defaultDirectory
@@ -15,6 +16,8 @@ final class PersonalityRegistry: @unchecked Sendable {
         try? FileManager.default.createDirectory(at: dir.appending(path: "retired"), withIntermediateDirectories: true)
         loadBuiltIn()
         loadDiscovered()
+        loadOverrides()
+        applyOverrides()
     }
 
     static var defaultDirectory: URL {
@@ -32,12 +35,21 @@ final class PersonalityRegistry: @unchecked Sendable {
         allPersonalities.filter { !$0.isBuiltIn }
     }
 
+    var enabledPersonalities: [AgentPersonality] {
+        allPersonalities.filter { $0.isEnabled }
+    }
+
     func personality(id: String) -> AgentPersonality? {
         personalities[id]
     }
 
     func personalities(in category: PersonalityCategory) -> [AgentPersonality] {
         allPersonalities.filter { $0.category == category }
+    }
+
+    func recentlyDiscovered(days: Int = 7) -> [AgentPersonality] {
+        let cutoff = Calendar.current.date(byAdding: .day, value: -days, to: Date()) ?? Date()
+        return discoveredPersonalities.filter { $0.createdAt > cutoff }
     }
 
     // MARK: - Write
@@ -79,6 +91,44 @@ final class PersonalityRegistry: @unchecked Sendable {
         p.successRate = ((p.successRate * (total - 1)) + (success ? 1.0 : 0.0)) / total
         personalities[id] = p
         if !p.isBuiltIn { persistDiscovered(p) }
+    }
+
+    // MARK: - Enable / Disable
+
+    func setEnabled(id: String, enabled: Bool) {
+        enabledOverrides[id] = enabled
+        if var p = personalities[id] {
+            p.isEnabled = enabled
+            personalities[id] = p
+        }
+        saveOverrides()
+    }
+
+    private var overridesURL: URL {
+        storageDirectory.appending(path: "overrides.json")
+    }
+
+    private func loadOverrides() {
+        guard let data = try? Data(contentsOf: overridesURL),
+              let decoded = try? JSONDecoder().decode([String: Bool].self, from: data) else { return }
+        enabledOverrides = decoded
+    }
+
+    private func applyOverrides() {
+        for (id, enabled) in enabledOverrides {
+            if var p = personalities[id] {
+                p.isEnabled = enabled
+                personalities[id] = p
+            }
+        }
+    }
+
+    private func saveOverrides() {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        if let data = try? encoder.encode(enabledOverrides) {
+            try? data.write(to: overridesURL)
+        }
     }
 
     // MARK: - Persistence

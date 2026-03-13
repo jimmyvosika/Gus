@@ -10,6 +10,7 @@ final class CouncilChannelViewModel {
 
     let channelID: UUID
     var messages: [ChannelMessage] = []
+    var canLoadMore: Bool = true
     var phase: CouncilPhase = .assembling
     var roundNumber: Int = 0
     var costCents: Int = 0
@@ -26,6 +27,16 @@ final class CouncilChannelViewModel {
 
     func refresh() {
         messages = channelService.recentMessages(channelID: channelID, count: 100)
+    }
+
+    func loadOlderMessages() {
+        guard let oldest = messages.first else { return }
+        let older = channelService.messages(channelID: channelID, before: oldest.timestamp, limit: 50)
+        if older.isEmpty {
+            canLoadMore = false
+        } else {
+            messages = older + messages
+        }
     }
 
     func sendHumanDirective() {

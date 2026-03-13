@@ -80,6 +80,14 @@ struct PersonalitiesSettingsPane: View {
                         .background(.orange.opacity(0.2), in: Capsule())
                 }
                 Spacer()
+                Toggle("", isOn: Binding(
+                    get: { p.isEnabled },
+                    set: { newValue in
+                        registry?.setEnabled(id: p.id, enabled: newValue)
+                    }
+                ))
+                .toggleStyle(.switch)
+                .labelsHidden()
                 Text("\(Int(p.confidence * 100))%")
                     .font(.caption)
                     .foregroundStyle(p.confidence > 0.7 ? .green : p.confidence > 0.4 ? .orange : .red)

@@ -84,6 +84,7 @@ final class AgentScheduler: @unchecked Sendable {
 
         // Recover queue entries stuck at "running" from a previous app session
         recoverOrphanedQueueEntries()
+        recoverOrphanedCouncilSessions()
 
         // Poll every 60 seconds (NudgeService pattern)
         timer = Timer.publish(every: 60, on: .main, in: .common)
@@ -1187,6 +1188,20 @@ final class AgentScheduler: @unchecked Sendable {
             try? modelContext.save()
             logger.info("Recovered \(recoveredCount) orphaned queue entries back to queued")
         }
+    }
+
+    /// On app launch, reset council sessions stuck in non-terminal phases.
+    private func recoverOrphanedCouncilSessions() {
+        let descriptor = FetchDescriptor<CouncilSession>(predicate: #Predicate {
+            $0.phaseRaw != "completed" && $0.phaseRaw != "failed" && $0.phaseRaw != "executing"
+        })
+        guard let orphans = try? modelContext.fetch(descriptor), !orphans.isEmpty else { return }
+        for session in orphans {
+            session.phase = .failed
+        }
+        try? modelContext.save()
+        councilOrchestrator?.resetIfStale()
+        logger.info("Recovered \(orphans.count) orphaned council sessions")
     }
 
     // MARK: - Power Schedule

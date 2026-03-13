@@ -69,6 +69,52 @@ struct DashboardView: View {
                     }
                 }
 
+                // Recently discovered personalities
+                if let registry = agentScheduler?.personalityRegistry {
+                    let recent = registry.recentlyDiscovered()
+                    if !recent.isEmpty {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Label("New Personalities (\(recent.count))", systemImage: "sparkles")
+                                .font(.headline)
+                            ForEach(recent, id: \.id) { personality in
+                                HStack {
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        HStack(spacing: 6) {
+                                            Text(personality.name)
+                                                .font(.subheadline.weight(.medium))
+                                            Text("Discovered")
+                                                .font(.caption2)
+                                                .padding(.horizontal, 6)
+                                                .padding(.vertical, 2)
+                                                .background(.blue.opacity(0.15), in: Capsule())
+                                                .foregroundStyle(.blue)
+                                        }
+                                        Text(personality.mission)
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+                                            .lineLimit(1)
+                                        Text("Confidence: \(Int(personality.confidence * 100))% · \(personality.usageCount) uses")
+                                            .font(.caption2)
+                                            .foregroundStyle(.tertiary)
+                                    }
+                                    Spacer()
+                                    Button("Delete") {
+                                        registry.retire(id: personality.id)
+                                    }
+                                    .buttonStyle(.bordered)
+                                    .controlSize(.mini)
+                                }
+                                .padding(8)
+                                .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 8))
+                            }
+                        }
+                        .padding()
+                        .background(.background, in: RoundedRectangle(cornerRadius: 12))
+                        .shadow(radius: 1)
+                        .padding(.horizontal, 16)
+                    }
+                }
+
                 // Triage section
                 if let vm = dashboardVM, !vm.triageItems.isEmpty {
                     triageSection(vm: vm)

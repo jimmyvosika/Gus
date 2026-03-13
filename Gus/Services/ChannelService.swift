@@ -10,6 +10,8 @@ final class ChannelService: @unchecked Sendable {
     // In-memory cache: channelID -> current segment messages
     private var currentSegments: [UUID: [ChannelMessage]] = [:]
     private var segmentCounts: [UUID: Int] = [:]
+    // Disk-scanned segment count cache for pagination
+    private var segmentCountCache: [UUID: Int] = [:]
 
     init(storageDirectory: URL? = nil) {
         let dir = storageDirectory ?? Self.defaultDirectory
@@ -32,6 +34,7 @@ final class ChannelService: @unchecked Sendable {
         if messages.count >= maxMessagesPerSegment {
             let segIdx = segmentCounts[cid] ?? 0
             segmentCounts[cid] = segIdx + 1
+            segmentCountCache.removeValue(forKey: cid)
             messages = []
         }
 
@@ -50,8 +53,33 @@ final class ChannelService: @unchecked Sendable {
     // MARK: - Read
 
     func recentMessages(channelID: UUID, count: Int) -> [ChannelMessage] {
-        let all = allMessages(channelID: channelID)
-        return Array(all.suffix(count))
+        let totalSegments = segmentCount(for: channelID)
+        guard totalSegments > 0 else { return [] }
+
+        var messages: [ChannelMessage] = []
+        var segIndex = totalSegments - 1
+
+        while messages.count < count && segIndex >= 0 {
+            let segmentMessages = loadSegment(channelID: channelID, index: segIndex)
+            messages = segmentMessages + messages
+            segIndex -= 1
+        }
+
+        return Array(messages.suffix(count))
+    }
+
+    func messages(channelID: UUID, before: Date, limit: Int) -> [ChannelMessage] {
+        let totalSegments = segmentCount(for: channelID)
+        guard totalSegments > 0 else { return [] }
+
+        var collected: [ChannelMessage] = []
+        for segIndex in stride(from: totalSegments - 1, through: 0, by: -1) {
+            let segmentMessages = loadSegment(channelID: channelID, index: segIndex)
+            let older = segmentMessages.filter { $0.timestamp < before }
+            collected.insert(contentsOf: older, at: 0)
+            if collected.count >= limit { break }
+        }
+        return Array(collected.suffix(limit))
     }
 
     func messagesForAgent(channelID: UUID, personalityID: String, count: Int) -> [ChannelMessage] {
@@ -64,6 +92,22 @@ final class ChannelService: @unchecked Sendable {
 
     func messages(channelID: UUID, ofType type: ChannelMessageType) -> [ChannelMessage] {
         allMessages(channelID: channelID).filter { $0.messageType == type }
+    }
+
+    // MARK: - Segment Count
+
+    private func segmentCount(for channelID: UUID) -> Int {
+        if let cached = segmentCountCache[channelID] { return cached }
+        let dir = storageDirectory
+        let prefix = "channel-\(channelID.uuidString.prefix(8).lowercased())-seg-"
+        var count = 0
+        while FileManager.default.fileExists(
+            atPath: dir.appending(path: "\(prefix)\(String(format: "%03d", count)).jsonl").path
+        ) {
+            count += 1
+        }
+        segmentCountCache[channelID] = count
+        return count
     }
 
     // MARK: - File I/O
