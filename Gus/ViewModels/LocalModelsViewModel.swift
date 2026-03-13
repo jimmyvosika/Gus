@@ -29,10 +29,13 @@ final class LocalModelsViewModel: @unchecked Sendable {
 
     let ollamaService: OllamaService
     var bitNetService: BitNetService?
+    var sanityChecker: ModelSanityChecker?
     private let logger = Logger(subsystem: "com.gus", category: "LocalModelsVM")
 
-    init(ollamaService: OllamaService) {
+    init(ollamaService: OllamaService, bitNetService: BitNetService? = nil, sanityChecker: ModelSanityChecker? = nil) {
         self.ollamaService = ollamaService
+        self.bitNetService = bitNetService
+        self.sanityChecker = sanityChecker
     }
 
     // MARK: - Status
@@ -70,6 +73,11 @@ final class LocalModelsViewModel: @unchecked Sendable {
             downloadStatus.removeValue(forKey: modelID)
             installedModels = ollamaService.installedModels
             logger.info("Successfully installed model: \(modelID)")
+
+            // Auto-run sanity check on newly installed model
+            if let checker = sanityChecker {
+                _ = await checker.runCheck(modelId: modelID)
+            }
         } catch {
             downloadProgress.removeValue(forKey: modelID)
             downloadStatus.removeValue(forKey: modelID)
@@ -109,6 +117,21 @@ final class LocalModelsViewModel: @unchecked Sendable {
     /// Get the installed size for a model, or nil if not installed.
     func installedSize(for modelID: String) -> String? {
         installedModels.first { $0.name == modelID || $0.name.hasPrefix(modelID + ":") }?.displaySize
+    }
+
+    // MARK: - Sanity Check
+
+    /// Manually trigger a sanity check for a specific model.
+    @MainActor
+    func runSanityCheck(modelID: String) async {
+        guard let checker = sanityChecker else { return }
+        _ = await checker.runCheck(modelId: modelID)
+    }
+
+    /// Force-enable a quarantined model so it can be used despite low score.
+    @MainActor
+    func forceEnableModel(modelID: String) {
+        sanityChecker?.forceEnable(modelID)
     }
 
     // MARK: - BitNet

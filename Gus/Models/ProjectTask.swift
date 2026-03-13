@@ -21,6 +21,14 @@ final class ProjectTask {
     var progressRaw: String = "in_progress"
     var agentNotes: String = ""
     var agentOutputFormatRaw: String = "markdown"
+    /// JSON-encoded TaskSpec from the intake Q&A process
+    var taskSpecData: Data = Data()
+    /// Whether the intake Q&A is complete and the spec is approved
+    var intakeCompleted: Bool = false
+    /// Whether the user skipped intake entirely ("just figure it out")
+    var intakeSkipped: Bool = false
+    /// JSON-encoded [String] of absolute file paths attached during intake
+    var intakeAttachmentPathsData: Data = Data()
     var createdAt: Date
 
     var project: Project?
@@ -64,6 +72,21 @@ final class ProjectTask {
     var agentOutputFormat: OutputFormat {
         get { OutputFormat(rawValue: agentOutputFormatRaw) ?? .markdown }
         set { agentOutputFormatRaw = newValue.rawValue }
+    }
+
+    var intakeAttachmentPaths: [String] {
+        get { (try? JSONDecoder().decode([String].self, from: intakeAttachmentPathsData)) ?? [] }
+        set { intakeAttachmentPathsData = (try? JSONEncoder().encode(newValue)) ?? Data() }
+    }
+
+    var taskSpec: TaskSpec? {
+        get {
+            guard !taskSpecData.isEmpty else { return nil }
+            return try? JSONDecoder().decode(TaskSpec.self, from: taskSpecData)
+        }
+        set {
+            taskSpecData = (try? JSONEncoder().encode(newValue)) ?? Data()
+        }
     }
 
     init(

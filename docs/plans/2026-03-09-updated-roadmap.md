@@ -1,8 +1,9 @@
 # GUS Updated Roadmap — March 2026
 
-**Date:** 2026-03-09
-**Source:** Brainstorm synthesis from Claude, ChatGPT, Grok, Gemini + existing roadmap
+**Date:** 2026-03-09 (updated with competitive research insights)
+**Source:** Brainstorm synthesis from Claude, ChatGPT, Grok, Gemini + existing roadmap + competitive research (Paperclip AI, Agency-Agents, Anthropic Skills Guide)
 **Lens:** What makes Jimmy's life easiest as a solo dev managing multiple projects with AI agents
+**Research:** See `docs/research/2026-03-09-competitive-research.md` for full notes
 
 ---
 
@@ -158,6 +159,53 @@ The autonomous agents design already has circuit breakers, but the brainstorm ad
 
 **Files:** Modify `AgentScheduler.swift`, new `AnomalyDetector.swift`
 
+### 4E. Agent Budget Enforcement *(NEW — from Paperclip research)*
+
+GUS already tracks agent costs but doesn't enforce limits. Add hard budget caps so Jimmy can sleep at night knowing a runaway agent won't burn through API credits.
+
+**Implementation:**
+- Per-agent monthly budget cap (in cents) — configurable in Settings
+- Per-project monthly budget cap
+- Soft warning at 80% of budget (notification + yellow badge)
+- Hard auto-pause at 100% (agent stops, red badge, requires manual resume)
+- Cost dashboard showing burn rate, projected monthly spend, and budget utilization
+- Budget resets on 1st of each month
+
+**Files:** Modify `AgentScheduler.swift`, `ProjectTask.swift`, Settings UI, new budget tracking fields
+
+### 4F. Agent Template Gallery *(NEW — from Agency-Agents research)*
+
+Instead of configuring agents from scratch, Jimmy picks from pre-built personas that come with personality, instructions, critical rules, and success metrics.
+
+**Initial templates (5-10):**
+- **Code Reviewer** — pedantic, evidence-based, cites line numbers
+- **Docs Writer** — thorough but concise, maintains style consistency
+- **Email Triager** — classification-focused, learns sender patterns
+- **DevOps Monitor** — alert-driven, escalates based on severity
+- **Research Assistant** — citation-heavy, summarizes before recommending
+- **Project Coordinator** — cross-functional synthesis, timeline-aware
+- **QA Tester** — evidence-based delivery, requires screenshots/metrics as proof
+
+**Template structure (from Skills Guide progressive disclosure):**
+1. **Summary** (always visible) — name, icon, one-liner
+2. **Full Instructions** (loaded when selected) — personality, workflow, critical rules
+3. **Reference Docs** (on demand) — domain-specific guides, examples
+
+**Files:** New `AgentTemplate.swift` model, `AgentTemplateGalleryView.swift`, bundled JSON/Markdown templates
+
+### 4G. Evidence-Based Step Completion *(NEW — from Agency-Agents research)*
+
+Agent steps must attach outputs to be marked complete. Not just "done" — show your work.
+
+**Implementation:**
+- Add `evidence` field to `AgentStep` model (optional Data, JSON-encoded)
+- Evidence types: file paths, URLs, metrics, text snippets, screenshots
+- Pipeline requires non-nil evidence for step completion (configurable per autonomy level)
+- Morning Review shows evidence inline for completed overnight steps
+- Acceptance criteria on `ProjectTask` (optional string) — agents verify before marking done
+
+**Files:** Modify `AgentStep.swift`, `AgentPipeline.swift`, `ProjectTask.swift`, Morning Review views
+
 ---
 
 ## Phase 5: Local Intelligence
@@ -191,6 +239,51 @@ Every action GUS takes becomes an immutable event. This isn't just for complianc
 
 **Files:** `AuditEvent.swift` model, `AuditLedger.swift` service, modify audit-producing services
 
+### 5C. Agent Config Versioning *(NEW — from Paperclip research)*
+
+Every change to agent instructions, policies, or settings creates a numbered revision with one-click rollback. Prevents the "I tweaked the prompt and now it's worse but I can't remember what it was before" problem.
+
+**Implementation:**
+- New `AgentConfigRevision` SwiftData model: revisionNumber, timestamp, before/after snapshots (JSON)
+- Auto-create revision on any agent config change (name, instructions, personality, policies)
+- Revision history UI in agent settings with diff view
+- One-click rollback to any previous revision
+- Keep last 50 revisions per agent
+
+**Files:** New `AgentConfigRevision.swift`, modify agent settings views, `AgentScheduler.swift`
+
+### 5D. Parallel Multi-Agent Tasks *(NEW — from Agency-Agents research)*
+
+A single complex task can spawn parallel sub-agents that work different aspects simultaneously, then a synthesis step combines results.
+
+**Example:** "Plan the Q2 product launch" spawns:
+- Research Agent → competitive analysis
+- Marketing Agent → messaging and positioning
+- Project Coordinator → timeline and milestones
+- All work in parallel, then a synthesis step merges into one coherent plan
+
+**Implementation:**
+- New `parallelSubtasks` relationship on `ProjectTask`
+- AgentPipeline detects tasks marked for parallel execution
+- Spawns concurrent agent runs for each subtask
+- Waits for all to complete, then runs synthesis step
+- Budget is per-subtask (each has its own limit)
+
+**Files:** Modify `ProjectTask.swift`, `AgentPipeline.swift`, `AgentScheduler.swift`
+
+### 5E. Iterative Refinement Loop *(NEW — from Skills Guide research)*
+
+Agent pipeline supports "refine until quality threshold met" with configurable max iterations.
+
+**Implementation:**
+- New step type: `refinement` with quality threshold (0.0-1.0) and max iterations (default 3)
+- After each iteration, agent self-evaluates quality score
+- If below threshold and iterations remaining → refine and retry
+- Logs each iteration for debugging
+- Budget-aware: stops if cost would exceed remaining budget
+
+**Files:** Modify `AgentPipeline.swift`, `AgentStep.swift`
+
 ---
 
 ## Phase 6: Connectivity & Integration
@@ -206,6 +299,7 @@ Model Context Protocol is becoming the standard for AI tool integration. One pro
 - Configuration in Settings: add server URL, auth, tool whitelist
 - Agent pipeline discovers available tools from connected MCP servers
 - Policy engine gates MCP tool calls same as any other tool
+- **Skills layer on top** *(from Skills Guide research)*: MCP gives tools (the kitchen), skills give workflows (the recipes). Agents know not just WHAT tools exist but HOW to use them optimally. Multi-MCP coordination for workflows spanning multiple services.
 
 **Why not build custom integrations?** One protocol vs. dozens of one-off APIs. Community maintains the servers.
 
@@ -228,6 +322,31 @@ Jimmy works with contractors, clients, and collaborators. GUS should know who th
 - Agent can CC team members on task completions
 
 **Files:** `TeamMember.swift` model, modify `QuestionRouter.swift`, Settings UI
+
+### 6C. Skills as Workflow Packages *(NEW — from Skills Guide research)*
+
+Package agent workflows as shareable skill folders (SKILL.md + scripts + references). Jimmy can export his best workflows and import community ones.
+
+**Implementation:**
+- Skill folder format: `skill-name/SKILL.md` with YAML frontmatter + instructions + bundled scripts
+- Export any agent template as a skill package (zip)
+- Import skill packages via Settings or drag-and-drop
+- Skills store in `~/Library/Application Support/Gus/Skills/`
+- Agent pipeline can reference skills at runtime for domain-specific workflows
+
+**Files:** New `SkillPackage.swift`, `SkillImportExportService.swift`, Settings UI
+
+### 6D. Project Config Export/Import *(NEW — from Paperclip research)*
+
+Export entire project setups as portable packages. "Clone my setup for this new client project."
+
+**Implementation:**
+- Export: agents, policies, templates, workflows, settings → JSON + markdown bundle
+- Import with collision strategies: rename, replace, skip
+- Useful for: starting new projects from proven setups, sharing configurations
+- Includes: agent templates used, policy rules, notification preferences, budget settings
+
+**Files:** New `ProjectExportService.swift`, `ProjectImportService.swift`, Settings UI
 
 ---
 
@@ -293,3 +412,10 @@ These had good consensus but don't make Jimmy's daily life easier enough to prio
 | Plugin/Extension Architecture | 3/4 | MCP protocol covers tool extensibility |
 | Voice Command via Siri Shortcuts | 2/4 | Low consensus, niche use case |
 | Deterministic Pre-Execution Policy Engine | 4/4 | Already have PolicyEngine, this is a refinement |
+| Multi-company data isolation (Paperclip) | — | Gus is single-user. Not needed until GUS-to-GUS coordination (Phase 8B) |
+| Agent termination as irreversible state (Paperclip) | — | Overkill for solo dev. Simple delete is fine |
+| ClipHub marketplace (Paperclip) | — | Community marketplace makes sense post-distribution (Phase 8A) |
+| 61 agent templates (Agency-Agents) | — | Start with 5-10 in 4F, expand based on actual usage |
+| Multi-tool conversion scripts (Agency-Agents) | — | Gus agents run in Gus. No Cursor/Aider format conversion needed |
+| Heartbeat expansion: assignment + automation triggers (Paperclip) | — | Good idea, fold into AgentScheduler when Phase 4 work begins |
+| Atomic task checkout / database locking (Paperclip) | — | More important as agent count grows. Revisit in Phase 5 |

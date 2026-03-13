@@ -402,26 +402,6 @@ struct MenuBarView: View {
     private var footerSection: some View {
         VStack(alignment: .leading, spacing: 2) {
             Button(action: {
-                openWindow(id: "main")
-                AppActivation.bringAllWindowsToFront()
-            }) {
-                HStack {
-                    Label("Dashboard", systemImage: "macwindow")
-                    Spacer()
-                    let pendingCount = viewModel.pendingAgentQuestionCount
-                    if pendingCount > 0 {
-                        Text("\(pendingCount)")
-                            .font(.caption2.bold())
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(.red, in: Capsule())
-                    }
-                }
-            }
-            .buttonStyle(MenuRowButtonStyle())
-
-            Button(action: {
                 NSApplication.shared.terminate(nil)
             }) {
                 Label("Quit", systemImage: "power")

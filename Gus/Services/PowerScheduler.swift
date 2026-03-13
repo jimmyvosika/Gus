@@ -100,11 +100,16 @@ enum PowerSchedulerError: LocalizedError {
 final class PowerScheduler: @unchecked Sendable {
     // Persisted via UserDefaults
     var wakeEnabled: Bool = true {
-        didSet { UserDefaults.standard.set(wakeEnabled, forKey: "overnight.wakeEnabled") }
+        didSet {
+            UserDefaults.standard.set(wakeEnabled, forKey: "overnight.wakeEnabled")
+            if !wakeEnabled { pmsetAttempted = false }
+        }
     }
 
     private(set) var lastScheduleError: String? = nil
     private(set) var nextScheduledWake: Date? = nil
+    /// Set synchronously to prevent duplicate pmset calls before async result returns
+    private var pmsetAttempted = false
 
     private var wakeObserver: Any?
     private let executor: PowerCommandExecutor
@@ -128,16 +133,12 @@ final class PowerScheduler: @unchecked Sendable {
 
     /// Schedule a hardware wake at the next occurrence of `startHour:00:00`.
     func scheduleNextWake(startHour: Int) {
-        guard wakeEnabled else { return }
-
-        // Skip if previous attempt failed with permissions error (pmset requires root)
-        if let lastErr = lastScheduleError, lastErr.contains("root") {
-            return
-        }
+        guard wakeEnabled, !pmsetAttempted else { return }
 
         let wakeDate = PowerScheduler.computeNextWake(startHour: startHour)
         nextScheduledWake = wakeDate
         lastScheduleError = nil
+        pmsetAttempted = true
 
         Task { @MainActor in
             let result = await executor.scheduleWake(at: wakeDate)
@@ -160,6 +161,7 @@ final class PowerScheduler: @unchecked Sendable {
         guard let scheduledDate = nextScheduledWake else { return }
         nextScheduledWake = nil
         lastScheduleError = nil
+        pmsetAttempted = false
 
         Task { @MainActor in
             let result = await executor.cancelScheduledWake(at: scheduledDate)

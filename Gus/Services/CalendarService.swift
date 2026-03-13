@@ -97,13 +97,22 @@ final class CalendarService: @unchecked Sendable {
     // MARK: - Access
 
     private func requestAccess() {
-        eventStore.requestFullAccessToEvents { [weak self] granted, error in
-            if granted {
-                self?.logger.info("Calendar access granted")
-                Task { @MainActor in self?.fetchTodayEvents() }
-            } else {
-                self?.logger.warning("Calendar access denied: \(error?.localizedDescription ?? "unknown")")
+        let status = EKEventStore.authorizationStatus(for: .event)
+        switch status {
+        case .fullAccess:
+            logger.info("Calendar access already granted")
+            Task { @MainActor in fetchTodayEvents() }
+        case .notDetermined:
+            eventStore.requestFullAccessToEvents { [weak self] granted, error in
+                if granted {
+                    self?.logger.info("Calendar access granted")
+                    Task { @MainActor in self?.fetchTodayEvents() }
+                } else {
+                    self?.logger.warning("Calendar access denied: \(error?.localizedDescription ?? "unknown")")
+                }
             }
+        default:
+            logger.warning("Calendar access not available (status: \(String(describing: status)))")
         }
     }
 

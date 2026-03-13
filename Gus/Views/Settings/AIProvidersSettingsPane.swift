@@ -6,6 +6,12 @@ struct AIProvidersSettingsPane: View {
     @State private var geminiAPIKey: String = ""
     @State private var grokAPIKey: String = ""
 
+    // Model overrides — empty means "use built-in default"
+    @AppStorage("llm.model.claude") private var claudeModel: String = ""
+    @AppStorage("llm.model.openai") private var openaiModel: String = ""
+    @AppStorage("llm.model.gemini") private var geminiModel: String = ""
+    @AppStorage("llm.model.grok") private var grokModel: String = ""
+
     var body: some View {
         Form {
             Section("Claude (Anthropic)") {
@@ -13,6 +19,10 @@ struct AIProvidersSettingsPane: View {
                     placeholder: "sk-ant-...",
                     binding: $claudeAPIKey,
                     keychainKey: .claudeAPIKey
+                )
+                modelField(
+                    binding: $claudeModel,
+                    provider: .claude
                 )
             }
 
@@ -22,6 +32,10 @@ struct AIProvidersSettingsPane: View {
                     binding: $openaiAPIKey,
                     keychainKey: .openaiAPIKey
                 )
+                modelField(
+                    binding: $openaiModel,
+                    provider: .openai
+                )
             }
 
             Section("Gemini (Google)") {
@@ -29,6 +43,10 @@ struct AIProvidersSettingsPane: View {
                     placeholder: "AI...",
                     binding: $geminiAPIKey,
                     keychainKey: .geminiAPIKey
+                )
+                modelField(
+                    binding: $geminiModel,
+                    provider: .gemini
                 )
             }
 
@@ -38,10 +56,17 @@ struct AIProvidersSettingsPane: View {
                     binding: $grokAPIKey,
                     keychainKey: .grokAPIKey
                 )
+                modelField(
+                    binding: $grokModel,
+                    provider: .grok
+                )
             }
 
             Section {
                 Text("API keys are stored locally in ~/.gus/credentials.json")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Text("Model names can be changed if a provider deprecates a model. Leave blank to use the built-in default.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -50,6 +75,8 @@ struct AIProvidersSettingsPane: View {
         .navigationTitle("AI Providers")
         .onAppear { loadKeys() }
     }
+
+    // MARK: - Fields
 
     private func apiKeyField(placeholder: String, binding: Binding<String>, keychainKey: KeychainHelper.Key) -> some View {
         HStack {
@@ -68,6 +95,20 @@ struct AIProvidersSettingsPane: View {
             }
         }
     }
+
+    private func modelField(binding: Binding<String>, provider: LLMProvider) -> some View {
+        HStack {
+            Text("Model")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .frame(width: 50, alignment: .leading)
+            TextField(provider.builtInModel, text: binding)
+                .textFieldStyle(.roundedBorder)
+                .font(.callout.monospaced())
+        }
+    }
+
+    // MARK: - Keys
 
     private func loadKeys() {
         claudeAPIKey = KeychainHelper.load(key: .claudeAPIKey) ?? ""

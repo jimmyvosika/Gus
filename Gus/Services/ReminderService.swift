@@ -8,6 +8,7 @@ import Combine
 struct FiredReminder: Identifiable {
     let id: UUID          // task ID
     let taskTitle: String
+    let projectID: UUID?
     let projectName: String
     let projectColorHex: String
     let projectIconType: String
@@ -75,6 +76,7 @@ final class ReminderService {
             let fired = FiredReminder(
                 id: task.id,
                 taskTitle: task.title,
+                projectID: task.project?.id,
                 projectName: projectName,
                 projectColorHex: projectColorHex,
                 projectIconType: projectIconType,
@@ -150,6 +152,14 @@ final class ReminderService {
         content.title = "Gus Reminder"
         content.body = "\(reminder.projectName): \(reminder.taskTitle)"
         content.sound = .default
+        var info: [String: String] = [
+            "type": "reminder",
+            "taskID": reminder.id.uuidString
+        ]
+        if let projectID = reminder.projectID {
+            info["projectID"] = projectID.uuidString
+        }
+        content.userInfo = info
 
         let request = UNNotificationRequest(
             identifier: "reminder-\(reminder.id.uuidString)",

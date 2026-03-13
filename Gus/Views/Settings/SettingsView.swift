@@ -37,6 +37,7 @@ struct SettingsView: View {
     var bitNetService: BitNetService?
     var sanityChecker: ModelSanityChecker?
     var personalityRegistry: PersonalityRegistry?
+    var calibrationEngine: PersonalityCalibrationEngine?
 
     private var selectedSection: Binding<SettingsSection> {
         Binding(
@@ -77,7 +78,7 @@ struct SettingsView: View {
                             .foregroundStyle(.secondary)
                     }
                 case .personalities:
-                    PersonalitiesSettingsPane(registry: personalityRegistry)
+                    PersonalitiesSettingsPane(registry: personalityRegistry, calibrationEngine: calibrationEngine)
                 case .whatsApp:
                     WhatsAppSettingsPane(whatsAppService: whatsAppService)
                 case .email:

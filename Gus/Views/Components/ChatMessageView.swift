@@ -3,7 +3,10 @@ import SwiftData
 
 struct ChatMessageView: View {
     let message: TaskMessage
+    var onAnswerQuestion: ((TaskMessage, String) -> Void)?
     var onArtifactTap: ((String) -> Void)?
+
+    @State private var answerText = ""
 
     var body: some View {
         switch message.messageType {
@@ -182,6 +185,26 @@ struct ChatMessageView: View {
                 Text(message.content)
                     .font(.body)
                     .textSelection(.enabled)
+
+                // Interactive answer input when awaiting reply
+                if message.awaitingReply {
+                    HStack(alignment: .bottom, spacing: 8) {
+                        TextField("Type your answer...", text: $answerText, axis: .vertical)
+                            .textFieldStyle(.roundedBorder)
+                            .lineLimit(1...4)
+                            .onSubmit {
+                                submitAnswer()
+                            }
+
+                        if !answerText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            Button("Done") {
+                                submitAnswer()
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .controlSize(.small)
+                        }
+                    }
+                }
             }
             .padding(12)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -194,6 +217,13 @@ struct ChatMessageView: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 4)
+    }
+
+    private func submitAnswer() {
+        let trimmed = answerText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        onAnswerQuestion?(message, trimmed)
+        answerText = ""
     }
 
     // MARK: - Plan View

@@ -16,6 +16,14 @@ struct ProjectWindowView: View {
                     ProjectTasksView(viewModel: vm)
                         .tabItem { Label("Tasks", systemImage: "checklist") }
 
+                    ProjectKnowledgeView(
+                        viewModel: ProjectKnowledgeViewModel(
+                            project: project,
+                            modelContext: modelContext
+                        )
+                    )
+                    .tabItem { Label("Knowledge", systemImage: "brain.head.profile") }
+
                     ProjectSettingsView(project: project, modelContext: modelContext)
                         .tabItem { Label("Settings", systemImage: "gear") }
                 }

@@ -131,6 +131,10 @@ final class QuestionRouter: @unchecked Sendable {
         content.title = "Gus needs your input"
         content.body = question.content
         content.sound = .default
+        content.userInfo = [
+            "type": "question",
+            "taskID": question.taskID.uuidString
+        ]
 
         let request = UNNotificationRequest(
             identifier: question.messageID.uuidString,

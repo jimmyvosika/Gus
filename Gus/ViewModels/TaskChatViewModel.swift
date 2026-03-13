@@ -258,7 +258,7 @@ final class TaskChatViewModel {
             predicate: #Predicate { $0.id == taskID }
         )
         if let task = (try? modelContext.fetch(taskDescriptor))?.first,
-           task.progress == .awaitingReview {
+           task.progress == .awaitingReview || task.progress == .awaitingHuman {
 
             // Find the highest existing step number
             let stepsDescriptor = FetchDescriptor<AgentStep>(
@@ -311,6 +311,47 @@ final class TaskChatViewModel {
                 object: nil,
                 userInfo: ["taskID": taskID]
             )
+        }
+
+        loadMessages(for: taskID)
+    }
+
+    // MARK: - Answer Question (inline)
+
+    /// Handle an answer submitted inline on a question bubble.
+    /// Marks the question as answered, posts a human reply message,
+    /// and resumes the pipeline once all questions are answered.
+    func answerQuestion(message: TaskMessage, answer: String) {
+        guard let taskID = selectedTaskID else { return }
+
+        // 1. Mark this question as answered
+        message.awaitingReply = false
+
+        // 2. Create human reply message
+        let reply = TaskMessage(taskID: taskID, content: answer, sender: .human, messageType: .text)
+        modelContext.insert(reply)
+        try? modelContext.save()
+
+        // 3. Check if ALL questions for this task now have awaitingReply == false
+        let allAnswered = messages
+            .filter { $0.messageType == .question }
+            .allSatisfy { !$0.awaitingReply }
+
+        if allAnswered {
+            // All questions answered — resume the pipeline
+            let taskDescriptor = FetchDescriptor<ProjectTask>(
+                predicate: #Predicate { $0.id == taskID }
+            )
+            if let task = (try? modelContext.fetch(taskDescriptor))?.first {
+                task.progress = .inProgress
+                try? modelContext.save()
+
+                NotificationCenter.default.post(
+                    name: .resumeAgentPipelineRequested,
+                    object: nil,
+                    userInfo: ["taskID": taskID]
+                )
+            }
         }
 
         loadMessages(for: taskID)

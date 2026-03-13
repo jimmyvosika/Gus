@@ -23,6 +23,7 @@ struct GusApp: App {
     private var personalityRegistry: PersonalityRegistry?
     private var councilOrchestrator: CouncilOrchestrator?
     private var personalityDiscovery: PersonalityDiscovery?
+    private var calibrationEngine: PersonalityCalibrationEngine?
 
     private static let schema = Schema([
         Project.self, ProjectRules.self, Week.self,
@@ -157,6 +158,11 @@ struct GusApp: App {
         council.fallbackExecutor = councilRouter.fallbackExecutor
         discovery.fallbackExecutor = councilRouter.fallbackExecutor
 
+        // Per-model personality calibration — empirically tests which model is best for each personality
+        let calibration = PersonalityCalibrationEngine(personalityRegistry: registry, modelRouter: councilRouter)
+        council.calibrationEngine = calibration
+        self.calibrationEngine = calibration
+
         // Start the local API server for agent integration
         let server = APIServer(container: container)
         server.workbenchManager = wb
@@ -269,7 +275,8 @@ struct GusApp: App {
                 ollamaService: menuBarViewModel?.ollamaService,
                 bitNetService: bitNetService,
                 sanityChecker: sanityChecker,
-                personalityRegistry: personalityRegistry
+                personalityRegistry: personalityRegistry,
+                calibrationEngine: calibrationEngine
             )
             .modelContainer(container)
         }

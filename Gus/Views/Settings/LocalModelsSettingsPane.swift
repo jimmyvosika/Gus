@@ -5,7 +5,8 @@ import SwiftUI
 /// Shows Ollama status, a curated model catalog grouped by tier,
 /// and controls for downloading/removing models.
 struct LocalModelsSettingsPane: View {
-    @Bindable var viewModel: LocalModelsViewModel
+    @State var viewModel: LocalModelsViewModel
+    @State private var expandedModels: Set<String> = []
 
     var body: some View {
         ScrollView {
@@ -55,9 +56,11 @@ struct LocalModelsSettingsPane: View {
             }
             .padding()
         }
-        .task {
-            await viewModel.checkOllamaStatus()
-            await viewModel.checkBitNetStatus()
+        .onAppear {
+            Task {
+                await viewModel.checkOllamaStatus()
+                await viewModel.checkBitNetStatus()
+            }
         }
     }
 
@@ -141,29 +144,150 @@ struct LocalModelsSettingsPane: View {
                 .font(.headline)
 
             ForEach(viewModel.installedModels) { model in
-                HStack {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(model.name)
-                            .font(.callout.bold())
-                        Text(model.displaySize)
+                installedModelRow(model)
+            }
+        }
+    }
+
+    private func installedModelRow(_ model: OllamaService.InstalledModel) -> some View {
+        let checker = viewModel.sanityChecker
+        let report = checker?.report(for: model.name)
+        let isRunningCheck = checker?.isCheckRunning(model.name) ?? false
+        let isExpanded = expandedModels.contains(model.name)
+
+        return VStack(spacing: 0) {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(model.name)
+                        .font(.callout.bold())
+                    Text(model.displaySize)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+
+                Spacer()
+
+                // Sanity status badge
+                if isRunningCheck {
+                    HStack(spacing: 4) {
+                        ProgressView()
+                            .controlSize(.small)
+                        Text("Testing…")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
+                } else {
+                    sanityBadge(for: report, modelName: model.name)
+                }
 
-                    Spacer()
-
-                    Button(role: .destructive) {
-                        Task { await viewModel.remove(modelID: model.name) }
+                // Test / Re-test button
+                if !isRunningCheck {
+                    Button {
+                        Task { await viewModel.runSanityCheck(modelID: model.name) }
                     } label: {
-                        Label("Remove", systemImage: "trash")
+                        Text(report == nil ? "Test" : "Re-test")
+                            .font(.caption)
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.small)
                 }
-                .padding(8)
-                .background(Color(.controlBackgroundColor).opacity(0.5), in: RoundedRectangle(cornerRadius: 6))
+
+                // Force Enable (quarantined only)
+                if let report, report.isQuarantined, !report.forceEnabled {
+                    Button {
+                        viewModel.forceEnableModel(modelID: model.name)
+                    } label: {
+                        Text("Force Enable")
+                            .font(.caption)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                }
+
+                Button(role: .destructive) {
+                    Task { await viewModel.remove(modelID: model.name) }
+                } label: {
+                    Label("Remove", systemImage: "trash")
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+            }
+
+            // Expandable detail row
+            if isExpanded, let report {
+                sanityDetailView(report)
+                    .padding(.top, 8)
             }
         }
+        .padding(8)
+        .background(Color(.controlBackgroundColor).opacity(0.5), in: RoundedRectangle(cornerRadius: 6))
+    }
+
+    @ViewBuilder
+    private func sanityBadge(for report: ModelSanityReport?, modelName: String) -> some View {
+        if let report {
+            Button {
+                if expandedModels.contains(modelName) {
+                    expandedModels.remove(modelName)
+                } else {
+                    expandedModels.insert(modelName)
+                }
+            } label: {
+                HStack(spacing: 3) {
+                    if report.isQuarantined && !report.forceEnabled {
+                        Text("⚠ Quarantined \(report.score)/\(report.total)")
+                            .foregroundStyle(.orange)
+                    } else {
+                        Text("✓ Passed \(report.score)/\(report.total)")
+                            .foregroundStyle(Color(red: 0.64, green: 0.9, blue: 0.21).opacity(0.85))
+                    }
+                    Text(expandedModels.contains(modelName) ? "▾" : "▸")
+                        .foregroundStyle(.secondary)
+                }
+                .font(.caption)
+            }
+            .buttonStyle(.plain)
+        } else {
+            Text("○ Untested")
+                .font(.caption)
+                .foregroundStyle(.secondary.opacity(0.6))
+        }
+    }
+
+    private func sanityDetailView(_ report: ModelSanityReport) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            ForEach(report.results, id: \.questionId) { result in
+                HStack(spacing: 6) {
+                    Text(result.passed ? "✓" : "✗")
+                        .foregroundColor(result.passed
+                            ? .secondary.opacity(0.55)
+                            : Color.orange.opacity(0.85))
+                    Text(result.category + ":")
+                        .foregroundColor(.secondary.opacity(0.35))
+                    if result.passed {
+                        Text(result.expectedSummary)
+                            .foregroundColor(.secondary.opacity(0.55))
+                    } else {
+                        Text(result.actualResponse.prefix(60) + (result.actualResponse.count > 60 ? "…" : ""))
+                            .foregroundColor(Color.orange.opacity(0.85))
+                        Text("— expected: \(result.expectedSummary)")
+                            .foregroundColor(.secondary.opacity(0.35))
+                    }
+                }
+                .font(.system(.caption2, design: .monospaced))
+                .lineLimit(1)
+            }
+
+            if report.quickPassOnly {
+                Text("Quick pass — skipped 7 remaining questions")
+                    .font(.system(.caption2, design: .monospaced))
+                    .foregroundColor(.secondary.opacity(0.25))
+                    .padding(.top, 4)
+            }
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color(.controlBackgroundColor).opacity(0.3), in: RoundedRectangle(cornerRadius: 6))
     }
 
     // MARK: - Catalog
@@ -266,11 +390,14 @@ struct LocalModelsSettingsPane: View {
                     case .notInstalled:
                         Label("Not Installed", systemImage: "circle")
                             .foregroundStyle(.secondary)
-                    case .installing(let stage, let progress):
-                        HStack(spacing: 8) {
-                            ProgressView(value: progress)
-                                .frame(width: 80)
-                            Text(stage.rawValue)
+                    case .installing(let stage, _):
+                        VStack(alignment: .trailing, spacing: 4) {
+                            ProgressView(
+                                value: Double(stage.step),
+                                total: Double(BitNetService.InstallStage.totalSteps)
+                            )
+                            .frame(width: 120)
+                            Text("Step \(stage.step) of \(BitNetService.InstallStage.totalSteps): \(stage.label)")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
@@ -316,18 +443,9 @@ struct LocalModelsSettingsPane: View {
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
 
-            Text("Prerequisites:")
-                .font(.subheadline)
-                .fontWeight(.medium)
-
-            VStack(alignment: .leading, spacing: 4) {
-                Label("git (xcode-select --install)", systemImage: "terminal")
-                Label("CMake (brew install cmake)", systemImage: "terminal")
-                Label("Clang (xcode-select --install)", systemImage: "terminal")
-                Label("conda (brew install miniforge)", systemImage: "terminal")
-            }
-            .font(.caption)
-            .foregroundStyle(.secondary)
+            Text("GUS will open Terminal to install any missing tools (Homebrew, CMake, conda), then continue automatically.")
+                .font(.caption)
+                .foregroundStyle(.tertiary)
 
             Button("Install BitNet") {
                 Task { await viewModel.installBitNet() }

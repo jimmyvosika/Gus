@@ -9,6 +9,8 @@ struct TaskChatHeaderView: View {
     var onExportJSON: (() -> Void)?
     var onCopyClipboard: (() -> Void)?
 
+    @State private var isTitleExpanded = false
+
     var body: some View {
         HStack(spacing: 10) {
             if let project = task.project {
@@ -18,8 +20,14 @@ struct TaskChatHeaderView: View {
             VStack(alignment: .leading, spacing: 3) {
                 Text(task.title)
                     .font(.headline)
-                    .lineLimit(1)
+                    .lineLimit(isTitleExpanded ? nil : 2)
                     .textSelection(.enabled)
+                    .onTapGesture {
+                        withAnimation(.easeInOut(duration: 0.2)) {
+                            isTitleExpanded.toggle()
+                        }
+                    }
+                    .help(task.title)
 
                 HStack(spacing: 8) {
                     if let project = task.project {
@@ -147,7 +155,7 @@ struct TaskChatHeaderView: View {
         case .done: .green
         case .inProgress: .blue
         case .investigating: .purple
-        case .awaitingReview: .orange
+        case .awaitingReview, .awaitingHuman: .orange
         case .paused: .yellow
         case .fresh: .secondary
         }

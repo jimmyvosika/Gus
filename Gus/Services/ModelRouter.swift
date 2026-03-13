@@ -18,6 +18,7 @@ final class ModelRouter: @unchecked Sendable {
     var qualityGate: QualityGate?
     var learningService: ModelLearningService?
     var bitNetService: BitNetService?
+    var sanityChecker: ModelSanityChecker?
     private var _fallbackExecutor: FallbackChainExecutor?
 
     var fallbackExecutor: FallbackChainExecutor? {
@@ -112,6 +113,10 @@ final class ModelRouter: @unchecked Sendable {
         }
         if ollamaService.isRunning {
             for installed in ollamaService.installedModels {
+                // Skip quarantined models
+                if let checker = sanityChecker, checker.isQuarantined(installed.name) {
+                    continue
+                }
                 let baseScore: Double
                 if let catalogEntry = ModelCatalogEntry.catalog.first(where: { installed.name.hasPrefix($0.id) }) {
                     switch catalogEntry.tier {

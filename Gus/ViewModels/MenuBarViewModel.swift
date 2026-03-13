@@ -514,6 +514,7 @@ final class MenuBarViewModel {
         content.title = "Gus"
         content.body = "5 minutes remaining on \(currentProjectName ?? "current block")"
         content.sound = .default
+        content.userInfo = ["type": "timer"]
 
         let request = UNNotificationRequest(
             identifier: "fiveMinWarning",

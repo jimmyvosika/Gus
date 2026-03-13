@@ -7,11 +7,35 @@ final class BitNetService: @unchecked Sendable {
 
     // MARK: - Types
 
-    enum InstallStage: String, Sendable {
-        case clone = "Cloning BitNet repository"
-        case conda = "Creating conda environment"
-        case pip = "Installing Python dependencies"
-        case build = "Building inference engine"
+    enum InstallStage: Sendable {
+        case prerequisites
+        case clone
+        case conda
+        case pip
+        case build
+
+        var label: String {
+            switch self {
+            case .prerequisites: return "Installing prerequisites"
+            case .clone: return "Cloning BitNet repository"
+            case .conda: return "Creating conda environment"
+            case .pip: return "Installing Python dependencies"
+            case .build: return "Downloading model & building engine"
+            }
+        }
+
+        /// Step number (1-based) out of total steps
+        var step: Int {
+            switch self {
+            case .prerequisites: return 1
+            case .clone: return 2
+            case .conda: return 3
+            case .pip: return 4
+            case .build: return 5
+            }
+        }
+
+        static let totalSteps = 5
     }
 
     enum InstallState: Sendable {
@@ -135,9 +159,9 @@ final class BitNetService: @unchecked Sendable {
 
     func checkPrerequisites() async -> [PrerequisiteResult] {
         async let gitCheck = runCommand("git", arguments: ["--version"])
-        async let cmakeCheck = runCommand("cmake", arguments: ["--version"])
+        async let cmakeCheck = findTool("cmake", versionArgs: ["--version"])
         async let clangCheck = runCommand("clang", arguments: ["--version"])
-        async let condaCheck = runCommand("conda", arguments: ["--version"])
+        async let condaCheck = findTool("conda", versionArgs: ["--version"])
 
         let (git, cmake, clang, conda) = await (gitCheck, cmakeCheck, clangCheck, condaCheck)
 
@@ -148,8 +172,8 @@ final class BitNetService: @unchecked Sendable {
                 installHint: "xcode-select --install"
             ),
             PrerequisiteResult(
-                name: "CMake", installed: cmake.exitCode == 0,
-                version: cmake.output.components(separatedBy: "\n").first?.components(separatedBy: " ").last,
+                name: "CMake", installed: cmake.found,
+                version: cmake.version,
                 installHint: "brew install cmake"
             ),
             PrerequisiteResult(
@@ -158,11 +182,60 @@ final class BitNetService: @unchecked Sendable {
                 installHint: "xcode-select --install"
             ),
             PrerequisiteResult(
-                name: "conda", installed: conda.exitCode == 0,
-                version: conda.output.trimmingCharacters(in: .whitespacesAndNewlines),
+                name: "conda", installed: conda.found,
+                version: conda.version,
                 installHint: "brew install miniforge"
             ),
         ]
+    }
+
+    /// Check for a tool on PATH first, then try well-known absolute paths.
+    /// Handles brew tools that sometimes don't get symlinked to /opt/homebrew/bin.
+    private func findTool(_ name: String, versionArgs: [String]) async -> (found: Bool, version: String?) {
+        // Try via PATH (enriched environment)
+        let pathCheck = await runCommand(name, arguments: versionArgs)
+        if pathCheck.exitCode == 0 {
+            let ver = pathCheck.output.components(separatedBy: "\n").first?
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            return (true, ver)
+        }
+
+        // Fallback: check well-known locations (brew Cellar, Caskroom, etc.)
+        let knownPaths: [String]
+        switch name {
+        case "cmake":
+            knownPaths = [
+                "/opt/homebrew/bin/cmake",
+                "/usr/local/bin/cmake",
+            ]
+            // Also glob the Cellar in case it's installed but not linked
+            let cellarGlob = "/opt/homebrew/Cellar/cmake"
+            if FileManager.default.fileExists(atPath: cellarGlob) {
+                return (true, nil)
+            }
+        case "conda":
+            knownPaths = [
+                "/opt/homebrew/bin/conda",
+                "/opt/homebrew/Caskroom/miniforge/base/bin/conda",
+                "/opt/homebrew/Caskroom/miniforge/base/condabin/conda",
+                "\(NSHomeDirectory())/miniforge3/bin/conda",
+                "\(NSHomeDirectory())/miniconda3/bin/conda",
+                "/usr/local/bin/conda",
+            ]
+        default:
+            knownPaths = []
+        }
+
+        for path in knownPaths {
+            if FileManager.default.fileExists(atPath: path) {
+                let check = await runCommand(path, arguments: versionArgs)
+                let ver = check.output.components(separatedBy: "\n").first?
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                return (true, ver)
+            }
+        }
+
+        return (false, nil)
     }
 
     // MARK: - Install
@@ -170,8 +243,18 @@ final class BitNetService: @unchecked Sendable {
     func install() async throws {
         let prereqs = await checkPrerequisites()
         let missing = prereqs.filter { !$0.installed }
-        if let first = missing.first {
-            throw BitNetError.prerequisiteMissing("\(first.name). Install via: \(first.installHint)")
+
+        if !missing.isEmpty {
+            try await installPrerequisites(missing)
+
+            // Re-check after installation
+            let recheck = await checkPrerequisites()
+            let stillMissing = recheck.filter { !$0.installed }
+            if let first = stillMissing.first {
+                let msg = "\(first.name) could not be installed automatically. Install manually via: \(first.installHint)"
+                installState = .failed(msg)
+                throw BitNetError.prerequisiteMissing(msg)
+            }
         }
 
         let fm = FileManager.default
@@ -216,12 +299,12 @@ final class BitNetService: @unchecked Sendable {
         }
         installState = .installing(stage: .pip, progress: 1.0)
 
-        // Stage 4: Build
+        // Stage 4: Download model & build
         installState = .installing(stage: .build, progress: 0.0)
-        logger.info("Building BitNet inference engine...")
+        logger.info("Downloading model and building BitNet inference engine...")
         let buildResult = await runCommand("conda", arguments: [
             "run", "-n", condaEnvName, "python", "setup_env.py",
-            "-md", "models/BitNet-b1.58-2B-4T", "-q", "i2_s"
+            "--hf-repo", "microsoft/BitNet-b1.58-2B-4T-gguf", "-q", "i2_s"
         ], workingDirectory: repoDir)
         guard buildResult.exitCode == 0 else {
             let msg = "Build failed: \(String(buildResult.output.suffix(500)))"
@@ -233,6 +316,121 @@ final class BitNetService: @unchecked Sendable {
         installState = .installed
         scanInstalledModels()
         logger.info("BitNet installation complete")
+    }
+
+    // MARK: - Prerequisite Auto-Install (via Terminal)
+
+    /// Builds a shell script that installs all missing prerequisites,
+    /// opens Terminal.app to run it, then polls until everything is available.
+    private func installPrerequisites(_ missing: [PrerequisiteResult]) async throws {
+        installState = .installing(stage: .prerequisites, progress: 0.0)
+        logger.info("Missing prerequisites: \(missing.map(\.name).joined(separator: ", "))")
+
+        // Build a single install script for all missing tools
+        var scriptLines: [String] = [
+            "echo '🔧 GUS — Installing BitNet prerequisites...'",
+            "echo ''",
+            "set -e",  // Stop on first error
+        ]
+
+        let needsXcodeCLT = missing.contains { $0.name == "git" || $0.name == "Clang" }
+        let needsBrew = missing.contains { $0.name == "CMake" || $0.name == "conda" }
+        let needsCMake = missing.contains { $0.name == "CMake" }
+        let needsConda = missing.contains { $0.name == "conda" }
+
+        // Ensure Xcode CLI Tools
+        if needsXcodeCLT {
+            scriptLines += [
+                "echo '→ Installing Xcode Command Line Tools...'",
+                "xcode-select --install 2>/dev/null || true",
+                "echo '  Waiting for Xcode CLT installer to complete...'",
+                "until xcode-select -p &>/dev/null; do sleep 5; done",
+                "echo '  ✓ Xcode Command Line Tools installed'",
+                "echo ''",
+            ]
+        }
+
+        // Ensure Homebrew (needed for cmake and miniforge)
+        if needsBrew {
+            scriptLines += [
+                "if ! command -v brew &>/dev/null; then",
+                "  echo '→ Installing Homebrew...'",
+                "  /bin/bash -c \"$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)\"",
+                "  eval \"$(/opt/homebrew/bin/brew shellenv 2>/dev/null || /usr/local/bin/brew shellenv 2>/dev/null)\"",
+                "  echo '  ✓ Homebrew installed'",
+                "  echo ''",
+                "fi",
+            ]
+        }
+
+        if needsCMake {
+            scriptLines += [
+                "echo '→ Installing CMake...'",
+                "brew install cmake",
+                "brew link cmake 2>/dev/null || true",
+                "echo '  ✓ CMake installed'",
+                "echo ''",
+            ]
+        }
+
+        if needsConda {
+            scriptLines += [
+                "echo '→ Installing Miniforge (conda)...'",
+                "brew install miniforge",
+                "brew link miniforge 2>/dev/null || true",
+                "conda init \"$(basename \"$SHELL\")\" 2>/dev/null || true",
+                "echo '  ✓ Miniforge installed'",
+                "echo ''",
+            ]
+        }
+
+        scriptLines += [
+            "echo '✅ All prerequisites installed! Return to GUS and click Install BitNet.'",
+            "echo ''",
+        ]
+
+        let fullScript = scriptLines.joined(separator: "\n")
+
+        // Write script to temp file so Terminal can source it cleanly
+        let tempScript = FileManager.default.temporaryDirectory
+            .appendingPathComponent("gus-install-prereqs-\(UUID().uuidString).sh")
+        try fullScript.write(to: tempScript, atomically: true, encoding: .utf8)
+
+        // Open Terminal.app and run the script
+        let appleScript = """
+        tell application "Terminal"
+            activate
+            do script "/bin/bash '\(tempScript.path)'"
+        end tell
+        """
+        logger.info("Opening Terminal to install prerequisites...")
+        let openResult = await runCommand("osascript", arguments: ["-e", appleScript])
+        if openResult.exitCode != 0 {
+            logger.warning("osascript failed: \(openResult.output)")
+            // Try fallback: open Terminal directly
+            _ = await runCommand("open", arguments: ["-a", "Terminal", tempScript.path])
+        }
+
+        // Poll until all missing tools become available (timeout 15 min)
+        let deadline = Date().addingTimeInterval(900)
+        while Date() < deadline {
+            try await Task.sleep(nanoseconds: 5_000_000_000) // 5 seconds
+
+            let recheck = await checkPrerequisites()
+            let stillMissing = recheck.filter { !$0.installed }
+
+            let progress = 1.0 - (Double(stillMissing.count) / Double(missing.count))
+            installState = .installing(stage: .prerequisites, progress: max(0.1, progress))
+
+            if stillMissing.isEmpty {
+                logger.info("All prerequisites now available")
+                try? FileManager.default.removeItem(at: tempScript)
+                return
+            }
+        }
+
+        try? FileManager.default.removeItem(at: tempScript)
+        throw BitNetError.installFailed("Prerequisite installation timed out. Complete the install in Terminal, then retry.")
     }
 
     func uninstall() throws {
@@ -383,6 +581,37 @@ final class BitNetService: @unchecked Sendable {
         max(1, text.count / 4)
     }
 
+    /// Build a process environment with common tool paths (Homebrew, conda, etc.)
+    /// GUI apps don't source .zshrc/.zprofile, so tools installed via Homebrew
+    /// or conda won't be on the default PATH.
+    private func enrichedEnvironment(merging extra: [String: String]? = nil) -> [String: String] {
+        var env = ProcessInfo.processInfo.environment
+        let currentPath = env["PATH"] ?? "/usr/bin:/bin:/usr/sbin:/sbin"
+
+        // Common tool paths that GUI apps miss
+        let additionalPaths = [
+            "/opt/homebrew/bin",           // Homebrew (Apple Silicon)
+            "/opt/homebrew/sbin",
+            "/usr/local/bin",              // Homebrew (Intel) + other user tools
+            "/usr/local/sbin",
+            "\(NSHomeDirectory())/miniforge3/condabin",   // conda via miniforge
+            "\(NSHomeDirectory())/miniconda3/condabin",   // conda via miniconda
+            "\(NSHomeDirectory())/anaconda3/condabin",    // conda via anaconda
+            "/opt/homebrew/Caskroom/miniforge/base/condabin",
+        ]
+
+        let missingPaths = additionalPaths.filter { !currentPath.contains($0) }
+        if !missingPaths.isEmpty {
+            env["PATH"] = (missingPaths + [currentPath]).joined(separator: ":")
+        }
+
+        if let extra {
+            for (k, v) in extra { env[k] = v }
+        }
+
+        return env
+    }
+
     private struct CommandResult: Sendable {
         let output: String
         let exitCode: Int32
@@ -431,6 +660,7 @@ final class BitNetService: @unchecked Sendable {
             if let wd = workingDirectory {
                 proc.currentDirectoryURL = wd
             }
+            proc.environment = enrichedEnvironment()
             let pipe = Pipe()
             let errPipe = Pipe()
             proc.standardOutput = pipe
@@ -480,11 +710,7 @@ final class BitNetService: @unchecked Sendable {
             if let wd = workingDirectory {
                 proc.currentDirectoryURL = wd
             }
-            if let env = environment {
-                var combined = ProcessInfo.processInfo.environment
-                for (k, v) in env { combined[k] = v }
-                proc.environment = combined
-            }
+            proc.environment = enrichedEnvironment(merging: environment)
             let pipe = Pipe()
             let errPipe = Pipe()
             proc.standardOutput = pipe

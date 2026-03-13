@@ -945,7 +945,7 @@ struct ProjectTasksView: View {
         openWindow(id: "main")
         AppActivation.showInDock()
         NotificationCenter.default.post(
-            name: .openAgentChat,
+            name: .openTaskChat,
             object: nil,
             userInfo: ["taskID": task.id]
         )
@@ -977,6 +977,8 @@ struct ProjectTasksView: View {
         case .fresh: "New"
         case .investigating: "Investigating"
         case .awaitingReview: "Review"
+        case .awaitingHuman: "Needs Answer"
+        case .paused: "Paused"
         case .inProgress, .done: nil
         }
     }
@@ -985,7 +987,8 @@ struct ProjectTasksView: View {
         switch task.progress {
         case .fresh: .blue
         case .investigating: .purple
-        case .awaitingReview: .orange
+        case .awaitingReview, .awaitingHuman: .orange
+        case .paused: .yellow
         case .inProgress, .done: .clear
         }
     }
