@@ -1,9 +1,11 @@
 import SwiftUI
 import SwiftData
 import Combine
+import UserNotifications
 
 @main
 struct GusApp: App {
+    @NSApplicationDelegateAdaptor(GusAppDelegate.self) var appDelegate
     let container: ModelContainer
 
     @State private var menuBarViewModel: MenuBarViewModel?
@@ -16,6 +18,8 @@ struct GusApp: App {
     private var simulatorAutomationService: SimulatorAutomationService?
     private let healthTracker = ProviderHealthTracker()
     private let bitNetService = BitNetService()
+    private var sanityChecker: ModelSanityChecker?
+    private let notificationDelegate = NotificationDelegate()
 
     private static let schema = Schema([
         Project.self, ProjectRules.self, Week.self,
@@ -40,7 +44,9 @@ struct GusApp: App {
         IntakeQuestion.self,
         UserPreference.self,
         WebTask.self,
-        SimulatorTask.self
+        SimulatorTask.self,
+        AgentChannel.self,
+        CouncilSession.self
     ])
 
     // MARK: - Migration from ShyftBlox
@@ -111,6 +117,10 @@ struct GusApp: App {
         let vm = MenuBarViewModel(modelContext: vmContext, workbenchManager: wb, workGraphService: wg)
         _menuBarViewModel = State(initialValue: vm)
 
+        // Sanity checker for local model validation
+        let checker = ModelSanityChecker(ollamaService: vm.ollamaService)
+        self.sanityChecker = checker
+
         // Smart model routing services (shared across all pipelines)
         let qualityGate = QualityGate()
         let learningService = ModelLearningService()
@@ -118,6 +128,7 @@ struct GusApp: App {
         vm.agentScheduler.qualityGate = qualityGate
         vm.agentScheduler.learningService = learningService
         vm.agentScheduler.bitNetService = bitNetService
+        vm.agentScheduler.sanityChecker = checker
 
         // Start the local API server for agent integration
         let server = APIServer(container: container)
@@ -134,6 +145,9 @@ struct GusApp: App {
             simulatorManager: simulatorManager
         )
 
+        // Set notification delegate so tapping notifications opens the right view
+        UNUserNotificationCenter.current().delegate = notificationDelegate
+
         vm.requestNotificationPermission()
         vm.refreshSuggestions()
     }
@@ -145,6 +159,7 @@ struct GusApp: App {
                     MenuBarView(viewModel: vm)
                     NudgeWindowController(nudgeService: vm.nudgeService)
                     DashboardAutoOpener()
+                    NotificationWindowOpener()
                 }
             }
         } label: {
@@ -225,7 +240,8 @@ struct GusApp: App {
                 idleDetectionService: menuBarViewModel?.idleDetectionService,
                 calendarService: menuBarViewModel?.calendarService,
                 ollamaService: menuBarViewModel?.ollamaService,
-                bitNetService: bitNetService
+                bitNetService: bitNetService,
+                sanityChecker: sanityChecker
             )
             .modelContainer(container)
         }
@@ -268,6 +284,28 @@ struct DashboardAutoOpener: View {
                 hasOpened = true
                 openWindow(id: "main")
                 AppActivation.bringAllWindowsToFront()
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .openMainDashboard)) { _ in
+                openWindow(id: "main")
+                AppActivation.bringAllWindowsToFront()
+            }
+    }
+}
+
+// MARK: - Notification Window Opener
+
+/// Hidden view that listens for notification taps and opens the correct window.
+struct NotificationWindowOpener: View {
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some View {
+        Color.clear
+            .frame(width: 0, height: 0)
+            .onReceive(NotificationCenter.default.publisher(for: .notificationOpenProject)) { notification in
+                if let projectID = notification.userInfo?["projectID"] as? UUID {
+                    openWindow(id: "tasks", value: projectID)
+                    AppActivation.bringAllWindowsToFront()
+                }
             }
     }
 }
