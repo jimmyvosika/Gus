@@ -209,7 +209,10 @@ final class TaskIntakeViewModel: @unchecked Sendable {
         let task = ProjectTask(title: trimmed, project: project)
         task.isAITask = true
         task.owner = .ai
-        task.progress = .fresh
+        // Use .investigating so the AgentScheduler won't pick this up while intake is active.
+        // The scheduler only grabs .fresh and .inProgress tasks.
+        // queueForLater() sets .fresh, and runNow() sets .investigating before pipeline start.
+        task.progress = .investigating
         if !attachedFiles.isEmpty {
             task.intakeAttachmentPaths = attachedFiles.map(\.path)
         }

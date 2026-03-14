@@ -2,8 +2,10 @@ import SwiftUI
 
 struct PersonalitiesSettingsPane: View {
     var registry: PersonalityRegistry?
+    var calibrationEngine: PersonalityCalibrationEngine?
     @State private var selectedCategory: PersonalityCategory?
     @State private var expandedID: String?
+    @State private var showScoreDetail: CalibrationScore?
 
     private var personalities: [AgentPersonality] {
         if let cat = selectedCategory {
@@ -30,12 +32,37 @@ struct PersonalitiesSettingsPane: View {
                 }
             }
 
-            // Stats
+            // Stats + Calibration
             HStack(spacing: 16) {
                 Text("\(registry?.allPersonalities.count ?? 0) total")
                     .font(.caption).foregroundStyle(.secondary)
                 Text("\(registry?.discoveredPersonalities.count ?? 0) discovered")
                     .font(.caption).foregroundStyle(.orange)
+
+                Spacer()
+
+                if let engine = calibrationEngine {
+                    if engine.isRunning {
+                        HStack(spacing: 6) {
+                            ProgressView(value: engine.progress.fraction)
+                                .frame(width: 100)
+                            Text("\(engine.progress.completed)/\(engine.progress.total)")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                    } else {
+                        Button {
+                            Task { await engine.calibrateAll() }
+                        } label: {
+                            Label("Calibrate Models", systemImage: "wand.and.stars")
+                        }
+                        .controlSize(.small)
+
+                        if let lastDate = engine.lastCalibratedAt {
+                            Text("Last: \(lastDate, style: .relative) ago")
+                                .font(.caption2).foregroundStyle(.tertiary)
+                        }
+                    }
+                }
             }
 
             Divider()
@@ -50,6 +77,9 @@ struct PersonalitiesSettingsPane: View {
             }
         }
         .padding()
+        .sheet(item: $showScoreDetail) { detail in
+            CalibrationScoreDetailView(score: detail)
+        }
     }
 
     @ViewBuilder
@@ -114,6 +144,37 @@ struct PersonalitiesSettingsPane: View {
                     if let model = p.bestModelID {
                         Text("Best model: \(model)").font(.caption2).foregroundStyle(.tertiary)
                     }
+
+                    // Calibration scores
+                    if let engine = calibrationEngine {
+                        let pScores = engine.scores(for: p.id)
+                        if !pScores.isEmpty {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Model Scores").font(.caption2).fontWeight(.medium).foregroundStyle(.secondary)
+                                ForEach(pScores, id: \.id) { cal in
+                                    HStack(spacing: 6) {
+                                        scoreIndicator(cal.score)
+                                        Text(cal.modelID)
+                                            .font(.caption2)
+                                            .foregroundStyle(.secondary)
+                                        Text("\(cal.score)/10")
+                                            .font(.caption2)
+                                            .fontWeight(.semibold)
+                                            .foregroundStyle(scoreColor(cal.score))
+                                        Spacer()
+                                        Button("Details") {
+                                            showScoreDetail = cal
+                                        }
+                                        .buttonStyle(.plain)
+                                        .font(.caption2)
+                                        .foregroundStyle(.blue)
+                                    }
+                                }
+                            }
+                            .padding(.top, 4)
+                        }
+                    }
+
                     if !p.isBuiltIn {
                         HStack {
                             Button("Delete") { registry?.retire(id: p.id) }
@@ -129,5 +190,65 @@ struct PersonalitiesSettingsPane: View {
         .padding(.vertical, 4)
         .padding(.horizontal, 8)
         .background(expandedID == p.id ? Color.primary.opacity(0.03) : .clear, in: RoundedRectangle(cornerRadius: 6))
+    }
+
+    private func scoreIndicator(_ score: Int) -> some View {
+        Circle()
+            .fill(scoreColor(score))
+            .frame(width: 8, height: 8)
+    }
+
+    private func scoreColor(_ score: Int) -> Color {
+        if score >= 7 { return .green }
+        if score >= 4 { return .orange }
+        return .red
+    }
+}
+
+// MARK: - Calibration Score Detail Sheet
+
+struct CalibrationScoreDetailView: View {
+    let score: CalibrationScore
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text(score.personalityID)
+                    .font(.headline)
+                Text("on")
+                    .foregroundStyle(.secondary)
+                Text(score.modelID)
+                    .font(.headline)
+                Spacer()
+                Text("\(score.score)/10")
+                    .font(.title2.bold())
+                    .foregroundStyle(score.score >= 7 ? .green : score.score >= 4 ? .orange : .red)
+            }
+
+            Text("Tested: \(score.testedAt, style: .date) at \(score.testedAt, style: .time)")
+                .font(.caption).foregroundStyle(.secondary)
+
+            Divider()
+
+            Text("Judge Response").font(.subheadline.bold())
+            ScrollView {
+                Text(score.judgeResponse)
+                    .font(.caption)
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .frame(maxHeight: 100)
+
+            Text("Test Response").font(.subheadline.bold())
+            ScrollView {
+                Text(score.testResponse)
+                    .font(.caption)
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .frame(maxHeight: 200)
+        }
+        .padding()
+        .frame(width: 600, height: 500)
     }
 }

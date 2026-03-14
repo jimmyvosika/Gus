@@ -84,6 +84,13 @@ final class PersonalityRegistry: @unchecked Sendable {
         if !p.isBuiltIn { persistDiscovered(p) }
     }
 
+    func setBestModel(id: String, modelID: String) {
+        guard var p = personalities[id] else { return }
+        p.bestModelID = modelID
+        personalities[id] = p
+        if !p.isBuiltIn { persistDiscovered(p) }
+    }
+
     func recordUsage(id: String, success: Bool) {
         guard var p = personalities[id] else { return }
         p.usageCount += 1

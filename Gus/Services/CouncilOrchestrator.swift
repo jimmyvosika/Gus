@@ -12,6 +12,7 @@ final class CouncilOrchestrator: @unchecked Sendable {
     var fallbackExecutor: FallbackChainExecutor?
     var ollamaService: OllamaService?
     var questionRouter: QuestionRouter?
+    var calibrationEngine: PersonalityCalibrationEngine?
 
     // Active session state
     private(set) var activeSession: CouncilSession?
@@ -424,12 +425,29 @@ final class CouncilOrchestrator: @unchecked Sendable {
     }
 
     private func callLLM(prompt: String, personality: AgentPersonality) async -> LLMResult? {
-        // Try FallbackChainExecutor first
+        // Build preferred model from calibration scores (if available)
+        var preferred: (provider: LLMProvider, model: String, apiKey: String)?
+        if let calibration = calibrationEngine,
+           let bestOption = calibration.bestModel(for: personality.id) {
+            let apiKey: String
+            if bestOption.provider == .ollama || bestOption.provider == .bitnet {
+                apiKey = ""
+            } else if let keychainKey = bestOption.provider.apiKeychainKey,
+                      let key = KeychainHelper.load(key: keychainKey) {
+                apiKey = key
+            } else {
+                apiKey = ""
+            }
+            preferred = (bestOption.provider, bestOption.model, apiKey)
+            logger.info("Calibration: using \(bestOption.provider.rawValue):\(bestOption.model) for \(personality.id)")
+        }
+
+        // Try FallbackChainExecutor first (with calibrated model preference)
         if let executor = fallbackExecutor {
             if let result = try? await executor.execute(
                 prompt: prompt,
                 stepType: .analysis,
-                preferred: nil,
+                preferred: preferred,
                 label: personality.id,
                 skipQualityGate: true
             ) {
@@ -439,7 +457,7 @@ final class CouncilOrchestrator: @unchecked Sendable {
             }
         }
 
-        // Fallback to Ollama
+        // Fallback to Ollama (use calibrated bestModelID if set)
         if let ollama = ollamaService, ollama.isRunning {
             let models = ollama.installedModels
             let modelName = personality.bestModelID ?? models.first?.name ?? "llama3"
