@@ -5,23 +5,21 @@ import SwiftData
 struct TaskChatView: View {
     @State private var viewModel: TaskChatViewModel
     @Binding var pendingTaskID: UUID?
-    @State private var showCouncil = false
+    @State private var isCreatingTask = false
+    @State private var newTaskTitle = ""
 
     var councilOrchestrator: CouncilOrchestrator?
-    var channelService: ChannelService?
     var personalityRegistry: PersonalityRegistry?
 
     init(
         modelContext: ModelContext,
         pendingTaskID: Binding<UUID?>,
         councilOrchestrator: CouncilOrchestrator? = nil,
-        channelService: ChannelService? = nil,
         personalityRegistry: PersonalityRegistry? = nil
     ) {
         _viewModel = State(initialValue: TaskChatViewModel(modelContext: modelContext))
         _pendingTaskID = pendingTaskID
         self.councilOrchestrator = councilOrchestrator
-        self.channelService = channelService
         self.personalityRegistry = personalityRegistry
     }
 
@@ -64,6 +62,34 @@ struct TaskChatView: View {
                 .foregroundStyle(.secondary)
             }
             .padding(12)
+
+            // New Task button
+            Button {
+                isCreatingTask = true
+            } label: {
+                Label("New Task", systemImage: "plus")
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.small)
+            .padding(.horizontal, 12)
+
+            if isCreatingTask {
+                HStack {
+                    TextField("What needs doing?", text: $newTaskTitle)
+                        .textFieldStyle(.roundedBorder)
+                        .onSubmit {
+                            viewModel.createTaskAndOpenChat(title: newTaskTitle, project: nil)
+                            newTaskTitle = ""
+                            isCreatingTask = false
+                        }
+                    Button("Cancel") {
+                        isCreatingTask = false
+                        newTaskTitle = ""
+                    }
+                    .controlSize(.small)
+                }
+                .padding(.horizontal, 12)
+            }
 
             // Search bar
             HStack(spacing: 6) {
@@ -122,7 +148,7 @@ struct TaskChatView: View {
                     ForEach(viewModel.sections) { section in
                         Section {
                             ForEach(section.items) { item in
-                                TaskChatRowView(item: item)
+                                TaskSidebarRowView(item: item)
                                     .tag(item.id)
                                     .contextMenu {
                                         if item.progress == .paused {
@@ -168,10 +194,22 @@ struct TaskChatView: View {
 
     @ViewBuilder
     private func sectionHeader(_ section: TaskChatSidebarSection) -> some View {
-        if section.id == "attention" {
+        if section.id == SidebarSectionType.needsAttention.rawValue {
             Label("Needs Attention", systemImage: "exclamationmark.bubble.fill")
                 .font(.subheadline.bold())
                 .foregroundStyle(.orange)
+        } else if section.id == SidebarSectionType.active.rawValue {
+            Label("Active", systemImage: "bolt.fill")
+                .font(.subheadline.bold())
+                .foregroundStyle(.green)
+        } else if section.id == SidebarSectionType.queued.rawValue {
+            Label("Queued", systemImage: "clock")
+                .font(.subheadline.bold())
+                .foregroundStyle(.secondary)
+        } else if section.id == SidebarSectionType.completed.rawValue {
+            Label("Completed", systemImage: "checkmark.circle.fill")
+                .font(.subheadline.bold())
+                .foregroundStyle(.secondary.opacity(0.6))
         } else if let project = section.project {
             HStack(spacing: 6) {
                 ProjectIconView(project: project, size: 14)
@@ -204,17 +242,7 @@ struct TaskChatView: View {
                     }
                     .toggleStyle(.button)
                     .controlSize(.small)
-                    .padding(.trailing, councilOrchestrator?.activeSession?.taskID == viewModel.selectedTaskID ? 0 : 12)
-
-                    if councilOrchestrator?.activeSession?.taskID == viewModel.selectedTaskID {
-                        Picker("View", selection: $showCouncil) {
-                            Text("Chat").tag(false)
-                            Text("Council").tag(true)
-                        }
-                        .pickerStyle(.segmented)
-                        .frame(width: 160)
-                        .padding(.trailing, 12)
-                    }
+                    .padding(.trailing, 12)
                 }
                 Divider()
 
@@ -238,54 +266,52 @@ struct TaskChatView: View {
                     .background(Color.orange.opacity(0.08))
                 }
 
-                if showCouncil,
-                   let council = councilOrchestrator,
-                   let session = council.activeSession,
-                   session.taskID == viewModel.selectedTaskID,
-                   let channelSvc = channelService,
-                   let registry = personalityRegistry {
-                    CouncilChannelView(viewModel: CouncilChannelViewModel(
-                        channelID: session.channelID,
-                        channelService: channelSvc,
-                        registry: registry
-                    ))
+                if viewModel.filteredMessages.isEmpty {
+                    emptyTaskState(task)
                 } else {
-                    if viewModel.filteredMessages.isEmpty {
-                        emptyTaskState(task)
-                    } else {
-                        ScrollViewReader { proxy in
-                            ScrollView {
-                                LazyVStack(spacing: 2) {
-                                    ForEach(viewModel.filteredMessages, id: \.id) { message in
-                                        ChatMessageView(
+                    ScrollViewReader { proxy in
+                        ScrollView {
+                            LazyVStack(alignment: .leading, spacing: 4) {
+                                ForEach(viewModel.filteredMessages, id: \.id) { message in
+                                    // Council events with a session are grouped -- only render councilDecision,
+                                    // which pulls in siblings via CouncilBlockView.
+                                    // Non-council events and councilDecision render normally.
+                                    if message.councilSessionID == nil ||
+                                       message.resolvedEventType == .councilDecision ||
+                                       ![TimelineEventType.councilStart, .councilProposal, .councilCritique, .councilVote].contains(message.resolvedEventType) {
+                                        TimelineEventView(
                                             message: message,
-                                            onAnswerQuestion: { msg, answer in
-                                                viewModel.answerQuestion(message: msg, answer: answer)
-                                            },
-                                            onArtifactTap: { path in
-                                                viewModel.selectedArtifactPath = path
-                                            }
+                                            allMessages: viewModel.filteredMessages,
+                                            onAnswer: { msg, answer in viewModel.answerQuestion(message: msg, answer: answer) },
+                                            onArtifactPreview: { path in viewModel.selectedArtifactPath = path }
                                         )
                                         .id(message.id)
                                     }
                                 }
-                                .padding(.vertical, 12)
                             }
-                            .background(Color(.windowBackgroundColor))
-                            .onChange(of: viewModel.filteredMessages.count) {
-                                if let last = viewModel.filteredMessages.last {
-                                    withAnimation(.easeOut(duration: 0.2)) {
-                                        proxy.scrollTo(last.id, anchor: .bottom)
-                                    }
+                            .padding()
+                        }
+                        .background(Color(.windowBackgroundColor))
+                        .onChange(of: viewModel.scrollToMessageIndex) { _, index in
+                            if let index, index < viewModel.filteredMessages.count {
+                                withAnimation {
+                                    proxy.scrollTo(viewModel.filteredMessages[index].id, anchor: .top)
+                                }
+                            }
+                        }
+                        .onChange(of: viewModel.filteredMessages.count) {
+                            if let last = viewModel.filteredMessages.last {
+                                withAnimation(.easeOut(duration: 0.2)) {
+                                    proxy.scrollTo(last.id, anchor: .bottom)
                                 }
                             }
                         }
                     }
-
-                    Divider()
-                    inputBar
-                    statsBar
                 }
+
+                Divider()
+                inputBar
+                statsBar
             } else {
                 // No task selected
                 VStack(spacing: 16) {

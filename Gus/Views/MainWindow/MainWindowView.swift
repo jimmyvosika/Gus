@@ -77,7 +77,6 @@ struct MainWindowView: View {
                 modelContext: modelContext,
                 pendingTaskID: $pendingAgentTaskID,
                 councilOrchestrator: menuBarVM.agentScheduler.councilOrchestrator,
-                channelService: menuBarVM.agentScheduler.councilOrchestrator?.channelService,
                 personalityRegistry: menuBarVM.agentScheduler.personalityRegistry
             )
             .tabItem { Label("Task Chat", systemImage: "bubble.left.and.bubble.right") }
