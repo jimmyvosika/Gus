@@ -1016,19 +1016,6 @@ enum PersonalityCategory: String, Codable, CaseIterable, Sendable {
     }
 }
 
-// MARK: - Channel Message Type
-
-enum ChannelMessageType: String, Codable, Sendable {
-    case proposal = "proposal"
-    case critique = "critique"
-    case question = "question"
-    case answer = "answer"
-    case vote = "vote"
-    case consensus = "consensus"
-    case status = "status"
-    case humanDirective = "human_directive"
-}
-
 // MARK: - Council Phase
 
 enum CouncilPhase: String, Codable, Sendable {

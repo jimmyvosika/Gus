@@ -9,20 +9,10 @@ struct TaskIntakeView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            // Progress bar
-            IntakeProgressBar(state: viewModel.state)
-            Divider()
-
             // Content based on state
             switch viewModel.state {
             case .projectSelection:
-                ProjectPickerGrid(
-                    projects: viewModel.availableProjects,
-                    onSelect: { viewModel.selectProject($0) },
-                    pendingFolderProject: viewModel.pendingFolderProject,
-                    onSetFolder: { path in viewModel.setFolderAndContinue(path: path) },
-                    onCancelFolder: { viewModel.cancelFolderPrompt() }
-                )
+                projectSelectionView
 
             case .taskDescription:
                 taskDescriptionView
@@ -31,25 +21,11 @@ struct TaskIntakeView: View {
                 scanningView
 
             case .questioning:
-                QuestionFlowView(viewModel: viewModel)
+                questioningPlaceholderView
 
             case .scopeReview:
                 if let spec = viewModel.taskSpec {
-                    TaskSpecReviewCard(
-                        spec: spec,
-                        onRunNow: { Task { await viewModel.runNow() } },
-                        onQueueLater: { viewModel.queueForLater() },
-                        onEdit: { viewModel.state = .questioning },
-                        onRevise: { feedback in
-                            Task { await viewModel.revisePlan(feedback: feedback) }
-                        },
-                        isRevising: viewModel.isRevisingPlan,
-                        answeredQuestions: viewModel.allAnsweredQuestions,
-                        attachmentPaths: viewModel.currentTask?.intakeAttachmentPaths ?? [],
-                        additionalNotes: viewModel.additionalNotes,
-                        taskDescription: viewModel.taskDescription,
-                        projectName: viewModel.selectedProject?.name ?? ""
-                    )
+                    scopeReviewView(spec: spec)
                 } else if viewModel.isDeterminingScope {
                     scopeDeterminingView
                 }
@@ -58,7 +34,7 @@ struct TaskIntakeView: View {
                 queuedView
 
             case .executing:
-                ActivityStreamView(viewModel: viewModel)
+                executingView
 
             case .completed:
                 completedView
@@ -115,9 +91,6 @@ struct TaskIntakeView: View {
                     RoundedRectangle(cornerRadius: 8)
                         .stroke(Color.secondary.opacity(0.2), lineWidth: 1)
                 )
-
-            AttachmentDropZone(viewModel: viewModel)
-                .frame(maxWidth: 500)
 
             Button {
                 Task { await viewModel.submitTaskDescription() }
@@ -240,6 +213,160 @@ struct TaskIntakeView: View {
 
     private var completedView: some View {
         CompletedTaskDetailView(viewModel: viewModel)
+    }
+
+    // MARK: - Project Selection (placeholder for removed ProjectPickerGrid)
+
+    private var projectSelectionView: some View {
+        VStack(spacing: 16) {
+            Spacer()
+            Text("Select a Project")
+                .font(.title2.bold())
+
+            ForEach(viewModel.availableProjects) { project in
+                Button {
+                    viewModel.selectProject(project)
+                } label: {
+                    HStack(spacing: 8) {
+                        if project.iconType == "emoji" && !project.iconEmoji.isEmpty {
+                            Text(project.iconEmoji)
+                        } else {
+                            Circle()
+                                .fill(Color(hex: project.colorHex))
+                                .frame(width: 16, height: 16)
+                        }
+                        Text(project.name)
+                    }
+                    .frame(maxWidth: 300, alignment: .leading)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .background(Color(.controlBackgroundColor))
+                    .clipShape(RoundedRectangle(cornerRadius: 8))
+                }
+                .buttonStyle(.plain)
+            }
+
+            if let pending = viewModel.pendingFolderProject {
+                Text("'\(pending.name)' needs a local folder path.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            Spacer()
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .padding()
+    }
+
+    // MARK: - Questioning (placeholder for removed QuestionFlowView)
+
+    private var questioningPlaceholderView: some View {
+        VStack(spacing: 16) {
+            Spacer()
+            if viewModel.isGeneratingQuestions {
+                ProgressView()
+                    .controlSize(.large)
+                Text("Generating questions...")
+                    .font(.title3)
+                    .foregroundStyle(.secondary)
+            } else {
+                Text("Questions are handled inline in chat.")
+                    .font(.title3)
+                    .foregroundStyle(.secondary)
+            }
+            Spacer()
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    // MARK: - Scope Review (placeholder for removed TaskSpecReviewCard)
+
+    private func scopeReviewView(spec: TaskSpec) -> some View {
+        VStack(spacing: 16) {
+            Spacer()
+
+            Image(systemName: spec.scope.icon)
+                .font(.system(size: 36))
+                .foregroundStyle(.blue)
+
+            Text("Scope: \(spec.scope.label)")
+                .font(.title2.bold())
+
+            Text("Estimated: ~\(spec.estimatedMinutes) min")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+
+            if !spec.deliverables.isEmpty {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Deliverables:")
+                        .font(.caption.bold())
+                    ForEach(Array(spec.deliverables.enumerated()), id: \.offset) { idx, item in
+                        Text("\(idx + 1). \(item)")
+                            .font(.caption)
+                    }
+                }
+                .padding()
+                .frame(maxWidth: 400, alignment: .leading)
+                .background(Color(.controlBackgroundColor))
+                .clipShape(RoundedRectangle(cornerRadius: 8))
+            }
+
+            HStack(spacing: 12) {
+                Button {
+                    Task { await viewModel.runNow() }
+                } label: {
+                    Label("Run Now", systemImage: "play.fill")
+                }
+                .buttonStyle(.borderedProminent)
+
+                Button {
+                    viewModel.queueForLater()
+                } label: {
+                    Label("Queue for Later", systemImage: "moon.fill")
+                }
+                .buttonStyle(.bordered)
+            }
+
+            Spacer()
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    // MARK: - Executing (placeholder for removed ActivityStreamView)
+
+    private var executingView: some View {
+        VStack(spacing: 16) {
+            Spacer()
+
+            ProgressView()
+                .controlSize(.large)
+
+            Text("Executing task...")
+                .font(.title3)
+                .foregroundStyle(.secondary)
+
+            if let phase = viewModel.currentPhase {
+                Text("Phase: \(phase.rawValue)")
+                    .font(.caption)
+                    .foregroundStyle(.tertiary)
+            }
+
+            if viewModel.totalTokens > 0 {
+                Text("Tokens: \(viewModel.totalTokens) | Cost: $\(String(format: "%.4f", viewModel.totalCostCents / 100))")
+                    .font(.caption)
+                    .foregroundStyle(.tertiary)
+            }
+
+            Button {
+                viewModel.cancelRun()
+            } label: {
+                Label("Cancel", systemImage: "xmark.circle")
+            }
+            .buttonStyle(.bordered)
+
+            Spacer()
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     // MARK: - Failed

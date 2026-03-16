@@ -2,6 +2,67 @@ import Foundation
 import SwiftData
 import os
 
+// MARK: - Activity Log Entry (moved from deleted ActivityLogEntry.swift)
+
+/// A dual-layer log entry for the task execution activity stream.
+struct ActivityLogEntry: Identifiable, Sendable {
+    let id: UUID
+    let timestamp: Date
+    let category: Category
+    let userMessage: String
+    let devDetail: String?
+    let icon: String
+    let accentColorHex: String
+
+    enum Category: String, Sendable, CaseIterable {
+        case milestone
+        case progress
+        case question
+        case answer
+        case error
+        case dev
+
+        var defaultIcon: String {
+            switch self {
+            case .milestone: "flag.fill"
+            case .progress: "circle.lefthalf.filled"
+            case .question: "questionmark.circle.fill"
+            case .answer: "text.bubble.fill"
+            case .error: "exclamationmark.triangle.fill"
+            case .dev: "wrench.and.screwdriver"
+            }
+        }
+
+        var defaultColorHex: String {
+            switch self {
+            case .milestone: "#2D7FF9"
+            case .progress: "#29C07F"
+            case .question: "#F6B73C"
+            case .answer: "#8B6CFF"
+            case .error: "#E44B4B"
+            case .dev: "#888888"
+            }
+        }
+    }
+
+    init(
+        category: Category,
+        userMessage: String,
+        devDetail: String? = nil,
+        icon: String? = nil,
+        accentColorHex: String? = nil,
+        timestamp: Date = Date()
+    ) {
+        self.id = UUID()
+        self.timestamp = timestamp
+        self.category = category
+        self.userMessage = userMessage
+        self.devDetail = devDetail
+        self.icon = icon ?? category.defaultIcon
+        self.accentColorHex = accentColorHex ?? category.defaultColorHex
+    }
+}
+
 /// ViewModel for the Task Intake & Smart Q&A flow.
 ///
 /// Manages the full lifecycle: project selection → task description → context scanning →
