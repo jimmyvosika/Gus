@@ -69,4 +69,7 @@ protocol EmailProviderProtocol: Sendable {
 
     /// Get the authenticated user's profile.
     func getUserProfile(accessToken: String) async throws -> EmailUserProfile
+
+    /// Fetch authentication and security-related headers for a message.
+    func fetchRawHeaders(accessToken: String, messageID: String) async throws -> [String: String]
 }

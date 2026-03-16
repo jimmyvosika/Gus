@@ -87,6 +87,26 @@ struct GmailProvider: EmailProviderProtocol, Sendable {
         return EmailUserProfile(emailAddress: profile.emailAddress, displayName: profile.emailAddress)
     }
 
+    func fetchRawHeaders(accessToken: String, messageID: String) async throws -> [String: String] {
+        let metadataHeaders = "Authentication-Results,Received-SPF,Return-Path,Received,Reply-To"
+        let url = "\(Self.baseURL)/messages/\(messageID)?format=metadata&metadataHeaders=\(metadataHeaders)"
+        let data = try await apiRequest(url: url, accessToken: accessToken)
+
+        guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let payload = json["payload"] as? [String: Any],
+              let headers = payload["headers"] as? [[String: String]] else {
+            return [:]
+        }
+
+        var result: [String: String] = [:]
+        for header in headers {
+            if let name = header["name"], let value = header["value"] {
+                result[name] = value
+            }
+        }
+        return result
+    }
+
     // MARK: - Private
 
     private func apiRequest(url: String, accessToken: String) async throws -> Data {

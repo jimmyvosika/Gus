@@ -78,6 +78,24 @@ struct OutlookProvider: EmailProviderProtocol, Sendable {
         )
     }
 
+    func fetchRawHeaders(accessToken: String, messageID: String) async throws -> [String: String] {
+        let url = "\(Self.baseURL)/messages/\(messageID)?$select=internetMessageHeaders"
+        let data = try await apiRequest(url: url, accessToken: accessToken)
+
+        guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let headers = json["internetMessageHeaders"] as? [[String: String]] else {
+            return [:]
+        }
+
+        var result: [String: String] = [:]
+        for header in headers {
+            if let name = header["name"], let value = header["value"] {
+                result[name] = value
+            }
+        }
+        return result
+    }
+
     // MARK: - Private
 
     private func apiRequest(url: String, accessToken: String) async throws -> Data {
