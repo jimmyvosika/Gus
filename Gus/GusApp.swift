@@ -127,9 +127,9 @@ struct GusApp: App {
 
         // Council system — multi-agent collaboration with personalities
         let registry = PersonalityRegistry()
-        let channelService = ChannelService()
         let votingEngine = CouncilVotingEngine()
-        let council = CouncilOrchestrator(registry: registry, channelService: channelService, votingEngine: votingEngine)
+        let councilContext = ModelContext(container)
+        let council = CouncilOrchestrator(registry: registry, votingEngine: votingEngine, modelContext: councilContext)
         council.ollamaService = vm.ollamaService
         let discovery = PersonalityDiscovery(registry: registry)
         discovery.ollamaService = vm.ollamaService
@@ -158,9 +158,16 @@ struct GusApp: App {
         council.fallbackExecutor = councilRouter.fallbackExecutor
         discovery.fallbackExecutor = councilRouter.fallbackExecutor
 
+        // Wire threat filter pipeline for email security scoring
+        if let executor = councilRouter.fallbackExecutor {
+            let threatPipeline = ThreatFilterPipeline(fallbackExecutor: executor)
+            vm.emailSyncService.threatPipeline = threatPipeline
+        }
+
         // Per-model personality calibration — empirically tests which model is best for each personality
         let calibration = PersonalityCalibrationEngine(personalityRegistry: registry, modelRouter: councilRouter)
         council.calibrationEngine = calibration
+        vm.agentScheduler.calibrationEngine = calibration
         self.calibrationEngine = calibration
 
         // Start the local API server for agent integration
