@@ -35,22 +35,41 @@ All events flow through a single model: `TaskMessage` (SwiftData). New propertie
 var personalityID: String = ""        // kebab-case ID
 var personalityName: String = ""      // display name (denormalized)
 var personalityEmoji: String = ""     // avatar emoji
-var personalityCategory: String = ""  // ideation/engineering/research/etc.
+var personalityCategory: String = ""  // PersonalityCategory.rawValue — must match enum
 
 // Timeline structure
 var timelineEventType: String = "text" // TimelineEventType enum raw value
-var parentMessageID: UUID?            // for reply threading
+var parentMessageID: UUID?            // for reply threading (soft ref — guard nil at render)
 var councilSessionID: UUID?           // groups council events together
 var expandedContent: String = ""      // full proposal/critique (progressive depth)
 var isCollapsible: Bool = false       // true for council events, phase transitions
 
+// Council metadata
+var councilScore: Double = 0.0        // winning proposal score (e.g., 8.2)
+var councilRoundCount: Int = 0        // how many debate rounds occurred
+
 // Artifact enrichment
 var artifactType: String = ""         // file, pdf, image, code, spreadsheet, html
+var artifactFileSize: Int64 = 0       // bytes, captured at write time. 0 = unknown.
 ```
 
 ### TimelineEventType Enum
 
 Replaces `TaskMessageType` for new messages. Old messages continue rendering via legacy type mapping.
+
+**Rendering decision rule:** If `timelineEventType` is non-empty and not `"text"`, use `TimelineEventType`. Otherwise fall back to `messageTypeRaw` via legacy mapping.
+
+**Legacy mapping table:**
+- `TaskMessageType.text` → `TimelineEventType.text`
+- `TaskMessageType.summary` → `TimelineEventType.summary`
+- `TaskMessageType.question` → `TimelineEventType.question`
+- `TaskMessageType.status` → `TimelineEventType.status`
+- `TaskMessageType.artifact` → `TimelineEventType.artifact`
+- `TaskMessageType.error` → `TimelineEventType.error`
+- `TaskMessageType.plan` → `TimelineEventType.plan`
+- `TaskMessageType.verification` → `TimelineEventType.verification`
+
+Legacy `.artifact` messages with `artifactPathsData` but no `artifactType` render using `ArtifactCardView` with file size computed at render time (with "unknown" fallback if file is missing).
 
 ```swift
 enum TimelineEventType: String, Codable, Sendable {
@@ -91,15 +110,23 @@ enum TimelineEventType: String, Codable, Sendable {
 
 | Removed | Reason |
 |---|---|
-| `CouncilChannelView.swift` | Council renders inline in timeline |
-| `CouncilChannelViewModel.swift` | No separate polling needed |
-| `ActivityStreamView.swift` | Activity events are TaskMessages |
-| `ActivityLogEntry.swift` | Replaced by TaskMessages |
-| `ChannelMessage.swift` | Council posts TaskMessages directly |
-| `ChannelService.swift` | No separate disk-based storage |
-| Chat/Council toggle | One unified stream |
-| Separate TaskIntakeView Q&A | Questions happen inline in chat |
+| `Views/MainWindow/CouncilChannelView.swift` | Council renders inline in timeline |
+| `ViewModels/CouncilChannelViewModel.swift` | No separate polling needed |
+| `Views/TaskIntake/ActivityStreamView.swift` | Activity events are TaskMessages |
+| `Models/ActivityLogEntry.swift` | Replaced by TaskMessages |
+| `Models/ChannelMessage.swift` | Council posts TaskMessages directly |
+| `Services/ChannelService.swift` | No separate disk-based storage |
+| `Models/AgentChannel.swift` | No longer needed without ChannelService |
+| `Views/TaskIntake/QuestionFlowView.swift` | Questions happen inline in chat |
+| `Views/TaskIntake/IntakeQuestionCard.swift` | Questions happen inline in chat |
+| `Views/TaskIntake/IntakeProgressBar.swift` | Progress is the sidebar progress bar now |
+| `Views/TaskIntake/AttachmentDropZone.swift` | Attachments handled in chat input |
+| `Views/TaskIntake/ProjectPickerGrid.swift` | Project picker is part of new-task creation |
+| `Views/TaskIntake/TaskSpecReviewCard.swift` | Spec review is inline in the timeline |
+| Chat/Council toggle in TaskChatView | One unified stream |
 | "Run Now" / "Queue for Later" separate UI | GUS decides and asks inline |
+
+**Note:** `IntakeEngine` and `IntakeQuestion` model are **kept** — the engine still generates questions, but they are posted as `.question` TaskMessages in the chat instead of rendered in a separate view. `CompletedTaskDetailView.swift` is also kept as it serves the task review flow.
 
 ## UI Rendering
 
@@ -175,10 +202,12 @@ Each task row shows:
 
 ### Sections
 
-1. **Needs Attention** — orange header, tasks with `awaitingReply`, sorted by deadline then age
-2. **Active** — green header, pipeline running or council debating, pulsing dot on executing tasks
-3. **Queued** — gray header, scheduled for later
-4. **Completed** — dimmed, sorted by completion date, collapsible
+Sidebar sections map from `TaskProgress` state:
+
+1. **Needs Attention** — orange header. Any task with at least one `awaitingReply == true` message, regardless of progress state. Sorted by `replyDeadline` (nil last), then creation date.
+2. **Active** — green header. Tasks where `progress` is `.investigating`, `.decomposing`, `.inProgress`, or `.delivering`, AND that are NOT in Needs Attention. Pulsing dot on tasks with a live pipeline in `activePipelines`.
+3. **Queued** — gray header. Tasks where `progress == .fresh` (waiting for scheduler pickup) or `.awaitingReview` with no awaiting questions.
+4. **Completed** — dimmed, collapsible. Tasks where `progress == .completed` or `.cancelled`. Sorted by completion date descending.
 
 ## Task Creation Flow
 
@@ -199,7 +228,7 @@ Every file the pipeline creates gets a `.artifact` message:
 - **Filename** — bold
 - **Full absolute path** — no ambiguity
 - **Metadata** — file size, creating personality, step number
-- **Actions** — Open File, Reveal in Finder, Preview (right panel)
+- **Actions** — Open File (`NSWorkspace.shared.open`), Reveal in Finder (`NSWorkspace.shared.activateFileViewerSelecting`), Preview (opens in the existing right-panel `FilePreviewView` via `selectedArtifactPath` binding in `TaskChatView`)
 
 ### Inline Previews
 
@@ -224,7 +253,7 @@ Task complete — 4 artifacts created:
 
 All task output goes to: `{projectFolder}/gus-output/{task-slug}/`
 
-Task slug is kebab-cased task title. Subdirectories as needed (`images/`, `scripts/`, `drafts/`). Path shown in the first `.phaseTransition` message.
+Task slug is kebab-cased task title. **Collision handling:** if the directory already exists, append `-{short-uuid}` (first 6 chars of task UUID) to the slug, e.g., `natural-fertilizers-article-a3f2c1/`. Subdirectories as needed (`images/`, `scripts/`, `drafts/`). Path shown in the first `.phaseTransition` message.
 
 ## New Files
 
@@ -248,10 +277,18 @@ Task slug is kebab-cased task title. Subdirectories as needed (`images/`, `scrip
 | `TaskChatView.swift` | Replace message list with timeline renderer, kill toggle, add quick-create, add unread pill |
 | `TaskChatViewModel.swift` | Rebuild sidebar sections, live status, personality avatars, local/cloud counting, `createTaskAndOpenChat()` |
 | `AgentPipeline.swift` | `postMessage()` extended with personality info, event types, council session ID, expanded content. Output to `gus-output/{slug}/`. |
-| `CouncilOrchestrator.swift` | Post TaskMessages instead of ChannelMessages |
+| `CouncilOrchestrator.swift` | Remove `channelService` dependency. New init: `init(registry:votingEngine:modelContext:)`. Store `ModelContext` as property so all phase methods can post TaskMessages directly. Remove all `channelService.post()` calls, replace with `TaskMessage` inserts using new timeline event types. |
 | `AgentScheduler.swift` | Wire task creation to open chat immediately, remove separate intake trigger |
-| `ChatMessageView.swift` | Thin wrapper delegating to TimelineEventView for backward compat |
+| `GusApp.swift` | Remove `ChannelService` and `AgentChannel` construction (lines ~128-149). Update `CouncilOrchestrator` init to new signature. |
+| `ChatMessageView.swift` | Thin wrapper delegating to TimelineEventView for backward compat. Legacy messages with `artifactPathsData` on `.text` type also render via `ArtifactCardView`. |
+
+## Unread & Scroll Behavior
+
+- `AgentPipeline.postMessage()` sets `isRead = false` on all new messages by default.
+- When `TaskChatViewModel.loadMessages(taskID:)` is called (user opens a chat), it records the count of `isRead == false` messages, scrolls to the first unread, and then marks all as read.
+- If the user is currently viewing a task chat when new messages arrive, messages are marked read immediately (they're on screen).
+- The "X new messages" pill appears when unread messages exist below the current scroll position. Tapping it scrolls to the first unread.
 
 ## Migration
 
-All new TaskMessage properties have defaults. SwiftData lightweight migration handles it with zero data loss. Existing messages render via legacy type mapping. New messages get full treatment.
+All new TaskMessage properties have defaults (`""`, `0`, `0.0`, `false`, `nil`). SwiftData lightweight migration handles it with zero data loss. Existing messages render via legacy type mapping (see "Rendering decision rule" above). New messages get full treatment.
