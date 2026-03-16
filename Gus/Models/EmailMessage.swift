@@ -52,6 +52,17 @@ final class EmailMessage {
     var threatAssessedAt: Date? = nil
     var threatVersion: Int = 0
 
+    // MARK: - Smart Folder / Server Tracking
+
+    /// Outlook server folder ID where this message lives
+    var serverFolderID: String = ""
+    /// Human-readable name of the server folder
+    var serverFolderName: String = ""
+    /// GUS smart folder assignment (derived from threat + classification)
+    var gusCategoryRaw: String = ""
+    /// Whether user has explicitly confirmed this classification
+    var userConfirmedCategory: Bool = false
+
     var emailType: EmailType? {
         get { emailTypeRaw.isEmpty ? nil : EmailType(rawValue: emailTypeRaw) }
         set { emailTypeRaw = newValue?.rawValue ?? "" }
@@ -126,6 +137,22 @@ final class EmailMessage {
     }
 
     var isThreatAssessed: Bool { threatAssessedAt != nil }
+
+    var gusCategory: GusEmailCategory? {
+        get { gusCategoryRaw.isEmpty ? nil : GusEmailCategory(rawValue: gusCategoryRaw) }
+        set { gusCategoryRaw = newValue?.rawValue ?? "" }
+    }
+
+    /// Assign smart folder category based on current threat + classification state
+    func assignGusCategory() {
+        let category = GusEmailCategory.categorize(
+            threatCategory: threatCategory,
+            emailType: emailType,
+            isSpam: isSpam,
+            isOrderConfirmation: isOrderConfirmation
+        )
+        gusCategoryRaw = category.rawValue
+    }
 
     init(providerMessageID: String, accountID: UUID) {
         self.id = UUID()
