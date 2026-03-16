@@ -27,6 +27,23 @@ struct EmailInboxView: View {
 
                     Spacer()
 
+                    // Sync status
+                    if viewModel.syncService.isSyncing {
+                        HStack(spacing: 4) {
+                            ProgressView()
+                                .controlSize(.small)
+                            Text(viewModel.syncService.syncProgress)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
+                    } else if let lastSync = viewModel.syncService.lastSyncAt {
+                        Text(lastSync, style: .relative)
+                            .font(.caption)
+                            .foregroundStyle(.tertiary)
+                            .help("Last synced \(lastSync.formatted())")
+                    }
+
                     Button {
                         Task { await viewModel.syncService.syncAllAccounts() }
                     } label: {
@@ -42,6 +59,22 @@ struct EmailInboxView: View {
                 }
                 .padding(.horizontal, 12)
                 .padding(.vertical, 8)
+
+                // Sync error banner
+                if let error = viewModel.syncService.lastError {
+                    HStack(spacing: 6) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .foregroundStyle(.yellow)
+                        Text(error)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                        Spacer()
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 4)
+                    .background(.yellow.opacity(0.1))
+                }
 
                 Divider()
 
@@ -99,5 +132,8 @@ struct EmailInboxView: View {
                 .frame(width: 500, height: 500)
         }
         .onAppear { viewModel.refresh() }
+        .onReceive(NotificationCenter.default.publisher(for: .emailSyncDidComplete)) { _ in
+            viewModel.refresh()
+        }
     }
 }

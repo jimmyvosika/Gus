@@ -64,6 +64,7 @@ final class MenuBarViewModel {
         self.agentScheduler.whatsAppService = self.whatsAppService
         self.oauthService = OAuthService()
         self.emailSyncService = EmailSyncService(modelContext: modelContext, oauthService: self.oauthService)
+        self.emailSyncService.startPolling()
         self.idleDetectionService = IdleDetectionService()
         self.calendarService = CalendarService()
         self.ollamaService = OllamaService()

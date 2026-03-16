@@ -3,12 +3,18 @@ import SwiftData
 import Combine
 import os
 
+extension Notification.Name {
+    static let emailSyncDidComplete = Notification.Name("EmailSyncDidComplete")
+}
+
 /// Background email sync engine. Polls connected accounts every 90 seconds.
 @Observable
 final class EmailSyncService: @unchecked Sendable {
     private(set) var isSyncing: Bool = false
     private(set) var lastSyncAt: Date? = nil
     private(set) var lastError: String? = nil
+    private(set) var lastSyncNewCount: Int = 0
+    private(set) var syncProgress: String = ""
 
     private let modelContext: ModelContext
     private let oauthService: OAuthService
@@ -52,10 +58,19 @@ final class EmailSyncService: @unchecked Sendable {
     func syncAllAccounts() async {
         guard !isSyncing else { return }
         isSyncing = true
-        defer { isSyncing = false }
+        lastSyncNewCount = 0
+        syncProgress = "Connecting..."
+        defer {
+            isSyncing = false
+            syncProgress = ""
+            NotificationCenter.default.post(name: .emailSyncDidComplete, object: nil)
+        }
 
         let accounts = fetchActiveAccounts()
-        for account in accounts {
+        for (i, account) in accounts.enumerated() {
+            syncProgress = accounts.count > 1
+                ? "Syncing \(account.emailAddress) (\(i + 1)/\(accounts.count))..."
+                : "Syncing \(account.emailAddress)..."
             await syncAccount(account)
         }
         lastSyncAt = Date()
@@ -134,6 +149,7 @@ final class EmailSyncService: @unchecked Sendable {
                     updateContact(emailAddress: dto.fromAddress, displayName: dto.fromName)
 
                     // Threat assessment
+                    syncProgress = "Assessing message \(newCount) from \(dto.fromName.isEmpty ? dto.fromAddress : dto.fromName)..."
                     if let pipeline = threatPipeline {
                         var rawHeaders: [String: String] = [:]
                         do {
@@ -165,6 +181,7 @@ final class EmailSyncService: @unchecked Sendable {
             account.consecutiveErrors = 0
             try? modelContext.save()
 
+            lastSyncNewCount += newCount
             if newCount > 0 {
                 logger.info("Synced \(newCount) new messages for \(account.emailAddress)")
             }
