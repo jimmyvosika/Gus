@@ -91,6 +91,10 @@ final class MockEmailProvider: EmailProviderProtocol, @unchecked Sendable {
     var listFoldersResult: [EmailFolderDTO] = []
     var moveMessageResult: String = ""
     var createFolderResult: EmailFolderDTO?
+    var createFolderHandler: ((String, String?) -> EmailFolderDTO)?
+    var createFolderCalledWith: [(displayName: String, parentFolderID: String?)] = []
+    var permanentDeleteCalledWith: [String] = []
+    var moveMessageCalledWith: [(messageID: String, destinationFolderID: String)] = []
 
     func listFolders(accessToken: String) async throws -> [EmailFolderDTO] {
         if let error = shouldThrow { throw error }
@@ -99,6 +103,7 @@ final class MockEmailProvider: EmailProviderProtocol, @unchecked Sendable {
 
     func moveMessage(accessToken: String, messageID: String, destinationFolderID: String) async throws -> String {
         if let error = shouldThrow { throw error }
+        moveMessageCalledWith.append((messageID: messageID, destinationFolderID: destinationFolderID))
         return moveMessageResult.isEmpty ? messageID : moveMessageResult
     }
 
@@ -108,10 +113,15 @@ final class MockEmailProvider: EmailProviderProtocol, @unchecked Sendable {
 
     func permanentDelete(accessToken: String, messageID: String) async throws {
         if let error = shouldThrow { throw error }
+        permanentDeleteCalledWith.append(messageID)
     }
 
     func createFolder(accessToken: String, displayName: String, parentFolderID: String?) async throws -> EmailFolderDTO {
         if let error = shouldThrow { throw error }
+        createFolderCalledWith.append((displayName: displayName, parentFolderID: parentFolderID))
+        if let handler = createFolderHandler {
+            return handler(displayName, parentFolderID)
+        }
         guard let result = createFolderResult else { throw EmailProviderError.invalidResponse }
         return result
     }

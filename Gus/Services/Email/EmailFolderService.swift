@@ -103,4 +103,48 @@ final class EmailFolderService: @unchecked Sendable {
         )
         return (try? modelContext.fetch(descriptor).first)?.folderID
     }
+
+    // MARK: - Folder Initialization
+
+    /// All GUS folder categories that need server-side folders
+    static let gusFolderCategories: [GusEmailCategory] = [.junk, .phishing, .newsletters, .orders, .offers]
+
+    /// Ensure all 5 GUS folders exist on the server. Idempotent — skips folders that already exist.
+    /// Call before syncFolders() on first sync so newly created folders are picked up.
+    @MainActor
+    func ensureGusFoldersExist(accountID: UUID, accessToken: String, provider: any EmailProviderProtocol) async {
+        do {
+            let serverFolders = try await provider.listFolders(accessToken: accessToken)
+            let existingNames = Set(serverFolders.map(\.displayName))
+
+            for category in Self.gusFolderCategories {
+                guard let folderName = Self.gusFolderName(for: category) else { continue }
+
+                if existingNames.contains(folderName) {
+                    logger.info("GUS folder already exists: \(folderName)")
+                    continue
+                }
+
+                do {
+                    let created = try await provider.createFolder(
+                        accessToken: accessToken,
+                        displayName: folderName,
+                        parentFolderID: nil
+                    )
+
+                    let folder = EmailFolder(folderID: created.folderID, accountID: accountID, displayName: folderName)
+                    folder.isGusManaged = true
+                    modelContext.insert(folder)
+
+                    logger.info("Created GUS folder: \(folderName) (ID: \(created.folderID))")
+                } catch {
+                    logger.warning("Failed to create GUS folder \(folderName): \(error.localizedDescription)")
+                }
+            }
+
+            try? modelContext.save()
+        } catch {
+            logger.error("Failed to list folders for GUS folder initialization: \(error.localizedDescription)")
+        }
+    }
 }
