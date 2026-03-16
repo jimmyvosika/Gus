@@ -290,13 +290,13 @@ enum EmailFeatureExtractor {
 
     private static func checkDisplayNameImpersonation(fromName: String, fromDomain: String) -> Bool {
         let nameLower = fromName.lowercased()
-        let domainLower = fromDomain.lowercased()
+        let senderLabel = secondLevelLabel(of: fromDomain)
         for brandDomain in brandDomains {
             let brandLabel = secondLevelLabel(of: brandDomain)
             // Name contains a brand label
             if nameLower.contains(brandLabel) {
-                // But sender domain doesn't match that brand domain
-                if !domainLower.contains(brandLabel) {
+                // But sender's second-level domain doesn't match the brand
+                if senderLabel != brandLabel {
                     return true
                 }
             }
