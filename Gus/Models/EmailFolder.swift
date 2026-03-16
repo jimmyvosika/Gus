@@ -22,6 +22,8 @@ final class EmailFolder {
     var unreadCount: Int = 0
     /// Last time this folder was synced
     var lastSyncAt: Date? = nil
+    /// Delta sync token URL for incremental sync
+    var deltaLink: String = ""
 
     /// Whether this is a well-known system folder
     var isWellKnown: Bool { !wellKnownName.isEmpty }
