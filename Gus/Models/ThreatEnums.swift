@@ -87,3 +87,84 @@ struct SenderBaseline: Codable, Sendable {
     var typicalRequestTypes: Set<String> = []
     var messageCount: Int = 0
 }
+
+// MARK: - GUS Email Category
+
+enum GusEmailCategory: String, Codable, CaseIterable, Sendable {
+    case inbox
+    case newsletters
+    case orders
+    case offers
+    case junk
+    case phishing
+    case archived
+
+    var label: String {
+        switch self {
+        case .inbox: "Inbox"
+        case .newsletters: "Newsletters"
+        case .orders: "Orders"
+        case .offers: "Offers"
+        case .junk: "Junk"
+        case .phishing: "Phishing"
+        case .archived: "Archived"
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .inbox: "tray"
+        case .newsletters: "newspaper"
+        case .orders: "shippingbox"
+        case .offers: "tag"
+        case .junk: "xmark.bin"
+        case .phishing: "exclamationmark.shield"
+        case .archived: "archivebox"
+        }
+    }
+
+    var color: String {
+        switch self {
+        case .inbox: "#2D7FF9"      // blue
+        case .newsletters: "#29C07F" // green
+        case .orders: "#8B6CFF"      // violet
+        case .offers: "#F6B73C"      // amber
+        case .junk: "#E44BD8"        // magenta
+        case .phishing: "#E44B4B"    // red
+        case .archived: "#888888"    // gray
+        }
+    }
+
+    /// Derive the GUS category from threat assessment + email classification
+    static func categorize(threatCategory: ThreatCategory?, emailType: EmailType?, isSpam: Bool, isOrderConfirmation: Bool) -> GusEmailCategory {
+        // Threat-driven categories take priority
+        if let threat = threatCategory {
+            switch threat {
+            case .phishing, .highRisk:
+                return .phishing
+            case .suspicious:
+                return .phishing
+            case .spam:
+                return .junk
+            case .safe, .bulk:
+                break // Fall through to email type classification
+            }
+        }
+
+        // Legacy spam flag
+        if isSpam { return .junk }
+
+        // Email type classification
+        if isOrderConfirmation { return .orders }
+        if let type = emailType {
+            switch type {
+            case .newsletter, .marketing: return .newsletters
+            case .order: return .orders
+            case .spam: return .junk
+            case .personal, .business, .notification, .social: return .inbox
+            }
+        }
+
+        return .inbox
+    }
+}
