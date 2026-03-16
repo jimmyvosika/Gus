@@ -12,17 +12,22 @@ final class EmailFolderServiceTests: XCTestCase {
     }
 
     func testGusFolderPrefix() {
-        XCTAssertTrue(EmailFolderService.isGusFolder("GUS-Newsletters"))
-        XCTAssertTrue(EmailFolderService.isGusFolder("GUS-Offers"))
+        XCTAssertTrue(EmailFolderService.isGusFolder("GUS - Newsletters"))
+        XCTAssertTrue(EmailFolderService.isGusFolder("GUS - Offers"))
+        XCTAssertTrue(EmailFolderService.isGusFolder("GUS - Junk"))
+        XCTAssertTrue(EmailFolderService.isGusFolder("GUS - Phishing"))
+        XCTAssertFalse(EmailFolderService.isGusFolder("GUS-Newsletters"))
         XCTAssertFalse(EmailFolderService.isGusFolder("Inbox"))
         XCTAssertFalse(EmailFolderService.isGusFolder("My Custom Folder"))
     }
 
     func testGusFolderDisplayName() {
-        XCTAssertEqual(EmailFolderService.gusFolderName(for: .newsletters), "GUS-Newsletters")
-        XCTAssertEqual(EmailFolderService.gusFolderName(for: .offers), "GUS-Offers")
-        XCTAssertEqual(EmailFolderService.gusFolderName(for: .orders), "GUS-Orders")
+        XCTAssertEqual(EmailFolderService.gusFolderName(for: .newsletters), "GUS - Newsletters")
+        XCTAssertEqual(EmailFolderService.gusFolderName(for: .offers), "GUS - Offers")
+        XCTAssertEqual(EmailFolderService.gusFolderName(for: .orders), "GUS - Orders")
+        XCTAssertEqual(EmailFolderService.gusFolderName(for: .junk), "GUS - Junk")
+        XCTAssertEqual(EmailFolderService.gusFolderName(for: .phishing), "GUS - Phishing")
         XCTAssertNil(EmailFolderService.gusFolderName(for: .inbox))
-        XCTAssertNil(EmailFolderService.gusFolderName(for: .junk))
+        XCTAssertNil(EmailFolderService.gusFolderName(for: .archived))
     }
 }

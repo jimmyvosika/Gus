@@ -24,16 +24,18 @@ final class EmailFolderService: @unchecked Sendable {
     }
 
     static func isGusFolder(_ displayName: String) -> Bool {
-        displayName.hasPrefix("GUS-")
+        displayName.hasPrefix("GUS - ")
     }
 
     /// Get the GUS server folder name for a category, or nil if it maps to an Outlook built-in folder
     static func gusFolderName(for category: GusEmailCategory) -> String? {
         switch category {
-        case .newsletters: "GUS-Newsletters"
-        case .offers: "GUS-Offers"
-        case .orders: "GUS-Orders"
-        case .inbox, .junk, .phishing, .archived: nil
+        case .newsletters: "GUS - Newsletters"
+        case .offers: "GUS - Offers"
+        case .orders: "GUS - Orders"
+        case .junk: "GUS - Junk"
+        case .phishing: "GUS - Phishing"
+        case .inbox, .archived: nil
         }
     }
 
