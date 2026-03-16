@@ -18,14 +18,31 @@ struct TaskChatSidebarItem: Identifiable, Sendable {
     let unreadCount: Int
     let hasAwaitingReply: Bool
     let progress: TaskProgress
+
+    // Enriched sidebar fields
+    var liveStatus: String = ""
+    var totalSteps: Int = 0
+    var completedSteps: Int = 0
+    var personalityEmojis: [String] = []
+    var localCallCount: Int = 0
+    var cloudCallCount: Int = 0
 }
 
-/// A grouped section in the Task Chat sidebar (either "Needs Attention" or a project).
+/// Section types for the 4-section sidebar layout.
+enum SidebarSectionType: String {
+    case needsAttention = "Needs Attention"
+    case active = "Active"
+    case queued = "Queued"
+    case completed = "Completed"
+}
+
+/// A grouped section in the Task Chat sidebar.
 struct TaskChatSidebarSection: Identifiable {
     let id: String
     let title: String
     let project: Project?
     let items: [TaskChatSidebarItem]
+    let type: SidebarSectionType
 }
 
 // MARK: - ViewModel
@@ -51,6 +68,7 @@ final class TaskChatViewModel {
     var selectedArtifactPath: String?
     var selectedTask: ProjectTask?
     var showDevDetails: Bool = true  // default ON per user preference
+    var scrollToMessageIndex: Int?
 
     var filteredMessages: [TaskMessage] {
         if showDevDetails {
@@ -70,6 +88,7 @@ final class TaskChatViewModel {
     // MARK: - Refresh Sidebar
 
     /// Rebuilds sidebar sections from all tasks that have messages.
+    /// Uses a 4-section layout: Needs Attention, Active, Queued, Completed.
     func refresh() {
         // 1. Fetch all messages sorted by createdAt descending
         let messageDescriptor = FetchDescriptor<TaskMessage>(
@@ -96,7 +115,15 @@ final class TaskChatViewModel {
         let allTasks = (try? modelContext.fetch(taskDescriptor)) ?? []
         let tasksWithMessages = allTasks.filter { taskIDs.contains($0.id) }
 
-        // 4. Build sidebar items
+        // 4. Fetch all agent steps for step counts
+        let allStepsDescriptor = FetchDescriptor<AgentStep>()
+        let allSteps = (try? modelContext.fetch(allStepsDescriptor)) ?? []
+        var stepsByTaskID: [UUID: [AgentStep]] = [:]
+        for step in allSteps {
+            stepsByTaskID[step.taskID, default: []].append(step)
+        }
+
+        // 5. Build sidebar items with enriched fields
         var allItems: [TaskChatSidebarItem] = []
         for task in tasksWithMessages {
             let msgs = grouped[task.id] ?? []
@@ -110,6 +137,31 @@ final class TaskChatViewModel {
                 return String((prefix + content).prefix(80))
             } ?? ""
 
+            // Live status: find latest status/stepStart/councilStart message
+            let statusTypes: Set<String> = [
+                TimelineEventType.status.rawValue,
+                TimelineEventType.stepStart.rawValue,
+                TimelineEventType.councilStart.rawValue
+            ]
+            let liveStatus = msgs
+                .first { statusTypes.contains($0.timelineEventTypeRaw) }?
+                .content ?? ""
+
+            // Step counts
+            let taskSteps = stepsByTaskID[task.id] ?? []
+            let totalSteps = taskSteps.count
+            let completedSteps = taskSteps.filter { $0.status == .completed }.count
+
+            // Personality emojis (unique, from all messages)
+            let emojis = Array(Set(
+                msgs.compactMap { $0.personalityEmoji.isEmpty ? nil : $0.personalityEmoji }
+            ))
+
+            // Provider counts
+            let localProviders: Set<String> = ["ollama", "bitnet"]
+            let localCallCount = msgs.filter { localProviders.contains($0.providerRaw) }.count
+            let cloudCallCount = msgs.filter { !$0.providerRaw.isEmpty && !localProviders.contains($0.providerRaw) }.count
+
             let item = TaskChatSidebarItem(
                 id: task.id,
                 taskTitle: task.title,
@@ -122,13 +174,19 @@ final class TaskChatViewModel {
                 lastMessageDate: lastMsg?.createdAt ?? task.createdAt,
                 unreadCount: unread,
                 hasAwaitingReply: awaiting,
-                progress: task.progress
+                progress: task.progress,
+                liveStatus: liveStatus,
+                totalSteps: totalSteps,
+                completedSteps: completedSteps,
+                personalityEmojis: emojis,
+                localCallCount: localCallCount,
+                cloudCallCount: cloudCallCount
             )
 
             allItems.append(item)
         }
 
-        // 5. Apply search filter
+        // 6. Apply search filter
         let filtered: [TaskChatSidebarItem]
         if searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             filtered = allItems
@@ -140,61 +198,68 @@ final class TaskChatViewModel {
             }
         }
 
-        // 6. Partition: "Needs Attention" vs normal
-        let attentionItems = filtered
+        // 7. Partition into 4 sections based on TaskProgress and awaiting state
+        let needsAttentionItems = filtered
             .filter { $0.hasAwaitingReply }
             .sorted { $0.lastMessageDate > $1.lastMessageDate }
 
-        let normalItems = filtered
-            .filter { !$0.hasAwaitingReply }
+        let needsAttentionIDs = Set(needsAttentionItems.map(\.id))
 
-        // 7. Group normal by project
-        var projectGroups: [UUID?: [TaskChatSidebarItem]] = [:]
-        for item in normalItems {
-            projectGroups[item.projectID, default: []].append(item)
-        }
+        let activeItems = filtered
+            .filter { !needsAttentionIDs.contains($0.id) &&
+                      ($0.progress == .investigating || $0.progress == .inProgress) }
+            .sorted { $0.lastMessageDate > $1.lastMessageDate }
 
-        // Sort within each group by last message date
-        for key in projectGroups.keys {
-            projectGroups[key]?.sort { $0.lastMessageDate > $1.lastMessageDate }
-        }
+        let queuedItems = filtered
+            .filter { !needsAttentionIDs.contains($0.id) &&
+                      ($0.progress == .fresh || $0.progress == .awaitingReview ||
+                       $0.progress == .awaitingHuman || $0.progress == .paused) }
+            .sorted { $0.lastMessageDate > $1.lastMessageDate }
+
+        let completedItems = filtered
+            .filter { !needsAttentionIDs.contains($0.id) && $0.progress == .done }
+            .sorted { $0.lastMessageDate > $1.lastMessageDate }
 
         // 8. Build sections
         var result: [TaskChatSidebarSection] = []
 
-        // Attention section
-        if !attentionItems.isEmpty {
+        if !needsAttentionItems.isEmpty {
             result.append(TaskChatSidebarSection(
                 id: "attention",
-                title: "Needs Attention",
+                title: SidebarSectionType.needsAttention.rawValue,
                 project: nil,
-                items: attentionItems
+                items: needsAttentionItems,
+                type: .needsAttention
             ))
         }
 
-        // Project sections, sorted by most recent message
-        let projectSections: [(UUID?, [TaskChatSidebarItem])] = projectGroups
-            .sorted { lhs, rhs in
-                let lhsDate = lhs.value.first?.lastMessageDate ?? .distantPast
-                let rhsDate = rhs.value.first?.lastMessageDate ?? .distantPast
-                return lhsDate > rhsDate
-            }
-
-        // Look up Project objects for section headers (use uniquingKeysWith to avoid crash on duplicate project IDs)
-        let projectMap: [UUID: Project] = Dictionary(
-            tasksWithMessages.compactMap { task in
-                task.project.map { ($0.id, $0) }
-            },
-            uniquingKeysWith: { first, _ in first }
-        )
-
-        for (projectID, items) in projectSections {
-            let project = projectID.flatMap { projectMap[$0] }
+        if !activeItems.isEmpty {
             result.append(TaskChatSidebarSection(
-                id: projectID?.uuidString ?? "no-project",
-                title: project?.name ?? "No Project",
-                project: project,
-                items: items
+                id: "active",
+                title: SidebarSectionType.active.rawValue,
+                project: nil,
+                items: activeItems,
+                type: .active
+            ))
+        }
+
+        if !queuedItems.isEmpty {
+            result.append(TaskChatSidebarSection(
+                id: "queued",
+                title: SidebarSectionType.queued.rawValue,
+                project: nil,
+                items: queuedItems,
+                type: .queued
+            ))
+        }
+
+        if !completedItems.isEmpty {
+            result.append(TaskChatSidebarSection(
+                id: "completed",
+                title: SidebarSectionType.completed.rawValue,
+                project: nil,
+                items: completedItems,
+                type: .completed
             ))
         }
 
@@ -219,6 +284,9 @@ final class TaskChatViewModel {
             sortBy: [SortDescriptor(\.createdAt)]
         )
         messages = (try? modelContext.fetch(msgDescriptor)) ?? []
+
+        // Record first unread index for scroll-to
+        scrollToMessageIndex = messages.firstIndex(where: { !$0.isRead })
 
         // Mark as read
         var didMark = false
@@ -355,6 +423,39 @@ final class TaskChatViewModel {
         }
 
         loadMessages(for: taskID)
+    }
+
+    // MARK: - Create Task and Open Chat
+
+    /// Creates a new AI task and immediately opens its chat thread.
+    func createTaskAndOpenChat(title: String, project: Project?) {
+        // Fetch any existing project as fallback for the required init parameter
+        let fallbackProject: Project
+        if let project {
+            fallbackProject = project
+        } else {
+            var desc = FetchDescriptor<Project>()
+            desc.fetchLimit = 1
+            fallbackProject = (try? modelContext.fetch(desc))?.first ?? Project(name: "Default", colorHex: "#888888", weeklyGoalMinutes: 0)
+        }
+        let task = ProjectTask(title: title, project: fallbackProject)
+        if project == nil {
+            task.project = nil
+        }
+        task.isAITask = true
+        task.owner = .ai
+        task.progressRaw = TaskProgress.investigating.rawValue
+        modelContext.insert(task)
+        try? modelContext.save()
+
+        let msg = TaskMessage(taskID: task.id, content: "Starting...", sender: .system, messageType: .status)
+        msg.timelineEventTypeRaw = TimelineEventType.phaseTransition.rawValue
+        msg.isRead = false
+        modelContext.insert(msg)
+        try? modelContext.save()
+
+        selectedTaskID = task.id
+        loadMessages(for: task.id)
     }
 
     // MARK: - Navigate from Notification
