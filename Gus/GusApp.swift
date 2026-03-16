@@ -42,6 +42,7 @@ struct GusApp: App {
         EmailMessage.self,
         EmailFilterRule.self,
         EmailContact.self,
+        EmailFolder.self,
         EmailDraft.self,
         EmailWritingStyle.self,
         EmailMetrics.self,
