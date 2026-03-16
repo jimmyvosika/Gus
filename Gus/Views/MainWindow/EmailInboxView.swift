@@ -117,7 +117,10 @@ struct EmailInboxView: View {
                     message: message,
                     onArchive: { viewModel.archive(message) },
                     onDelete: { viewModel.delete(message) },
-                    onStar: { viewModel.toggleStar(message) }
+                    onStar: { viewModel.toggleStar(message) },
+                    onConfirmJunk: { viewModel.confirmJunk(message) },
+                    onConfirmNotJunk: { viewModel.confirmNotJunk(message) },
+                    onBlockSender: { viewModel.blockSender(message) }
                 )
             } else {
                 ContentUnavailableView(
