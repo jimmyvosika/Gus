@@ -32,10 +32,18 @@ struct OutlookProvider: EmailProviderProtocol, Sendable {
         return msg.toDTO()
     }
 
-    func markAsRead(accessToken: String, messageID: String) async throws {
+    func markRead(accessToken: String, messageID: String, isRead: Bool) async throws {
         let urlString = "\(Self.baseURL)/messages/\(messageID)"
-        try await apiPatch(url: urlString, accessToken: accessToken, json: ["isRead": true])
+        try await apiPatch(url: urlString, accessToken: accessToken, json: ["isRead": isRead])
     }
+
+    func setFlag(accessToken: String, messageID: String, flagged: Bool) async throws {
+        let urlString = "\(Self.baseURL)/messages/\(messageID)"
+        let flagStatus = flagged ? "flagged" : "notFlagged"
+        try await apiPatch(url: urlString, accessToken: accessToken, json: ["flag": ["flagStatus": flagStatus]])
+    }
+
+    var supportsDeltaSync: Bool { true }
 
     func archive(accessToken: String, messageID: String) async throws {
         let urlString = "\(Self.baseURL)/messages/\(messageID)/move"
@@ -176,6 +184,38 @@ struct OutlookProvider: EmailProviderProtocol, Sendable {
             )
         }
         throw EmailProviderError.invalidResponse
+    }
+
+    func fetchDelta(accessToken: String, folderID: String, deltaLink: String?) async throws -> DeltaSyncResult {
+        let urlString: String
+        if let deltaLink = deltaLink, !deltaLink.isEmpty {
+            // Subsequent sync — use stored delta token
+            urlString = deltaLink
+        } else {
+            // Initial sync — full fetch with $select and $top
+            urlString = "\(Self.baseURL)/mailFolders/\(folderID)/messages/delta?$top=200&$select=id,conversationId,from,toRecipients,ccRecipients,subject,bodyPreview,body,isRead,flag,receivedDateTime,internetMessageHeaders,parentFolderId"
+        }
+
+        let data = try await apiRequest(url: urlString, accessToken: accessToken)
+        let response = try JSONDecoder().decode(OutlookDeltaResponse.self, from: data)
+
+        var messages: [EmailMessageDTO] = []
+        var removedIDs: [String] = []
+
+        for item in response.value {
+            if item.isRemoved {
+                removedIDs.append(item.id)
+            } else {
+                messages.append(item.toDTO())
+            }
+        }
+
+        return DeltaSyncResult(
+            messages: messages,
+            removedIDs: removedIDs,
+            deltaLink: response.deltaLink ?? "",
+            nextPageLink: response.nextLink
+        )
     }
 
     // MARK: - Private
@@ -373,4 +413,87 @@ private struct OutlookFlag: Codable {
 private struct OutlookHeader: Codable {
     let name: String?
     let value: String?
+}
+
+// MARK: - Delta Sync
+
+private struct OutlookDeltaResponse: Codable {
+    let value: [OutlookDeltaItem]
+    let nextLink: String?
+    let deltaLink: String?
+
+    enum CodingKeys: String, CodingKey {
+        case value
+        case nextLink = "@odata.nextLink"
+        case deltaLink = "@odata.deltaLink"
+    }
+}
+
+private struct OutlookDeltaItem: Codable {
+    // Standard message fields (present for new/modified messages)
+    let id: String
+    let conversationId: String?
+    let from: OutlookRecipient?
+    let toRecipients: [OutlookRecipient]?
+    let ccRecipients: [OutlookRecipient]?
+    let subject: String?
+    let bodyPreview: String?
+    let body: OutlookBody?
+    let isRead: Bool?
+    let flag: OutlookFlag?
+    let receivedDateTime: String?
+    let internetMessageHeaders: [OutlookHeader]?
+    let parentFolderId: String?
+
+    // Removal marker (present when message was removed from folder)
+    let removed: OutlookRemovedMarker?
+
+    var isRemoved: Bool { removed != nil }
+
+    enum CodingKeys: String, CodingKey {
+        case id, conversationId, from, toRecipients, ccRecipients
+        case subject, bodyPreview, body, isRead, flag
+        case receivedDateTime, internetMessageHeaders, parentFolderId
+        case removed = "@removed"
+    }
+
+    /// Convert to DTO (only valid for non-removed items)
+    func toDTO() -> EmailMessageDTO {
+        let fromAddr = from?.emailAddress?.address ?? ""
+        let fromName = from?.emailAddress?.name ?? ""
+        let toList = toRecipients?.compactMap { $0.emailAddress?.address } ?? []
+        let ccList = ccRecipients?.compactMap { $0.emailAddress?.address } ?? []
+
+        var receivedAt = Date()
+        if let dateStr = receivedDateTime {
+            let formatter = ISO8601DateFormatter()
+            formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+            receivedAt = formatter.date(from: dateStr) ?? Date()
+        }
+
+        let listUnsubscribe = internetMessageHeaders?.first(where: { $0.name?.lowercased() == "list-unsubscribe" })?.value ?? ""
+
+        return EmailMessageDTO(
+            id: id,
+            threadID: conversationId ?? "",
+            fromAddress: fromAddr,
+            fromName: fromName,
+            toAddresses: toList,
+            ccAddresses: ccList,
+            subject: subject ?? "",
+            bodyText: bodyPreview ?? "",
+            bodyHTML: body?.content ?? "",
+            snippet: bodyPreview ?? "",
+            isRead: isRead ?? false,
+            isStarred: flag?.flagStatus == "flagged",
+            receivedAt: receivedAt,
+            hasUnsubscribeLink: !listUnsubscribe.isEmpty,
+            unsubscribeURL: listUnsubscribe.isEmpty ? nil : listUnsubscribe,
+            parentFolderID: parentFolderId ?? ""
+        )
+    }
+}
+
+private struct OutlookRemovedMarker: Codable {
+    let reason: String?
 }

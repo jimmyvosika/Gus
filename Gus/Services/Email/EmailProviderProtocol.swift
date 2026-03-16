@@ -51,6 +51,18 @@ struct EmailFolderDTO: Sendable {
     let unreadItemCount: Int
 }
 
+/// Result from a delta sync query. Contains new/modified messages, removed message IDs, and the next delta token.
+struct DeltaSyncResult: Sendable {
+    /// New or modified messages in this delta batch
+    let messages: [EmailMessageDTO]
+    /// Provider message IDs that were removed from this folder (moved or deleted)
+    let removedIDs: [String]
+    /// The delta token URL for the next incremental sync. Store this per-folder.
+    let deltaLink: String
+    /// If non-nil, there are more pages — call fetchDelta with this as the deltaLink to get the next page.
+    let nextPageLink: String?
+}
+
 /// Abstraction over email providers (Gmail, Outlook).
 protocol EmailProviderProtocol: Sendable {
     /// Fetch messages, optionally since a given date or using a page token.
@@ -59,8 +71,18 @@ protocol EmailProviderProtocol: Sendable {
     /// Fetch full detail for a single message.
     func fetchMessageDetail(accessToken: String, messageID: String) async throws -> EmailMessageDTO
 
-    /// Mark a message as read.
-    func markAsRead(accessToken: String, messageID: String) async throws
+    /// Mark a message as read or unread.
+    func markRead(accessToken: String, messageID: String, isRead: Bool) async throws
+
+    /// Set or clear the flag (star) on a message.
+    func setFlag(accessToken: String, messageID: String, flagged: Bool) async throws
+
+    /// Whether this provider supports delta sync. If false, the sync service uses fetchMessages instead.
+    var supportsDeltaSync: Bool { get }
+
+    /// Fetch changes since the last delta token. If deltaLink is nil, performs initial full fetch for the folder.
+    /// Use $select to limit fields. Follow nextPageLink until deltaLink is returned.
+    func fetchDelta(accessToken: String, folderID: String, deltaLink: String?) async throws -> DeltaSyncResult
 
     /// Archive a message.
     func archive(accessToken: String, messageID: String) async throws
@@ -97,4 +119,12 @@ protocol EmailProviderProtocol: Sendable {
 
     /// Create a new mail folder. Returns the created folder.
     func createFolder(accessToken: String, displayName: String, parentFolderID: String?) async throws -> EmailFolderDTO
+}
+
+extension EmailProviderProtocol {
+    var supportsDeltaSync: Bool { false }
+
+    func fetchDelta(accessToken: String, folderID: String, deltaLink: String?) async throws -> DeltaSyncResult {
+        throw EmailProviderError.apiError(501, "Delta sync not supported by this provider")
+    }
 }

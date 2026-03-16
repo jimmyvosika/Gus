@@ -43,10 +43,13 @@ struct GmailProvider: EmailProviderProtocol, Sendable {
         return msg.toDTO()
     }
 
-    func markAsRead(accessToken: String, messageID: String) async throws {
-        let urlString = "\(Self.baseURL)/messages/\(messageID)/modify"
-        let body = ["removeLabelIds": ["UNREAD"]]
-        try await apiPost(url: urlString, accessToken: accessToken, json: body)
+    func markRead(accessToken: String, messageID: String, isRead: Bool) async throws {
+        // Gmail: POST /messages/{id}/modify with addLabelIds/removeLabelIds. Deferred.
+        throw EmailProviderError.apiError(501, "Gmail read state sync not yet supported")
+    }
+
+    func setFlag(accessToken: String, messageID: String, flagged: Bool) async throws {
+        throw EmailProviderError.apiError(501, "Gmail flag sync not yet supported")
     }
 
     func archive(accessToken: String, messageID: String) async throws {

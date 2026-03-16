@@ -7,7 +7,11 @@ import SwiftData
 final class MockEmailProvider: EmailProviderProtocol, @unchecked Sendable {
     var fetchMessagesResult: EmailFetchResult = EmailFetchResult(messages: [], nextPageToken: nil)
     var fetchDetailResult: EmailMessageDTO?
-    var markAsReadCalled = false
+    var markReadCalled = false
+    var markReadIsRead: Bool?
+    var setFlagCalled = false
+    var setFlagValue: Bool?
+    var fetchDeltaResult: DeltaSyncResult?
     var archiveCalled = false
     var deleteCalled = false
     var starCalled = false
@@ -27,9 +31,26 @@ final class MockEmailProvider: EmailProviderProtocol, @unchecked Sendable {
         return result
     }
 
-    func markAsRead(accessToken: String, messageID: String) async throws {
+    func markRead(accessToken: String, messageID: String, isRead: Bool) async throws {
         if let error = shouldThrow { throw error }
-        markAsReadCalled = true
+        markReadCalled = true
+        markReadIsRead = isRead
+    }
+
+    func setFlag(accessToken: String, messageID: String, flagged: Bool) async throws {
+        if let error = shouldThrow { throw error }
+        setFlagCalled = true
+        setFlagValue = flagged
+    }
+
+    var supportsDeltaSync: Bool { fetchDeltaResult != nil }
+
+    func fetchDelta(accessToken: String, folderID: String, deltaLink: String?) async throws -> DeltaSyncResult {
+        if let error = shouldThrow { throw error }
+        guard let result = fetchDeltaResult else {
+            throw EmailProviderError.apiError(501, "Delta sync not supported")
+        }
+        return result
     }
 
     func archive(accessToken: String, messageID: String) async throws {
@@ -231,8 +252,9 @@ final class EmailSyncTests: XCTestCase {
 
     func testMockProviderActions() async throws {
         let mock = MockEmailProvider()
-        try await mock.markAsRead(accessToken: "token", messageID: "m1")
-        XCTAssertTrue(mock.markAsReadCalled)
+        try await mock.markRead(accessToken: "token", messageID: "m1", isRead: true)
+        XCTAssertTrue(mock.markReadCalled)
+        XCTAssertEqual(mock.markReadIsRead, true)
 
         try await mock.archive(accessToken: "token", messageID: "m1")
         XCTAssertTrue(mock.archiveCalled)
