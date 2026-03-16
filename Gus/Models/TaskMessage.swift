@@ -23,6 +23,39 @@ final class TaskMessage {
     var stepNumber: Int = 0
     var isDev: Bool = false  // true = dev-level detail, hidden by default
 
+    // MARK: - Timeline Properties
+
+    // Personality attribution
+    var personalityID: String = ""
+    var personalityName: String = ""
+    var personalityEmoji: String = ""
+    var personalityCategory: String = ""  // PersonalityCategory.rawValue
+
+    // Timeline structure
+    var timelineEventTypeRaw: String = "text"
+    var parentMessageID: UUID?
+    var councilSessionID: UUID?
+    var expandedContent: String = ""
+    var isCollapsible: Bool = false
+
+    // Council metadata
+    var councilScore: Double = 0.0
+    var councilRoundCount: Int = 0
+
+    // Artifact enrichment
+    var artifactType: String = ""
+    var artifactFileSize: Int64 = 0
+
+    // MARK: - Computed Timeline Helpers
+
+    var resolvedEventType: TimelineEventType {
+        TimelineEventType.resolve(timelineRaw: timelineEventTypeRaw, legacyRaw: messageTypeRaw)
+    }
+
+    var timelineEventType: TimelineEventType? {
+        TimelineEventType(rawValue: timelineEventTypeRaw)
+    }
+
     // MARK: - Computed Properties
 
     var sender: MessageSender {
