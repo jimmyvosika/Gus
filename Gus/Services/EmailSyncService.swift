@@ -15,6 +15,9 @@ final class EmailSyncService: @unchecked Sendable {
     private let logger = Logger(subsystem: "com.gus", category: "EmailSyncService")
     private var timer: AnyCancellable?
 
+    /// Threat filter pipeline — injected after construction
+    var threatPipeline: ThreatFilterPipeline?
+
     /// Sync interval in seconds
     static let syncInterval: TimeInterval = 90
 
@@ -129,6 +132,29 @@ final class EmailSyncService: @unchecked Sendable {
 
                     // Update or create contact
                     updateContact(emailAddress: dto.fromAddress, displayName: dto.fromName)
+
+                    // Threat assessment
+                    if let pipeline = threatPipeline {
+                        var rawHeaders: [String: String] = [:]
+                        do {
+                            rawHeaders = try await provider.fetchRawHeaders(accessToken: token, messageID: dto.id)
+                        } catch {
+                            logger.warning("Failed to fetch headers for \(dto.id): \(error.localizedDescription)")
+                        }
+
+                        let addr = dto.fromAddress.lowercased()
+                        let contactDescriptor = FetchDescriptor<EmailContact>(
+                            predicate: #Predicate { $0.emailAddress == addr }
+                        )
+                        let contact = try? modelContext.fetch(contactDescriptor).first
+
+                        let _ = await pipeline.assess(
+                            message: msg,
+                            rawHeaders: rawHeaders,
+                            contact: contact,
+                            modelContext: modelContext
+                        )
+                    }
                 }
             }
 
