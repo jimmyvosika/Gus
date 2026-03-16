@@ -225,7 +225,9 @@ enum EmailNormalizer {
         let pathOnly = path.components(separatedBy: "?").first ?? path
 
         let containsIP = isIPAddress(host)
-        let isPunycode = host.hasPrefix("xn--") || host.contains(".xn--")
+        // URLComponents.host decodes punycode to unicode, so check the raw URL
+        let rawHost = rawURL.lowercased().replacingOccurrences(of: "https://", with: "").replacingOccurrences(of: "http://", with: "").components(separatedBy: "/").first ?? ""
+        let isPunycode = rawHost.hasPrefix("xn--") || rawHost.contains(".xn--")
         let isShortener = shortenerDomains.contains(host)
 
         return ExtractedURL(
