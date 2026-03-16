@@ -66,6 +66,34 @@ final class MockEmailProvider: EmailProviderProtocol, @unchecked Sendable {
         if let error = shouldThrow { throw error }
         return [:]
     }
+
+    var listFoldersResult: [EmailFolderDTO] = []
+    var moveMessageResult: String = ""
+    var createFolderResult: EmailFolderDTO?
+
+    func listFolders(accessToken: String) async throws -> [EmailFolderDTO] {
+        if let error = shouldThrow { throw error }
+        return listFoldersResult
+    }
+
+    func moveMessage(accessToken: String, messageID: String, destinationFolderID: String) async throws -> String {
+        if let error = shouldThrow { throw error }
+        return moveMessageResult.isEmpty ? messageID : moveMessageResult
+    }
+
+    func markAsJunk(accessToken: String, messageID: String, moveToJunk: Bool) async throws {
+        if let error = shouldThrow { throw error }
+    }
+
+    func permanentDelete(accessToken: String, messageID: String) async throws {
+        if let error = shouldThrow { throw error }
+    }
+
+    func createFolder(accessToken: String, displayName: String, parentFolderID: String?) async throws -> EmailFolderDTO {
+        if let error = shouldThrow { throw error }
+        guard let result = createFolderResult else { throw EmailProviderError.invalidResponse }
+        return result
+    }
 }
 
 final class EmailSyncTests: XCTestCase {
@@ -171,7 +199,8 @@ final class EmailSyncTests: XCTestCase {
             isStarred: true,
             receivedAt: Date(),
             hasUnsubscribeLink: true,
-            unsubscribeURL: "https://example.com/unsub"
+            unsubscribeURL: "https://example.com/unsub",
+            parentFolderID: ""
         )
 
         XCTAssertEqual(dto.id, "msg-1")
@@ -190,7 +219,8 @@ final class EmailSyncTests: XCTestCase {
             toAddresses: ["c@d.com"], ccAddresses: [], subject: "Hi",
             bodyText: "Hello", bodyHTML: "", snippet: "Hello",
             isRead: false, isStarred: false, receivedAt: Date(),
-            hasUnsubscribeLink: false, unsubscribeURL: nil
+            hasUnsubscribeLink: false, unsubscribeURL: nil,
+            parentFolderID: ""
         )
         mock.fetchMessagesResult = EmailFetchResult(messages: [dto], nextPageToken: "page2")
 

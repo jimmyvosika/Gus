@@ -8,7 +8,7 @@ struct OutlookProvider: EmailProviderProtocol, Sendable {
 
     func fetchMessages(accessToken: String, since: Date?, pageToken: String?) async throws -> EmailFetchResult {
         var urlString = "\(Self.baseURL)/messages?$top=50&$orderby=receivedDateTime desc"
-        urlString += "&$select=id,conversationId,from,toRecipients,ccRecipients,subject,bodyPreview,body,isRead,flag,receivedDateTime,internetMessageHeaders"
+        urlString += "&$select=id,conversationId,from,toRecipients,ccRecipients,subject,bodyPreview,body,isRead,flag,receivedDateTime,internetMessageHeaders,parentFolderId"
 
         if let since = since {
             let iso = ISO8601DateFormatter().string(from: since)
@@ -96,6 +96,88 @@ struct OutlookProvider: EmailProviderProtocol, Sendable {
         return result
     }
 
+    func listFolders(accessToken: String) async throws -> [EmailFolderDTO] {
+        let urlString = "\(Self.baseURL)/mailFolders?$top=100&$select=id,displayName,parentFolderId,totalItemCount,unreadItemCount"
+        let data = try await apiRequest(url: urlString, accessToken: accessToken)
+
+        guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let folders = json["value"] as? [[String: Any]] else {
+            return []
+        }
+
+        var result: [EmailFolderDTO] = []
+        for folder in folders {
+            let dto = EmailFolderDTO(
+                folderID: folder["id"] as? String ?? "",
+                displayName: folder["displayName"] as? String ?? "",
+                parentFolderID: folder["parentFolderId"] as? String ?? "",
+                totalItemCount: folder["totalItemCount"] as? Int ?? 0,
+                unreadItemCount: folder["unreadItemCount"] as? Int ?? 0
+            )
+            result.append(dto)
+
+            // Fetch child folders
+            do {
+                let childURL = "\(Self.baseURL)/mailFolders/\(dto.folderID)/childFolders?$top=50&$select=id,displayName,parentFolderId,totalItemCount,unreadItemCount"
+                if let childData = try? await apiRequest(url: childURL, accessToken: accessToken),
+                   let childJSON = try? JSONSerialization.jsonObject(with: childData) as? [String: Any],
+                   let children = childJSON["value"] as? [[String: Any]] {
+                    for child in children {
+                        result.append(EmailFolderDTO(
+                            folderID: child["id"] as? String ?? "",
+                            displayName: child["displayName"] as? String ?? "",
+                            parentFolderID: child["parentFolderId"] as? String ?? "",
+                            totalItemCount: child["totalItemCount"] as? Int ?? 0,
+                            unreadItemCount: child["unreadItemCount"] as? Int ?? 0
+                        ))
+                    }
+                }
+            }
+        }
+        return result
+    }
+
+    func moveMessage(accessToken: String, messageID: String, destinationFolderID: String) async throws -> String {
+        let urlString = "\(Self.baseURL)/messages/\(messageID)/move"
+        let data = try await apiPost(url: urlString, accessToken: accessToken, json: ["destinationId": destinationFolderID])
+        if let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+           let newID = json["id"] as? String {
+            return newID
+        }
+        return messageID
+    }
+
+    func markAsJunk(accessToken: String, messageID: String, moveToJunk: Bool) async throws {
+        if moveToJunk {
+            let _ = try await moveMessage(accessToken: accessToken, messageID: messageID, destinationFolderID: "junkemail")
+        }
+    }
+
+    func permanentDelete(accessToken: String, messageID: String) async throws {
+        let urlString = "\(Self.baseURL)/messages/\(messageID)"
+        try await apiDelete(url: urlString, accessToken: accessToken)
+    }
+
+    func createFolder(accessToken: String, displayName: String, parentFolderID: String?) async throws -> EmailFolderDTO {
+        let urlString: String
+        if let parentID = parentFolderID {
+            urlString = "\(Self.baseURL)/mailFolders/\(parentID)/childFolders"
+        } else {
+            urlString = "\(Self.baseURL)/mailFolders"
+        }
+        let data = try await apiPost(url: urlString, accessToken: accessToken, json: ["displayName": displayName])
+        if let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            return EmailFolderDTO(
+                folderID: json["id"] as? String ?? "",
+                displayName: json["displayName"] as? String ?? displayName,
+                parentFolderID: json["parentFolderId"] as? String ?? parentFolderID ?? "",
+                totalItemCount: 0,
+                unreadItemCount: 0
+            )
+        }
+        throw EmailProviderError.invalidResponse
+    }
+
     // MARK: - Private
 
     private func apiRequest(url: String, accessToken: String) async throws -> Data {
@@ -143,6 +225,25 @@ struct OutlookProvider: EmailProviderProtocol, Sendable {
         request.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try JSONSerialization.data(withJSONObject: json)
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard let http = response as? HTTPURLResponse else {
+            throw EmailProviderError.invalidResponse
+        }
+        if http.statusCode == 401 {
+            throw EmailProviderError.unauthorized
+        }
+        guard (200...299).contains(http.statusCode) else {
+            let body = String(data: data, encoding: .utf8) ?? ""
+            throw EmailProviderError.apiError(http.statusCode, body)
+        }
+        return data
+    }
+
+    @discardableResult
+    private func apiDelete(url: String, accessToken: String) async throws -> Data {
+        var request = URLRequest(url: URL(string: url)!)
+        request.httpMethod = "DELETE"
+        request.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
         let (data, response) = try await URLSession.shared.data(for: request)
         guard let http = response as? HTTPURLResponse else {
             throw EmailProviderError.invalidResponse
@@ -213,6 +314,7 @@ private struct OutlookMessage: Codable {
     let flag: OutlookFlag?
     let receivedDateTime: String?
     let internetMessageHeaders: [OutlookHeader]?
+    let parentFolderId: String?
 
     func toDTO() -> EmailMessageDTO {
         let fromAddr = from?.emailAddress?.address ?? ""
@@ -244,7 +346,8 @@ private struct OutlookMessage: Codable {
             isStarred: flag?.flagStatus == "flagged",
             receivedAt: receivedAt,
             hasUnsubscribeLink: !listUnsubscribe.isEmpty,
-            unsubscribeURL: listUnsubscribe.isEmpty ? nil : listUnsubscribe
+            unsubscribeURL: listUnsubscribe.isEmpty ? nil : listUnsubscribe,
+            parentFolderID: parentFolderId ?? ""
         )
     }
 }

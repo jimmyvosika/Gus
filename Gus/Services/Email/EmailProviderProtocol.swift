@@ -17,6 +17,7 @@ struct EmailMessageDTO: Sendable {
     let receivedAt: Date
     let hasUnsubscribeLink: Bool
     let unsubscribeURL: String?
+    let parentFolderID: String
 }
 
 /// Data for composing/sending an email.
@@ -39,6 +40,15 @@ struct EmailUserProfile: Sendable {
 struct EmailFetchResult: Sendable {
     let messages: [EmailMessageDTO]
     let nextPageToken: String?
+}
+
+/// DTO for email folder metadata.
+struct EmailFolderDTO: Sendable {
+    let folderID: String
+    let displayName: String
+    let parentFolderID: String
+    let totalItemCount: Int
+    let unreadItemCount: Int
 }
 
 /// Abstraction over email providers (Gmail, Outlook).
@@ -72,4 +82,19 @@ protocol EmailProviderProtocol: Sendable {
 
     /// Fetch authentication and security-related headers for a message.
     func fetchRawHeaders(accessToken: String, messageID: String) async throws -> [String: String]
+
+    /// List all mail folders for the account.
+    func listFolders(accessToken: String) async throws -> [EmailFolderDTO]
+
+    /// Move a message to a different folder. Returns the new message ID (may change on move).
+    func moveMessage(accessToken: String, messageID: String, destinationFolderID: String) async throws -> String
+
+    /// Report a message as junk/phishing and optionally move to junk folder.
+    func markAsJunk(accessToken: String, messageID: String, moveToJunk: Bool) async throws
+
+    /// Permanently delete a message (not recoverable).
+    func permanentDelete(accessToken: String, messageID: String) async throws
+
+    /// Create a new mail folder. Returns the created folder.
+    func createFolder(accessToken: String, displayName: String, parentFolderID: String?) async throws -> EmailFolderDTO
 }

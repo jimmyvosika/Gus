@@ -107,6 +107,26 @@ struct GmailProvider: EmailProviderProtocol, Sendable {
         return result
     }
 
+    func listFolders(accessToken: String) async throws -> [EmailFolderDTO] {
+        return []
+    }
+
+    func moveMessage(accessToken: String, messageID: String, destinationFolderID: String) async throws -> String {
+        throw EmailProviderError.apiError(501, "Gmail folder operations not yet supported")
+    }
+
+    func markAsJunk(accessToken: String, messageID: String, moveToJunk: Bool) async throws {
+        throw EmailProviderError.apiError(501, "Gmail junk reporting not yet supported")
+    }
+
+    func permanentDelete(accessToken: String, messageID: String) async throws {
+        throw EmailProviderError.apiError(501, "Gmail permanent delete not yet supported")
+    }
+
+    func createFolder(accessToken: String, displayName: String, parentFolderID: String?) async throws -> EmailFolderDTO {
+        throw EmailProviderError.apiError(501, "Gmail folder creation not yet supported")
+    }
+
     // MARK: - Private
 
     private func apiRequest(url: String, accessToken: String) async throws -> Data {
@@ -230,7 +250,8 @@ private struct GmailMessage: Codable {
             isStarred: isStarred,
             receivedAt: receivedAt,
             hasUnsubscribeLink: !listUnsubscribe.isEmpty,
-            unsubscribeURL: listUnsubscribe.isEmpty ? nil : listUnsubscribe
+            unsubscribeURL: listUnsubscribe.isEmpty ? nil : listUnsubscribe,
+            parentFolderID: ""
         )
     }
 
