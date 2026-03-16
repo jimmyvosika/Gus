@@ -8,6 +8,8 @@ final class FallbackChainExecutor: @unchecked Sendable {
     private let healthTracker: ProviderHealthTracker
     private let qualityGate: QualityGate
     private let learningService: ModelLearningService
+    /// When set, local Ollama models are included in the fallback chain.
+    var ollamaService: OllamaService?
 
     struct CallResult: Sendable {
         let output: String
@@ -26,7 +28,7 @@ final class FallbackChainExecutor: @unchecked Sendable {
 
         var errorDescription: String? {
             switch self {
-            case .noProvidersAvailable: "No LLM providers available (no API keys configured)"
+            case .noProvidersAvailable: "No LLM providers available (no API keys configured and no local models running)"
             case .allProvidersFailed(let err): "All providers failed. Last error: \(err)"
             }
         }
@@ -58,9 +60,15 @@ extension FallbackChainExecutor {
     }
 
     /// Build an ordered fallback chain starting from the preferred provider.
-    /// Skips dead providers. Sorts same-tier alternatives by health.
+    /// Skips dead providers.
+    ///
+    /// Default behavior: **local models first** for all step types. Cloud APIs are escalation only.
+    /// Set `forceCloud = true` for steps that genuinely need cloud access (current events, web research).
     func buildChain(
-        preferred: (provider: LLMProvider, model: String, apiKey: String)? = nil
+        preferred: (provider: LLMProvider, model: String, apiKey: String)? = nil,
+        stepType: ModelRouter.StepType = .simple,
+        forceCloud: Bool = false,
+        localOnly: Bool = false
     ) -> [ChainEntry] {
         var chain: [ChainEntry] = []
         var seen: Set<String> = []  // "provider:model" dedup
@@ -78,30 +86,53 @@ extension FallbackChainExecutor {
             chain.append(ChainEntry(provider: provider, model: effectiveModel, apiKey: apiKey, tier: tier))
         }
 
-        // 1. Preferred provider first
+        // 1. Preferred provider first (personality-calibrated model or explicit assignment)
         if let pref = preferred {
             tryAdd(provider: pref.provider, model: pref.model, apiKey: pref.apiKey,
                    tier: Self.tierFor(pref.provider))
         }
 
-        // 2. Resolve all available cloud providers.
-        // Note: .ollama is excluded because it requires OllamaService (not APIProviderExecutor)
-        // and is managed separately. .claudeCode is CLI-only, not suitable for API fallback.
-        let providerKeys: [(LLMProvider, KeychainHelper.Key, ModelRouter.ModelTier)] = [
-            (.gemini, .geminiAPIKey, .cloudCheap),
-            (.openai, .openaiAPIKey, .cloudPremium),
-            (.grok, .grokAPIKey, .cloudPremium),
-        ]
-
-        // Add cloud cheap first, then cloud premium
-        for (provider, keychainKey, tier) in providerKeys {
-            if let key = KeychainHelper.load(key: keychainKey), !key.isEmpty {
-                tryAdd(provider: provider, model: nil, apiKey: key, tier: tier)
+        // Helper: add all running Ollama models (free, local)
+        func addOllamaModels() {
+            if let ollama = ollamaService, ollama.isRunning {
+                for installed in ollama.installedModels {
+                    tryAdd(provider: .ollama, model: installed.name, apiKey: "", tier: .local)
+                }
             }
         }
 
-        // Claude
-        if let key = KeychainHelper.load(key: .claudeAPIKey), !key.isEmpty {
+        // Helper: add cloud providers in cost order
+        func addCloudProviders() {
+            for (provider, keychainKey) in [
+                (LLMProvider.gemini, KeychainHelper.Key.geminiAPIKey),
+                (.openai, .openaiAPIKey),
+                (.grok, .grokAPIKey),
+            ] {
+                if let key = KeychainHelper.load(key: keychainKey), !key.isEmpty {
+                    tryAdd(provider: provider, model: nil, apiKey: key, tier: Self.tierFor(provider))
+                }
+            }
+        }
+
+        // 2. Build chain: local models are the primary workers.
+        //    Cloud APIs are escalation only — unless forceCloud is set.
+        //    localOnly restricts to Ollama only — no cloud providers at all.
+        if localOnly {
+            // Local models only — no cloud providers at all
+            addOllamaModels()
+        } else if forceCloud {
+            // Step genuinely needs cloud (current events, web research, etc.)
+            // Cloud first, local as last resort
+            addCloudProviders()
+            addOllamaModels()
+        } else {
+            // Default: local team handles it. Cloud is fallback if local fails.
+            addOllamaModels()
+            addCloudProviders()
+        }
+
+        // Claude always last — most expensive (skip if localOnly)
+        if !localOnly, let key = KeychainHelper.load(key: .claudeAPIKey), !key.isEmpty {
             tryAdd(provider: .claude, model: nil, apiKey: key, tier: .cloudPremium)
         }
 
@@ -121,9 +152,11 @@ extension FallbackChainExecutor {
         stepType: ModelRouter.StepType = .simple,
         preferred: (provider: LLMProvider, model: String, apiKey: String)? = nil,
         label: String = "fallback",
-        skipQualityGate: Bool = false
+        skipQualityGate: Bool = false,
+        forceCloud: Bool = false,
+        localOnly: Bool = false
     ) async throws -> CallResult {
-        let chain = buildChain(preferred: preferred)
+        let chain = buildChain(preferred: preferred, stepType: stepType, forceCloud: forceCloud, localOnly: localOnly)
 
         guard !chain.isEmpty else {
             throw CallError.noProvidersAvailable
