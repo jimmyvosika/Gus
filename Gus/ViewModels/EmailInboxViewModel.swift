@@ -182,47 +182,41 @@ final class EmailInboxViewModel {
 
     // MARK: - Quick Actions
 
+    @MainActor
     func confirmJunk(_ message: EmailMessage) {
-        message.gusCategory = .junk
-        message.userConfirmedCategory = true
-        message.isSpam = true
-        try? modelContext.save()
-        refresh()
-    }
-
-    func confirmNotJunk(_ message: EmailMessage) {
-        message.gusCategory = .inbox
-        message.userConfirmedCategory = true
-        message.isSpam = false
-        try? modelContext.save()
-        refresh()
-    }
-
-    func confirmPhishing(_ message: EmailMessage) {
-        message.gusCategory = .phishing
-        message.userConfirmedCategory = true
-        try? modelContext.save()
-        refresh()
-    }
-
-    func blockSender(_ message: EmailMessage) {
-        confirmPhishing(message)
-
-        let addr = message.fromAddress.lowercased()
-        let descriptor = FetchDescriptor<EmailContact>(
-            predicate: #Predicate { $0.emailAddress == addr }
-        )
-        if let contact = try? modelContext.fetch(descriptor).first {
-            contact.isBlacklisted = true
-            contact.userTrustLevel = .blocked
-        } else {
-            let contact = EmailContact(emailAddress: addr)
-            contact.isBlacklisted = true
-            contact.userTrustLevel = .blocked
-            contact.displayName = message.fromName
-            modelContext.insert(contact)
+        let svc = syncService
+        Task { await svc.confirmJunk(message: message) }
+        if selectedMessageID == message.id {
+            selectedMessageID = nil
         }
-        try? modelContext.save()
+        refresh()
+    }
+
+    @MainActor
+    func confirmNotJunk(_ message: EmailMessage) {
+        let svc = syncService
+        Task { await svc.confirmNotJunk(message: message) }
+        refresh()
+    }
+
+    @MainActor
+    func confirmPhishing(_ message: EmailMessage) {
+        let svc = syncService
+        Task { await svc.confirmPhishing(message: message) }
+        if selectedMessageID == message.id {
+            selectedMessageID = nil
+        }
+        refresh()
+    }
+
+    @MainActor
+    func blockSender(_ message: EmailMessage) {
+        let svc = syncService
+        Task { await svc.blockSender(message: message) }
+        if selectedMessageID == message.id {
+            selectedMessageID = nil
+        }
+        refresh()
     }
 
     func unreadCountFor(filter: EmailInboxFilter) -> Int {
