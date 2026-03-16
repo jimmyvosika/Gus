@@ -151,7 +151,10 @@ final class EmailClassifier: @unchecked Sendable {
 
     private func fetchUnclassified(limit: Int) -> [EmailMessage] {
         var descriptor = FetchDescriptor<EmailMessage>(
-            predicate: #Predicate { $0.classifiedAt == nil },
+            predicate: #Predicate {
+                $0.classifiedAt == nil &&
+                ($0.threatCategoryRaw == "" || $0.threatCategoryRaw == "safe" || $0.threatCategoryRaw == "bulk")
+            },
             sortBy: [SortDescriptor(\.receivedAt, order: .reverse)]
         )
         descriptor.fetchLimit = limit
