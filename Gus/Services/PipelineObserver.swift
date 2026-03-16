@@ -4,7 +4,7 @@ import Foundation
 ///
 /// All methods have default empty implementations so that existing pipeline
 /// users (AgentScheduler) don't need any changes. The `TaskIntakeViewModel`
-/// conforms and records callbacks as `ActivityLogEntry` items.
+/// conforms and records callbacks for activity tracking.
 protocol PipelineObserver: AnyObject, Sendable {
 
     // MARK: - Pipeline Callbacks
