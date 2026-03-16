@@ -484,6 +484,118 @@ final class EmailSyncService: @unchecked Sendable {
         }
     }
 
+    // MARK: - Server Push Actions
+
+    /// Push a read/unread state change to the server. Falls back to pending queue on failure.
+    @MainActor
+    func pushMarkRead(message: EmailMessage, isRead: Bool) async {
+        guard let account = accountFor(message),
+              let token = accessToken(for: account) else { return }
+        let provider = providerFor(account)
+        do {
+            try await provider.markRead(accessToken: token, messageID: message.providerMessageID, isRead: isRead)
+        } catch {
+            queueAction(PendingEmailAction(
+                providerMessageID: message.providerMessageID,
+                accountID: message.accountID,
+                action: isRead ? .markRead : .markUnread
+            ))
+        }
+    }
+
+    /// Push a star/unstar change to the server.
+    @MainActor
+    func pushSetFlag(message: EmailMessage, flagged: Bool) async {
+        guard let account = accountFor(message),
+              let token = accessToken(for: account) else { return }
+        let provider = providerFor(account)
+        do {
+            try await provider.setFlag(accessToken: token, messageID: message.providerMessageID, flagged: flagged)
+        } catch {
+            queueAction(PendingEmailAction(
+                providerMessageID: message.providerMessageID,
+                accountID: message.accountID,
+                action: flagged ? .star : .unstar
+            ))
+        }
+    }
+
+    /// Delete a message on the server (move to Deleted Items).
+    @MainActor
+    func pushDelete(message: EmailMessage) async {
+        guard let account = accountFor(message),
+              let token = accessToken(for: account) else { return }
+        let provider = providerFor(account)
+        do {
+            try await provider.delete(accessToken: token, messageID: message.providerMessageID)
+        } catch {
+            queueAction(PendingEmailAction(
+                providerMessageID: message.providerMessageID,
+                accountID: message.accountID,
+                action: .delete
+            ))
+        }
+    }
+
+    /// Archive a message on the server (move to Archive folder).
+    @MainActor
+    func pushArchive(message: EmailMessage) async {
+        guard let account = accountFor(message),
+              let token = accessToken(for: account) else { return }
+        let provider = providerFor(account)
+        do {
+            try await provider.archive(accessToken: token, messageID: message.providerMessageID)
+        } catch {
+            queueAction(PendingEmailAction(
+                providerMessageID: message.providerMessageID,
+                accountID: message.accountID,
+                action: .archive
+            ))
+        }
+    }
+
+    /// Move a message to a specific folder on the server.
+    @MainActor
+    func pushMove(message: EmailMessage, destinationFolderID: String) async {
+        guard let account = accountFor(message),
+              let token = accessToken(for: account) else { return }
+        let provider = providerFor(account)
+        let oldID = message.providerMessageID
+        do {
+            let newID = try await provider.moveMessage(accessToken: token, messageID: oldID, destinationFolderID: destinationFolderID)
+            // Track old ID so delta sync doesn't treat the @removed event as a deletion
+            pendingMoveIDs.insert(oldID)
+            // Update message with new ID if it changed
+            if newID != oldID {
+                message.providerMessageID = newID
+            }
+            message.serverFolderID = destinationFolderID
+            try? modelContext.save()
+        } catch {
+            queueAction(PendingEmailAction(
+                providerMessageID: oldID,
+                accountID: message.accountID,
+                action: .move,
+                parameters: ["destinationFolderID": destinationFolderID]
+            ))
+        }
+    }
+
+    // MARK: - Private Push Helpers
+
+    @MainActor
+    private func accountFor(_ message: EmailMessage) -> EmailAccount? {
+        let accountID = message.accountID
+        let descriptor = FetchDescriptor<EmailAccount>(
+            predicate: #Predicate { $0.id == accountID }
+        )
+        return try? modelContext.fetch(descriptor).first
+    }
+
+    private func accessToken(for account: EmailAccount) -> String? {
+        account.accessTokenData.flatMap { String(data: $0, encoding: .utf8) }
+    }
+
     // MARK: - Helpers
 
     func providerFor(_ account: EmailAccount) -> any EmailProviderProtocol {

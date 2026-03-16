@@ -139,26 +139,39 @@ final class EmailInboxViewModel {
 
     // MARK: - Actions
 
+    @MainActor
     func markAsRead(_ message: EmailMessage) {
         message.isRead = true
         try? modelContext.save()
+        let svc = syncService
+        Task { await svc.pushMarkRead(message: message, isRead: true) }
     }
 
+    @MainActor
     func toggleStar(_ message: EmailMessage) {
         message.isStarred.toggle()
         try? modelContext.save()
+        let flagged = message.isStarred
+        let svc = syncService
+        Task { await svc.pushSetFlag(message: message, flagged: flagged) }
     }
 
+    @MainActor
     func archive(_ message: EmailMessage) {
         message.isArchived = true
         if selectedMessageID == message.id {
             selectedMessageID = nil
         }
         try? modelContext.save()
+        let svc = syncService
+        Task { await svc.pushArchive(message: message) }
         refresh()
     }
 
+    @MainActor
     func delete(_ message: EmailMessage) {
+        let svc = syncService
+        Task { await svc.pushDelete(message: message) }
         modelContext.delete(message)
         if selectedMessageID == message.id {
             selectedMessageID = nil
