@@ -136,6 +136,15 @@ final class EmailSyncService: @unchecked Sendable {
                 try? modelContext.save()
             }
 
+            // Initialize GUS folders on first sync (before syncFolders so they're picked up)
+            if let folderSvc = folderService, account.initialSyncCompletedAt == nil, provider.supportsDeltaSync {
+                await folderSvc.ensureGusFoldersExist(
+                    accountID: account.id,
+                    accessToken: token,
+                    provider: provider
+                )
+            }
+
             // Sync folder structure
             if let folderSvc = folderService {
                 do {
@@ -447,6 +456,73 @@ final class EmailSyncService: @unchecked Sendable {
                                 )
                             }
                             msg.assignGusCategory()
+
+                            // Auto-move: check trusted sender override, then move to GUS folder
+                            if let folderSvc = folderService, var category = msg.gusCategory {
+
+                                // Trusted sender override — force to inbox
+                                let senderAddr = dto.fromAddress.lowercased()
+                                let contactDesc = FetchDescriptor<EmailContact>(
+                                    predicate: #Predicate { $0.emailAddress == senderAddr }
+                                )
+                                if let senderContact = try? modelContext.fetch(contactDesc).first,
+                                   senderContact.userTrustLevel == .trusted {
+                                    category = .inbox
+                                    msg.gusCategory = .inbox
+                                }
+
+                                // Move to GUS folder if category has a target
+                                if let targetFolderID = folderSvc.gusFolderID(accountID: accountID, category: category) {
+                                    let oldID = msg.providerMessageID
+                                    do {
+                                        let newID = try await provider.moveMessage(
+                                            accessToken: accessToken,
+                                            messageID: oldID,
+                                            destinationFolderID: targetFolderID
+                                        )
+                                        pendingMoveIDs.insert(oldID)
+                                        pendingMoveIDAge[oldID] = 0
+                                        if newID != oldID {
+                                            msg.providerMessageID = newID
+                                        }
+                                        msg.serverFolderID = targetFolderID
+                                        logger.info("Auto-moved message from \(dto.fromAddress) to \(category.label)")
+                                    } catch {
+                                        logger.warning("Auto-move failed for \(oldID): \(error.localizedDescription)")
+
+                                        // Self-healing: recreate missing GUS folders and retry once
+                                        await folderSvc.ensureGusFoldersExist(
+                                            accountID: accountID,
+                                            accessToken: accessToken,
+                                            provider: provider
+                                        )
+                                        if let newFolderID = folderSvc.gusFolderID(accountID: accountID, category: category) {
+                                            do {
+                                                let newID = try await provider.moveMessage(
+                                                    accessToken: accessToken,
+                                                    messageID: oldID,
+                                                    destinationFolderID: newFolderID
+                                                )
+                                                pendingMoveIDs.insert(oldID)
+                                                pendingMoveIDAge[oldID] = 0
+                                                if newID != oldID {
+                                                    msg.providerMessageID = newID
+                                                }
+                                                msg.serverFolderID = newFolderID
+                                                logger.info("Self-healed: auto-moved \(oldID) after folder recreation")
+                                            } catch {
+                                                // Final fallback: queue for later retry
+                                                queueAction(PendingEmailAction(
+                                                    providerMessageID: oldID,
+                                                    accountID: accountID,
+                                                    action: .move,
+                                                    parameters: ["destinationFolderID": newFolderID]
+                                                ))
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
 
                         totalNew += 1
