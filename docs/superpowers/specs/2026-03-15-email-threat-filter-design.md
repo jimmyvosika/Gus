@@ -55,16 +55,21 @@ var threatVersion: Int = 0                // rule engine version for re-scoring
 
 ### EmailContact — Reputation Fields
 
-6 new stored properties on existing model:
+5 new stored properties on existing model (the existing `contactCount` field is repurposed as the message counter — no new `totalMessagesReceived` needed):
 
 ```swift
+// Existing field repurposed:
+// contactCount: Int = 0              // already tracks total messages, incremented in EmailSyncService.updateContact()
+
+// New fields:
 var senderDomainSeenCount: Int = 0
 var averageThreatScore: Double = 0.0
-var totalMessagesReceived: Int = 0
 var lastThreatCategory: String = ""
 var userTrustLevel: String = ""           // → computed: TrustLevel?
 var behavioralBaselineData: Data?         // JSON: SenderBaseline
 ```
+
+Note: `contactCount` (existing) serves as the total message counter. The threat pipeline increments it alongside `senderDomainSeenCount`. No separate `totalMessagesReceived` field is needed.
 
 ### New Enums
 
@@ -102,8 +107,10 @@ enum ThreatFeedback: String, Codable, Sendable {
 func fetchRawHeaders(accessToken: String, messageID: String) async throws -> [String: String]
 ```
 
-- **Gmail:** Fetch with `format=metadata` and `metadataHeaders=Authentication-Results,Received-SPF,Return-Path,Received`
-- **Outlook:** Use `$select=internetMessageHeaders` on the message endpoint
+- **Gmail:** Fetch with `format=metadata` and `metadataHeaders=Authentication-Results,Received-SPF,Return-Path,Received`. Gmail's `format=full` (used by `fetchMessageDetail`) includes all headers, so alternatively the auth headers can be extracted from the existing detail fetch without a separate API call — the implementer should check whether the existing payload headers include `Authentication-Results` first.
+- **Outlook:** The existing `OutlookProvider.fetchMessages` already requests `internetMessageHeaders` in its `$select`. Auth headers may already be present in the initial fetch response. `fetchRawHeaders()` can check the cached response first and only make a separate call if auth headers were not included.
+
+**Attachment metadata:** Neither provider currently stores attachment info on `EmailMessage`. For Gmail, attachment metadata (filename, mimeType, size) is available in the payload `parts` array from the existing `fetchMessageDetail` call. For Outlook, attachments require a separate `GET /messages/{id}/attachments` call. The `fetchRawHeaders()` implementation should also extract attachment metadata and return it alongside the auth headers — or a separate `fetchAttachmentMetadata()` method should be added. The implementer should prefer extracting from existing responses where possible to minimize API calls.
 
 ## Section 2: Email Parser & Feature Extractor
 
@@ -187,9 +194,14 @@ struct ThreatFeatures: Sendable {
     let hasHTMLAttachment: Bool
     let hasArchiveFromUnknown: Bool
     let hasMacroDocument: Bool
+    let hasPasswordProtectedArchive: Bool   // R164
+    let hasUnexpectedInvoice: Bool          // R165: invoice/shipping attachment from non-billing sender
+    let hasSafeRecurringAttachment: Bool    // R166: sender baseline includes this attachment type
+    let redirectHopCount: Int               // R147: number of redirect/tracking hops in URLs
 
     // Content heuristics
     let containsUrgentLanguage: Bool
+    let senderPretendsFamiliarity: Bool     // R123: body implies prior relationship but sender unseen
     let containsCredentialRequest: Bool
     let containsPaymentRequest: Bool
     let containsGiftCardRequest: Bool
@@ -380,7 +392,7 @@ struct ThreatAIResult: Sendable {
 }
 ```
 
-**Score adjustment (clamped -10 to +20):**
+**Score adjustment (clamped -10 to +20). Only the highest matching tier applies — tiers are evaluated top-down, first match wins:**
 
 | Condition | Adjustment |
 |-----------|------------|
@@ -388,11 +400,16 @@ struct ThreatAIResult: Sendable {
 | confidenceMalicious >= 0.6 | +15 |
 | confidenceMalicious >= 0.4 | +10 |
 | confidenceMalicious >= 0.2 | +5 |
+
+If no malicious tier matched, check trust signals (first match wins):
+
+| Condition | Adjustment |
+|-----------|------------|
 | confidencePersonal >= 0.8 | -10 |
 | confidencePersonal >= 0.6 | -5 |
 | confidenceBulk >= 0.8 | -5 |
 
-AI can never lower below any hard floor.
+Malicious adjustments take precedence over trust adjustments. They do not sum. AI can never lower below any hard floor.
 
 ### ThreatDecisionEngine
 
@@ -449,13 +466,15 @@ struct ThreatDecision: Sendable {
 On every assessed message:
 
 ```swift
-contact.totalMessagesReceived += 1
+contact.contactCount += 1               // existing field, already incremented in sync
 contact.senderDomainSeenCount += 1
-contact.averageThreatScore = runningAverage(old, count, new: message.riskScore)
+contact.averageThreatScore = runningAverage(old: contact.averageThreatScore,
+                                            count: contact.contactCount,
+                                            new: message.riskScore)
 contact.lastThreatCategory = decision.category.rawValue
 ```
 
-Feeds into R124 (historically trusted, -10) and R202 (frequently safe, -8).
+Feeds into R124 (historically trusted: `contactCount >= 10 && averageThreatScore < 15`, -10) and R202 (frequently safe, -8).
 
 ### Behavioral Baseline
 
@@ -494,41 +513,68 @@ func execute(
 ) async throws -> CallResult
 ```
 
-When `localOnly: true`, `buildChain()` only adds Ollama models. Cloud providers never appended.
+When `localOnly: true`, `buildChain()` only adds Ollama models. Cloud providers never appended. Both `execute()` and `buildChain()` gain the `localOnly` parameter — `execute()` passes it through to `buildChain()`:
+
+```swift
+func buildChain(
+    preferred: (provider: LLMProvider, model: String, apiKey: String)? = nil,
+    stepType: ModelRouter.StepType = .simple,
+    forceCloud: Bool = false,
+    localOnly: Bool = false     // NEW
+) -> [ChainEntry] {
+    // When localOnly: skip addCloudProviders() entirely
+    // When forceCloud: cloud first, then local
+    // Default: local first, then cloud
+}
+```
 
 ### ThreatFilterPipeline
 
 ```swift
-struct ThreatFilterPipeline: Sendable {
+final class ThreatFilterPipeline: @unchecked Sendable {
     let normalizer: EmailNormalizer
     let featureExtractor: EmailFeatureExtractor
     let ruleEngine: ThreatRuleEngine
     let aiClassifier: ThreatAIClassifier
     let decisionEngine: ThreatDecisionEngine
 
+    /// Assess a single message. Caller must provide ModelContext from correct actor isolation.
+    /// ModelContext is not stored — only used within this call to read contact data.
     func assess(message: EmailMessage, rawHeaders: [String: String],
                 contact: EmailContact?, modelContext: ModelContext) async -> ThreatDecision
 }
 ```
 
+Note: `@unchecked Sendable` follows the project pattern (see AgentPipeline, MenuBarViewModel). ModelContext is passed per-call, not stored, so the caller controls isolation.
+
 ### EmailSyncService Flow Change
 
+Note: The existing `EmailSyncService` does NOT call `EmailClassifier` — classification is triggered independently (the classifier fetches unclassified messages on its own schedule). The threat filter integrates into the sync service directly.
+
 ```
-Before:
-  1. Fetch messages → 2. Deduplicate → 3. Create models → 4. Update contacts
-  → 5. EmailClassifier batch (all messages)
+Before (EmailSyncService.syncAccount):
+  1. Fetch messages from provider → 2. Deduplicate by providerMessageID
+  → 3. Create EmailMessage models → 4. Create/update EmailContact
+  → 5. Save context
+  (EmailClassifier runs separately on its own timer, batching unclassified messages)
 
 After:
-  1. Fetch messages → 2. Fetch raw headers per message → 3. Deduplicate
-  → 4. Create models → 5. Update contacts
+  1. Fetch messages from provider → 2. Fetch raw headers + attachment metadata per message
+  → 3. Deduplicate by providerMessageID → 4. Create EmailMessage models
+  → 5. Create/update EmailContact
   → 6. ThreatFilterPipeline.assess() per message
-  → 7. Update threat fields + contact reputation
-  → 8. EmailClassifier batch (safe/bulk messages only)
+  → 7. Write threat fields to EmailMessage + update EmailContact reputation
+  → 8. Save context
+  (EmailClassifier still runs separately, but now skips messages where threatCategory is spam/suspicious/phishing/high_risk)
 ```
 
 ### GusApp Wiring
 
+The `EmailSyncService` is currently created inside `MenuBarViewModel`, not directly in `GusApp`. The threat pipeline must be injected through that path:
+
 ```swift
+// In MenuBarViewModel or wherever EmailSyncService is constructed:
+let fallbackExecutor = FallbackChainExecutor(/* existing params */)
 let threatPipeline = ThreatFilterPipeline(
     normalizer: EmailNormalizer(),
     featureExtractor: EmailFeatureExtractor(),
@@ -538,6 +584,8 @@ let threatPipeline = ThreatFilterPipeline(
 )
 emailSyncService.threatPipeline = threatPipeline
 ```
+
+The `fallbackExecutor` reference should come from the existing dependency graph (e.g., `councilRouter.fallbackExecutor` or a shared instance). The implementer should trace the actual construction site and wire accordingly.
 
 ### Graceful Degradation
 
@@ -553,7 +601,7 @@ If Ollama is unavailable:
 ### New Files
 
 ```
-Gus/Models/Enums/ThreatCategory.swift
+Gus/Models/ThreatEnums.swift
 Gus/Services/Email/EmailNormalizer.swift
 Gus/Services/Email/EmailFeatureExtractor.swift
 Gus/Services/Email/ThreatRuleEngine.swift
@@ -576,7 +624,7 @@ Gus/Models/EmailContact.swift
 Gus/Services/Email/EmailProviderProtocol.swift
 Gus/Services/Email/GmailProvider.swift
 Gus/Services/Email/OutlookProvider.swift
-Gus/Services/Email/EmailSyncService.swift
+Gus/Services/EmailSyncService.swift
 Gus/Services/FallbackChainExecutor.swift
 Gus/GusApp.swift
 ```
