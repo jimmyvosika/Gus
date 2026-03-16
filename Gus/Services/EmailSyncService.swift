@@ -675,6 +675,154 @@ final class EmailSyncService: @unchecked Sendable {
         }
     }
 
+    // MARK: - Confirmation Actions
+
+    /// Confirm a message as junk: move to Outlook's Junk Email folder + bump sender threat score.
+    @MainActor
+    func confirmJunk(message: EmailMessage) async {
+        message.userConfirmedCategory = true
+        message.gusCategory = .junk
+        message.isSpam = true
+
+        // Bump sender threat score
+        let addr = message.fromAddress.lowercased()
+        let contactDesc = FetchDescriptor<EmailContact>(
+            predicate: #Predicate { $0.emailAddress == addr }
+        )
+        if let contact = try? modelContext.fetch(contactDesc).first {
+            contact.averageThreatScore = max(contact.averageThreatScore, 0.8)
+        }
+        try? modelContext.save()
+
+        // Move to Outlook's built-in Junk Email folder
+        guard let folderSvc = folderService,
+              let junkFolderID = folderSvc.wellKnownFolderID(accountID: message.accountID, wellKnownName: "junkemail") else {
+            logger.warning("Could not find Junk Email folder for confirmJunk")
+            return
+        }
+        await pushMove(message: message, destinationFolderID: junkFolderID)
+    }
+
+    /// Confirm a message as phishing: permanent delete + blacklist sender.
+    @MainActor
+    func confirmPhishing(message: EmailMessage) async {
+        message.userConfirmedCategory = true
+        message.gusCategory = .phishing
+
+        // Blacklist sender
+        let addr = message.fromAddress.lowercased()
+        let contactDesc = FetchDescriptor<EmailContact>(
+            predicate: #Predicate { $0.emailAddress == addr }
+        )
+        if let contact = try? modelContext.fetch(contactDesc).first {
+            contact.isBlacklisted = true
+            contact.userTrustLevel = .blocked
+            contact.averageThreatScore = 1.0
+        } else {
+            let contact = EmailContact(emailAddress: addr)
+            contact.isBlacklisted = true
+            contact.userTrustLevel = .blocked
+            contact.displayName = message.fromName
+            contact.averageThreatScore = 1.0
+            modelContext.insert(contact)
+        }
+        try? modelContext.save()
+
+        // Permanent delete
+        guard let account = accountFor(message),
+              let token = accessToken(for: account) else { return }
+        let provider = providerFor(account)
+        do {
+            try await provider.permanentDelete(accessToken: token, messageID: message.providerMessageID)
+            modelContext.delete(message)
+            try? modelContext.save()
+        } catch {
+            logger.warning("Failed to permanently delete phishing message: \(error.localizedDescription)")
+            await pushDelete(message: message)
+        }
+    }
+
+    /// Confirm a message is NOT junk (GUS was wrong): move to Inbox + whitelist sender.
+    @MainActor
+    func confirmNotJunk(message: EmailMessage) async {
+        message.userConfirmedCategory = true
+        message.gusCategory = .inbox
+        message.isSpam = false
+
+        // Whitelist sender
+        let addr = message.fromAddress.lowercased()
+        let contactDesc = FetchDescriptor<EmailContact>(
+            predicate: #Predicate { $0.emailAddress == addr }
+        )
+        if let contact = try? modelContext.fetch(contactDesc).first {
+            contact.userTrustLevel = .trusted
+            contact.isWhitelisted = true
+            contact.isBlacklisted = false
+        } else {
+            let contact = EmailContact(emailAddress: addr)
+            contact.userTrustLevel = .trusted
+            contact.isWhitelisted = true
+            contact.displayName = message.fromName
+            modelContext.insert(contact)
+        }
+        try? modelContext.save()
+
+        // Move back to Inbox
+        guard let folderSvc = folderService,
+              let inboxFolderID = folderSvc.wellKnownFolderID(accountID: message.accountID, wellKnownName: "inbox") else {
+            logger.warning("Could not find Inbox folder for confirmNotJunk")
+            return
+        }
+        await pushMove(message: message, destinationFolderID: inboxFolderID)
+    }
+
+    /// Block a sender: permanent delete + blacklist + flag all their messages.
+    @MainActor
+    func blockSender(message: EmailMessage) async {
+        // Blacklist sender first
+        let addr = message.fromAddress.lowercased()
+        let contactDesc = FetchDescriptor<EmailContact>(
+            predicate: #Predicate { $0.emailAddress == addr }
+        )
+        if let contact = try? modelContext.fetch(contactDesc).first {
+            contact.isBlacklisted = true
+            contact.userTrustLevel = .blocked
+            contact.averageThreatScore = 1.0
+        } else {
+            let contact = EmailContact(emailAddress: addr)
+            contact.isBlacklisted = true
+            contact.userTrustLevel = .blocked
+            contact.displayName = message.fromName
+            contact.averageThreatScore = 1.0
+            modelContext.insert(contact)
+        }
+
+        // Flag all existing messages from this sender
+        let senderDesc = FetchDescriptor<EmailMessage>(
+            predicate: #Predicate { $0.fromAddress == addr }
+        )
+        if let senderMessages = try? modelContext.fetch(senderDesc) {
+            for msg in senderMessages {
+                msg.gusCategory = .phishing
+                msg.userConfirmedCategory = true
+            }
+        }
+        try? modelContext.save()
+
+        // Permanent delete the current message
+        guard let account = accountFor(message),
+              let token = accessToken(for: account) else { return }
+        let provider = providerFor(account)
+        do {
+            try await provider.permanentDelete(accessToken: token, messageID: message.providerMessageID)
+            modelContext.delete(message)
+            try? modelContext.save()
+        } catch {
+            logger.warning("Failed to permanently delete blocked sender message: \(error.localizedDescription)")
+            await pushDelete(message: message)
+        }
+    }
+
     // MARK: - Private Push Helpers
 
     @MainActor
