@@ -32,6 +32,10 @@ final class AgentPipeline: @unchecked Sendable {
     var skipIntake: Bool = false
     /// Optional personality — when set, the personality's system prompt is injected into all LLM calls.
     var activePersonality: AgentPersonality?
+    /// Personality registry — enables per-step personality assignment from the full team.
+    var personalityRegistry: PersonalityRegistry?
+    /// Calibration engine — maps personalities to their best-performing models.
+    var calibrationEngine: PersonalityCalibrationEngine?
 
     // MARK: - Types
 
@@ -45,6 +49,19 @@ final class AgentPipeline: @unchecked Sendable {
         case paused
         case failed
         case awaitingHuman = "awaiting_human"
+    }
+
+    // MARK: - Memory Constants
+
+    /// Max chars to store in step.output (SwiftData). Full content remains in artifact files on disk.
+    private static let maxStepOutputChars = 4000
+    /// Max chars for a single chat message
+    private static let maxMessageChars = 3000
+
+    /// Truncate text with a marker if over limit.
+    private static func truncate(_ text: String, limit: Int) -> String {
+        guard text.count > limit else { return text }
+        return String(text.prefix(limit)) + "\n\n[… truncated — \(text.count - limit) chars omitted]"
     }
 
     // MARK: - Circuit Breaker
@@ -153,7 +170,7 @@ final class AgentPipeline: @unchecked Sendable {
             if let steps = try? modelContext.fetch(stepDescriptor), !steps.isEmpty {
                 let taskDescriptor = FetchDescriptor<ProjectTask>(predicate: #Predicate { $0.id == tid })
                 let scope = (try? modelContext.fetch(taskDescriptor).first)?.taskSpec?.scope ?? .overnight
-                await router.assignProviders(steps: steps, taskScope: scope, modelContext: modelContext)
+                await router.assignProviders(steps: steps, taskScope: scope, modelContext: modelContext, personalityID: activePersonality?.id)
                 postMessage(content: "Model routing complete — steps assigned to optimal providers", type: .status)
             }
         }
@@ -296,7 +313,7 @@ final class AgentPipeline: @unchecked Sendable {
         guard let task = try? modelContext.fetch(descriptor).first else {
             logger.error("Task not found: \(self.taskID)")
             phase = .failed
-            postMessage(content: "Investigation failed: task not found", type: .error)
+            postMessage(content: "Investigation failed: task not found", type: .error, timelineEvent: .error)
             return
         }
 
@@ -305,7 +322,7 @@ final class AgentPipeline: @unchecked Sendable {
         try? modelContext.save()
 
         // 3. Post initial status
-        postMessage(content: "Investigating task: \(task.title)", type: .status)
+        postMessage(content: "Investigating task: \(task.title)", type: .status, timelineEvent: .phaseTransition)
 
         // 4. Build ordered list of available providers with API keys
         let availableProviders = Self.resolveProviders()
@@ -357,7 +374,7 @@ final class AgentPipeline: @unchecked Sendable {
                 usedProvider = callResult.provider
                 costGuard.recordCost(taskID: taskID, cents: costCents)
             } catch {
-                postMessage(content: "Investigation failed: \(error.localizedDescription)", type: .error)
+                postMessage(content: "Investigation failed: \(error.localizedDescription)", type: .error, timelineEvent: .error)
                 return
             }
         } else {
@@ -405,14 +422,14 @@ final class AgentPipeline: @unchecked Sendable {
                         continue
                     }
                     logger.error("Investigation failed with \(entry.provider.label): \(error.localizedDescription)")
-                    postMessage(content: "Investigation failed: \(error.localizedDescription)", type: .error)
+                    postMessage(content: "Investigation failed: \(error.localizedDescription)", type: .error, timelineEvent: .error)
                     return
                 }
             }
         }
 
         guard let result = investigateResult, let provider = usedProvider else {
-            postMessage(content: "All providers failed during investigation — waiting for human help", type: .error)
+            postMessage(content: "All providers failed during investigation — waiting for human help", type: .error, timelineEvent: .error)
             return
         }
 
@@ -474,7 +491,7 @@ final class AgentPipeline: @unchecked Sendable {
         guard let task = try? modelContext.fetch(taskDescriptor).first else {
             logger.error("Task not found for decomposition: \(self.taskID)")
             phase = .failed
-            postMessage(content: "Decomposition failed: task not found", type: .error)
+            postMessage(content: "Decomposition failed: task not found", type: .error, timelineEvent: .error)
             return
         }
 
@@ -638,7 +655,7 @@ final class AgentPipeline: @unchecked Sendable {
             // 7. Post plan summary
             let planLines = steps.enumerated().map { "\($0.offset + 1). \($0.element.title)" }
             let planMessage = "Plan:\n" + planLines.joined(separator: "\n")
-            postMessage(content: planMessage, type: .status)
+            postMessage(content: planMessage, type: .status, timelineEvent: .phaseTransition)
         }
 
         // 8. Set task progress
@@ -660,13 +677,35 @@ final class AgentPipeline: @unchecked Sendable {
         )
         guard let steps = try? modelContext.fetch(descriptor), !steps.isEmpty else {
             logger.warning("No steps found for task \(self.taskID)")
-            postMessage(content: "No execution steps found", type: .error)
+            postMessage(content: "No execution steps found", type: .error, timelineEvent: .error)
             phase = .failed
             return
         }
 
         // Build task context once for all steps
         let taskContext = buildTaskContext()
+
+        // Set up output directory: {projectFolder}/gus-output/{task-slug}/
+        let taskSlug: String = {
+            let tid = taskID
+            let taskDescriptor = FetchDescriptor<ProjectTask>(predicate: #Predicate { $0.id == tid })
+            let title = (try? modelContext.fetch(taskDescriptor))?.first?.title ?? "untitled"
+            return title.lowercased()
+                .replacingOccurrences(of: " ", with: "-")
+                .replacingOccurrences(of: "[^a-z0-9-]", with: "", options: .regularExpression)
+        }()
+
+        let outputTid = taskID
+        let outputTaskDesc = FetchDescriptor<ProjectTask>(predicate: #Predicate { $0.id == outputTid })
+        if let projectFolder = (try? modelContext.fetch(outputTaskDesc).first?.project?.localFolderPath),
+           !projectFolder.isEmpty {
+            var outputDir = "\(projectFolder)/gus-output/\(taskSlug)"
+            if FileManager.default.fileExists(atPath: outputDir) {
+                outputDir += "-\(taskID.uuidString.prefix(6).lowercased())"
+            }
+            try? FileManager.default.createDirectory(atPath: outputDir, withIntermediateDirectories: true)
+            postMessage(content: "Output → \(outputDir)", timelineEvent: .phaseTransition)
+        }
 
         for step in steps {
             // Track verification correction for retry loops
@@ -703,7 +742,7 @@ final class AgentPipeline: @unchecked Sendable {
 
             let totalStepCount = steps.count
             observer?.pipelineDidCreateStep(step.title, index: step.stepNumber - 1, total: totalStepCount, taskID: taskID)
-            postMessage(content: "Running step \(step.stepNumber): \(step.title)", type: .status)
+            postMessage(content: "Running step \(step.stepNumber): \(step.title)", type: .status, timelineEvent: .stepStart)
 
             // e. Build ordered list of available providers with API keys
             let providerOrder: [(LLMProvider, KeychainHelper.Key)] = [
@@ -741,7 +780,7 @@ final class AgentPipeline: @unchecked Sendable {
                 step.errorMessage = "No API key available"
                 step.completedAt = Date()
                 try? modelContext.save()
-                postMessage(content: "Step \(step.stepNumber) failed: no API key available", type: .error)
+                postMessage(content: "Step \(step.stepNumber) failed: no API key available", type: .error, timelineEvent: .stepFailed)
                 continue
             }
 
@@ -755,9 +794,18 @@ final class AgentPipeline: @unchecked Sendable {
                 return (try? modelContext.fetch(taskDesc).first?.project?.localFolderPath) ?? ""
             }()
 
+            // Match the best personality for THIS step (not just the task-level personality)
+            let (stepPersonality, stepNeedsCloud) = matchPersonality(for: step)
+            let effectivePersonality = stepPersonality ?? activePersonality
+
+            if let p = effectivePersonality {
+                let cloudNote = stepNeedsCloud ? " [cloud-targeted]" : " [local team]"
+                postMessage(content: "Assigned \(p.name) (\(p.category.rawValue))\(cloudNote) to step \(step.stepNumber)", type: .status)
+            }
+
             // Build enriched prompt once (used by smart path; legacy path rebuilds per attempt for correction support)
             var enrichedPromptBase = ""
-            if let personality = activePersonality {
+            if let personality = effectivePersonality {
                 enrichedPromptBase += personality.systemPrompt + "\n\n"
             }
             enrichedPromptBase += "You are an AI code agent executing step \(step.stepNumber) of a multi-step task.\n\n"
@@ -841,7 +889,25 @@ final class AgentPipeline: @unchecked Sendable {
 
             if let executor = fallbackExecutor {
                 // Smart fallback path — executor handles provider selection, health tracking, quality gating
+
+                // Build preferred provider: personality-calibrated model first, then step assignment
                 let preferred: (provider: LLMProvider, model: String, apiKey: String)? = {
+                    // Priority 1: Personality's calibrated best model
+                    if let personality = effectivePersonality, let calibration = calibrationEngine,
+                       let bestOption = calibration.bestModel(for: personality.id) {
+                        let apiKey: String
+                        if bestOption.provider == .ollama {
+                            apiKey = ""
+                        } else if let keychainKey = bestOption.provider.apiKeychainKey,
+                                  let key = KeychainHelper.load(key: keychainKey) {
+                            apiKey = key
+                        } else {
+                            apiKey = ""
+                        }
+                        return (bestOption.provider, bestOption.model, apiKey)
+                    }
+
+                    // Priority 2: Step's explicitly assigned provider (from ModelRouter)
                     guard let stepProvider = LLMProvider(rawValue: step.providerRaw),
                           stepProvider != .claudeCode else { return nil }
                     let apiKey: String
@@ -856,15 +922,26 @@ final class AgentPipeline: @unchecked Sendable {
                     return (stepProvider, step.model.isEmpty ? stepProvider.defaultModel : step.model, apiKey)
                 }()
 
+                // Infer step type from title for smarter fallback ordering
+                let classifiedType: ModelRouter.StepType = {
+                    let title = step.title.lowercased()
+                    if title.contains("write") || title.contains("draft") || title.contains("article") || title.contains("content") { return .writing }
+                    if title.contains("research") || title.contains("analyz") || title.contains("review") || title.contains("investigat") { return .analysis }
+                    if title.contains("code") || title.contains("implement") || title.contains("build") || title.contains("script") { return .code }
+                    if title.contains("data") || title.contains("download") || title.contains("fetch") || title.contains("image") || title.contains("graphic") { return .data }
+                    return .simple
+                }()
+
                 step.attemptCount += 1
                 try? modelContext.save()
 
                 do {
                     let callResult = try await executor.execute(
                         prompt: enrichedPromptBase,
-                        stepType: .simple,
+                        stepType: classifiedType,
                         preferred: preferred,
-                        label: "step-\(step.stepNumber)-\(tid.uuidString.prefix(8))"
+                        label: "step-\(step.stepNumber)-\(tid.uuidString.prefix(8))",
+                        forceCloud: stepNeedsCloud
                     )
 
                     let currentProvider = callResult.provider
@@ -911,18 +988,16 @@ final class AgentPipeline: @unchecked Sendable {
                         }
 
                         if !stepResult.writtenFiles.isEmpty {
-                            let fileLines = stepResult.writtenFiles.map { path in
-                                let url = URL(fileURLWithPath: path)
-                                return "  • \(url.lastPathComponent)"
-                            }
+                            let fileLines = stepResult.writtenFiles.map { "  • \($0)" }
                             outputParts.append("Files created (\(stepResult.writtenFiles.count)):\n" + fileLines.joined(separator: "\n"))
-                            postMessage(content: "Created \(stepResult.writtenFiles.count) file(s) in project", type: .status)
+                            let projectName = URL(fileURLWithPath: projectFolder).lastPathComponent
+                            postMessage(content: "Created \(stepResult.writtenFiles.count) file(s) in \(projectName.isEmpty ? "project" : projectName):\n" + stepResult.writtenFiles.map { "  → \($0)" }.joined(separator: "\n"), type: .status, timelineEvent: .artifact)
                         }
 
-                        step.output = outputParts.joined(separator: "\n\n")
+                        step.output = Self.truncate(outputParts.joined(separator: "\n\n"), limit: Self.maxStepOutputChars)
                     } else {
                         // No structured output parsed — store raw output as before
-                        step.output = callResult.output
+                        step.output = Self.truncate(callResult.output, limit: Self.maxStepOutputChars)
                     }
 
                     let costCents = TokenCost.estimateCents(
@@ -962,17 +1037,17 @@ final class AgentPipeline: @unchecked Sendable {
                         case .fail: emoji = "❌"
                         }
                         let issuesSummary = vResult.issues.isEmpty ? "" : ": " + vResult.issues.joined(separator: "; ")
-                        postMessage(content: "\(emoji) Verified by \(vResult.verifierModel) — \(vResult.verdict.rawValue)\(issuesSummary)", type: .verification, provider: .ollama, model: vResult.verifierModel, stepNumber: step.stepNumber)
+                        postMessage(content: "\(emoji) Verified by \(vResult.verifierModel) — \(vResult.verdict.rawValue)\(issuesSummary)", type: .verification, timelineEvent: .verification, provider: .ollama, model: vResult.verifierModel, stepNumber: step.stepNumber)
 
                         switch vResult.verdict {
                         case .pass:
-                            postMessage(content: "Step \(step.stepNumber) completed: \(step.title)", type: .status, provider: currentProvider, model: effectiveModel, stepNumber: step.stepNumber)
+                            postMessage(content: "Step \(step.stepNumber) completed: \(step.title)", type: .status, timelineEvent: .stepComplete, provider: currentProvider, model: effectiveModel, stepNumber: step.stepNumber)
                             modelRouter?.recordOutcome(stepProvider: currentProvider, stepModel: effectiveModel, taskType: "general", succeeded: true)
                             succeeded = true
 
                         case .warn:
                             step.errorMessage = "Verification warning: " + vResult.issues.joined(separator: "; ")
-                            postMessage(content: "Step \(step.stepNumber) completed (with warnings): \(step.title)", type: .status, provider: currentProvider, model: effectiveModel, stepNumber: step.stepNumber)
+                            postMessage(content: "Step \(step.stepNumber) completed (with warnings): \(step.title)", type: .status, timelineEvent: .stepComplete, provider: currentProvider, model: effectiveModel, stepNumber: step.stepNumber)
                             modelRouter?.recordOutcome(stepProvider: currentProvider, stepModel: effectiveModel, taskType: "general", succeeded: true)
                             succeeded = true
 
@@ -986,7 +1061,7 @@ final class AgentPipeline: @unchecked Sendable {
                         }
                     } else {
                         // No verifier — mark succeeded
-                        postMessage(content: "Step \(step.stepNumber) completed: \(step.title)", type: .status, provider: currentProvider, model: effectiveModel, stepNumber: step.stepNumber)
+                        postMessage(content: "Step \(step.stepNumber) completed: \(step.title)", type: .status, timelineEvent: .stepComplete, provider: currentProvider, model: effectiveModel, stepNumber: step.stepNumber)
                         modelRouter?.recordOutcome(stepProvider: currentProvider, stepModel: effectiveModel, taskType: "general", succeeded: true)
                         succeeded = true
                     }
@@ -997,7 +1072,7 @@ final class AgentPipeline: @unchecked Sendable {
                     try? modelContext.save()
                     circuitBreaker.recordFailure()
                     observer?.pipelineDidFailStep(step.title, index: step.stepNumber - 1, error: error.localizedDescription, attempt: step.attemptCount, maxAttempts: maxRetries, taskID: taskID)
-                    postMessage(content: "Step \(step.stepNumber) failed: \(error.localizedDescription)", type: .error)
+                    postMessage(content: "Step \(step.stepNumber) failed: \(error.localizedDescription)", type: .error, timelineEvent: .stepFailed)
                 }
             } else {
                 // Legacy provider loop
@@ -1081,13 +1156,13 @@ final class AgentPipeline: @unchecked Sendable {
                                             return "  • \(url.lastPathComponent)"
                                         }
                                         outputParts.append("Files created (\(stepResult.writtenFiles.count)):\n" + fileLines.joined(separator: "\n"))
-                                        postMessage(content: "Created \(stepResult.writtenFiles.count) file(s) in project", type: .status)
+                                        postMessage(content: "Created \(stepResult.writtenFiles.count) file(s) in project", type: .status, timelineEvent: .artifact)
                                     }
 
-                                    step.output = outputParts.joined(separator: "\n\n")
+                                    step.output = Self.truncate(outputParts.joined(separator: "\n\n"), limit: Self.maxStepOutputChars)
                                 } else {
                                     // No structured output parsed — store raw output as before
-                                    step.output = result.output
+                                    step.output = Self.truncate(result.output, limit: Self.maxStepOutputChars)
                                 }
 
                                 let costCents = TokenCost.estimateCents(
@@ -1127,18 +1202,18 @@ final class AgentPipeline: @unchecked Sendable {
                                     case .fail: emoji = "❌"
                                     }
                                     let issuesSummary = vResult.issues.isEmpty ? "" : ": " + vResult.issues.joined(separator: "; ")
-                                    postMessage(content: "\(emoji) Verified by \(vResult.verifierModel) — \(vResult.verdict.rawValue)\(issuesSummary)", type: .verification, provider: .ollama, model: vResult.verifierModel, stepNumber: step.stepNumber)
+                                    postMessage(content: "\(emoji) Verified by \(vResult.verifierModel) — \(vResult.verdict.rawValue)\(issuesSummary)", type: .verification, timelineEvent: .verification, provider: .ollama, model: vResult.verifierModel, stepNumber: step.stepNumber)
 
                                     switch vResult.verdict {
                                     case .pass:
-                                        postMessage(content: "Step \(step.stepNumber) completed: \(step.title)", type: .status, provider: currentProvider, model: effectiveModel, stepNumber: step.stepNumber)
+                                        postMessage(content: "Step \(step.stepNumber) completed: \(step.title)", type: .status, timelineEvent: .stepComplete, provider: currentProvider, model: effectiveModel, stepNumber: step.stepNumber)
                                         modelRouter?.recordOutcome(stepProvider: currentProvider, stepModel: effectiveModel, taskType: "general", succeeded: true)
                                         succeeded = true
                                         break providerLoop
 
                                     case .warn:
                                         step.errorMessage = "Verification warning: " + vResult.issues.joined(separator: "; ")
-                                        postMessage(content: "Step \(step.stepNumber) completed (with warnings): \(step.title)", type: .status, provider: currentProvider, model: effectiveModel, stepNumber: step.stepNumber)
+                                        postMessage(content: "Step \(step.stepNumber) completed (with warnings): \(step.title)", type: .status, timelineEvent: .stepComplete, provider: currentProvider, model: effectiveModel, stepNumber: step.stepNumber)
                                         modelRouter?.recordOutcome(stepProvider: currentProvider, stepModel: effectiveModel, taskType: "general", succeeded: true)
                                         succeeded = true
                                         break providerLoop
@@ -1164,7 +1239,7 @@ final class AgentPipeline: @unchecked Sendable {
                                     }
                                 } else {
                                     // No verifier — original behavior
-                                    postMessage(content: "Step \(step.stepNumber) completed: \(step.title)", type: .status, provider: currentProvider, model: effectiveModel, stepNumber: step.stepNumber)
+                                    postMessage(content: "Step \(step.stepNumber) completed: \(step.title)", type: .status, timelineEvent: .stepComplete, provider: currentProvider, model: effectiveModel, stepNumber: step.stepNumber)
                                     modelRouter?.recordOutcome(stepProvider: currentProvider, stepModel: effectiveModel, taskType: "general", succeeded: true)
                                     succeeded = true
                                     break providerLoop
@@ -1244,6 +1319,9 @@ final class AgentPipeline: @unchecked Sendable {
                 postMessage(content: "Pipeline paused — step \(step.stepNumber) needs human help", type: .status)
                 return
             }
+
+            // Flush SwiftData change tracking after each step to reduce memory pressure
+            modelContext.processPendingChanges()
         }
     }
 
@@ -1281,11 +1359,10 @@ final class AgentPipeline: @unchecked Sendable {
             "Task complete! \(completedSteps.count) step(s) executed.\n",
         ] + allOutputs
 
-        // Surface created files prominently
+        // Surface created files prominently — show FULL paths so user knows where to find them
         if !allArtifacts.isEmpty {
             let fileList = allArtifacts.map { path in
-                let url = URL(fileURLWithPath: path)
-                return "  • \(url.lastPathComponent)"
+                "  • \(path)"
             }.joined(separator: "\n")
             summaryParts.append("\n**Files Created (\(allArtifacts.count)):**\n\(fileList)")
         }
@@ -1356,18 +1433,125 @@ final class AgentPipeline: @unchecked Sendable {
         }
     }
 
+    // MARK: - Per-Step Personality Assignment
+
+    /// Matches the best personality for a step based on its content and the step type.
+    /// Returns the matched personality and whether this step genuinely needs cloud access.
+    private func matchPersonality(for step: AgentStep) -> (personality: AgentPersonality?, needsCloud: Bool) {
+        let title = step.title.lowercased()
+        let instruction = step.instruction.lowercased()
+        let combined = title + " " + instruction
+
+        // 1. Determine if this step genuinely needs cloud access
+        let needsCloud = Self.stepNeedsCloud(combined)
+
+        // 2. If no registry, fall back to activePersonality
+        guard let registry = personalityRegistry else {
+            return (activePersonality, needsCloud)
+        }
+
+        // 3. Match step content to personality category
+        let targetCategory: PersonalityCategory? = {
+            // Research/investigation steps
+            if combined.contains("research") || combined.contains("investigate") || combined.contains("analyze")
+                || combined.contains("find") || combined.contains("gather") || combined.contains("survey") {
+                return .research
+            }
+            // Writing/creative steps
+            if combined.contains("write") || combined.contains("draft") || combined.contains("article")
+                || combined.contains("content") || combined.contains("story") || combined.contains("copy")
+                || combined.contains("blog") || combined.contains("report") || combined.contains("document") {
+                return .ideation
+            }
+            // Code/engineering steps
+            if combined.contains("code") || combined.contains("implement") || combined.contains("build")
+                || combined.contains("script") || combined.contains("develop") || combined.contains("program")
+                || combined.contains("test") || combined.contains("deploy") || combined.contains("configure") {
+                return .engineering
+            }
+            // Planning/strategy steps
+            if combined.contains("plan") || combined.contains("strateg") || combined.contains("budget")
+                || combined.contains("schedule") || combined.contains("priorit") || combined.contains("roadmap") {
+                return .strategy
+            }
+            // Review/quality steps
+            if combined.contains("review") || combined.contains("check") || combined.contains("verify")
+                || combined.contains("audit") || combined.contains("validate") || combined.contains("quality") {
+                return .qualityControl
+            }
+            return nil
+        }()
+
+        // 4. Get candidates from the matched category (or all enabled if no match)
+        let candidates: [AgentPersonality]
+        if let category = targetCategory {
+            candidates = registry.enabledPersonalities.filter { $0.category == category }
+        } else {
+            candidates = registry.enabledPersonalities
+        }
+
+        guard !candidates.isEmpty else {
+            return (activePersonality, needsCloud)
+        }
+
+        // 5. Prefer calibrated personalities — pick the one with the highest calibration score
+        if let calibration = calibrationEngine {
+            let scored = candidates.compactMap { personality -> (AgentPersonality, Int)? in
+                guard let scores = calibration.scores(for: personality.id).first else { return nil }
+                return (personality, scores.score)
+            }.sorted { $0.1 > $1.1 }
+
+            if let best = scored.first {
+                return (best.0, needsCloud)
+            }
+        }
+
+        // 6. Fall back to highest-confidence personality in category
+        let bestByConfidence = candidates.sorted { $0.confidence > $1.confidence }.first
+        return (bestByConfidence ?? activePersonality, needsCloud)
+    }
+
+    /// Determines if a step genuinely requires cloud API access.
+    /// Cloud is needed for: current events, web research, real-time data.
+    /// Everything else should be handled by the local team.
+    private static func stepNeedsCloud(_ content: String) -> Bool {
+        let cloudIndicators = [
+            // Current events / time-sensitive
+            "current event", "latest news", "recent development", "today's", "breaking",
+            "up to date", "up-to-date", "real-time", "realtime", "live data",
+            // Web research
+            "search the web", "look up online", "find online", "web search",
+            "search for", "google", "browse",
+            // External APIs / services
+            "external api", "third-party", "third party", "api call",
+            "fetch from", "download from",
+            // Knowledge cutoff concerns
+            "after 202", "in 2025", "in 2026", "recent version",
+        ]
+        return cloudIndicators.contains { content.contains($0) }
+    }
+
     // MARK: - Provider Resolution
 
     /// Builds an ordered list of available LLM providers with valid API keys.
     /// Used by investigate, decompose, and execute phases for provider fallback.
     static func resolveProviders() -> [(provider: LLMProvider, apiKey: String)] {
+        var available: [(provider: LLMProvider, apiKey: String)] = []
+
+        // Include local Ollama models (free, no API key needed)
+        // Check if Ollama is reachable by attempting a quick URL check
+        // Note: This is a static method, so we can't access instance ollamaService.
+        // Instead, add Ollama with empty key — APIProviderExecutor handles it directly.
+        // The executor will fail gracefully if Ollama isn't running.
+        available.append((.ollama, ""))
+
+        // Cloud providers
         let providerOrder: [(LLMProvider, KeychainHelper.Key)] = [
             (.gemini, .geminiAPIKey),
             (.openai, .openaiAPIKey),
             (.grok, .grokAPIKey),
         ]
 
-        var available: [(provider: LLMProvider, apiKey: String)] = []
         for (provider, keychainKey) in providerOrder {
             if let key = KeychainHelper.load(key: keychainKey), !key.isEmpty {
                 available.append((provider, key))
@@ -1760,16 +1944,77 @@ final class AgentPipeline: @unchecked Sendable {
 
     // MARK: - Helpers
 
-    func postMessage(content: String, type: TaskMessageType = .text, provider: LLMProvider? = nil, model: String? = nil, stepNumber: Int = 0, isDev: Bool = false) {
+    func postMessage(
+        content: String,
+        type: TaskMessageType = .text,
+        timelineEvent: TimelineEventType? = nil,
+        provider: LLMProvider? = nil,
+        model: String? = nil,
+        stepNumber: Int = 0,
+        isDev: Bool = false,
+        personality: AgentPersonality? = nil,
+        councilSessionID: UUID? = nil,
+        expandedContent: String = "",
+        councilScore: Double = 0.0,
+        councilRoundCount: Int = 0,
+        artifactPaths: [String] = [],
+        artifactType: String = "",
+        artifactFileSize: Int64 = 0,
+        parentMessageID: UUID? = nil
+    ) {
+        let safeContent = Self.truncate(content, limit: Self.maxMessageChars)
         let sender: MessageSender = (type == .plan || type == .verification) ? .system : .ai
-        let msg = TaskMessage(taskID: taskID, content: content, sender: sender, messageType: type)
+        let msg = TaskMessage(taskID: taskID, content: safeContent, sender: sender, messageType: type)
         if let provider { msg.providerRaw = provider.rawValue }
         if let model { msg.modelRaw = model }
         msg.stepNumber = stepNumber
         msg.isDev = isDev
+        msg.isRead = false  // Unread by default — marked read when user views chat
+
+        // Timeline properties
+        if let event = timelineEvent {
+            msg.timelineEventTypeRaw = event.rawValue
+            msg.isCollapsible = event.isCollapsibleByDefault
+        }
+
+        // Personality attribution
+        if let p = personality {
+            msg.personalityID = p.id
+            msg.personalityName = p.name
+            msg.personalityEmoji = personalityEmoji(for: p)
+            msg.personalityCategory = p.category.rawValue
+        }
+
+        // Council metadata
+        msg.councilSessionID = councilSessionID
+        msg.expandedContent = Self.truncate(expandedContent, limit: 8000)
+        msg.councilScore = councilScore
+        msg.councilRoundCount = councilRoundCount
+
+        // Artifact metadata
+        if !artifactPaths.isEmpty {
+            msg.artifactPathsData = (try? JSONEncoder().encode(artifactPaths)) ?? Data()
+        }
+        msg.artifactType = artifactType
+        msg.artifactFileSize = artifactFileSize
+
+        // Reply threading
+        msg.parentMessageID = parentMessageID
+
         modelContext.insert(msg)
         try? modelContext.save()
-        observer?.pipelineDidPostMessage(content, type: type.rawValue, taskID: taskID)
+        observer?.pipelineDidPostMessage(safeContent, type: type.rawValue, taskID: taskID)
+    }
+
+    /// Map personality to emoji based on category and built-in set.
+    private func personalityEmoji(for personality: AgentPersonality) -> String {
+        switch personality.category {
+        case .ideation: return "✍️"
+        case .engineering: return "🏗️"
+        case .research: return "🔬"
+        case .strategy: return "📊"
+        case .qualityControl: return "🔍"
+        }
     }
 
     private func recordTokenUsage(provider: LLMProvider, usage: APIProviderExecutor.TokenUsage, label: String) {
