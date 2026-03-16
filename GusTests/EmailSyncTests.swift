@@ -61,6 +61,11 @@ final class MockEmailProvider: EmailProviderProtocol, @unchecked Sendable {
         if let error = shouldThrow { throw error }
         return profileResult
     }
+
+    func fetchRawHeaders(accessToken: String, messageID: String) async throws -> [String: String] {
+        if let error = shouldThrow { throw error }
+        return [:]
+    }
 }
 
 final class EmailSyncTests: XCTestCase {
