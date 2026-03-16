@@ -8,18 +8,18 @@ enum ThreatCategory: String, Codable, CaseIterable, Sendable {
     case spam
     case suspicious
     case phishing
-    case high_risk
+    case highRisk = "high_risk"
 }
 
 // MARK: - Threat Action
 
 enum ThreatAction: String, Codable, CaseIterable, Sendable {
     case inbox
-    case inbox_low
+    case inboxLow = "inbox_low"
     case junk
     case warn
     case quarantine
-    case quarantine_hard
+    case quarantineHard = "quarantine_hard"
 }
 
 // MARK: - Email Intent
@@ -29,11 +29,11 @@ enum EmailIntent: String, Codable, CaseIterable, Sendable {
     case notification
     case personal
     case billing
-    case security_alert
-    case credential_harvest
-    case payment_fraud
+    case securityAlert = "security_alert"
+    case credentialHarvest = "credential_harvest"
+    case paymentFraud = "payment_fraud"
     case bec
-    case malware_lure
+    case malwareLure = "malware_lure"
     case unknown
 }
 
@@ -53,7 +53,7 @@ enum TrustLevel: String, Codable, CaseIterable, Sendable {
     case trusted
     case neutral
     case blocked
-    case phishing_reported
+    case phishingReported = "phishing_reported"
 }
 
 // MARK: - Threat Feedback
