@@ -1,0 +1,104 @@
+import Foundation
+import SwiftData
+import os
+
+@Observable
+final class EmailFolderService: @unchecked Sendable {
+    private let modelContext: ModelContext
+    private let logger = Logger(subsystem: "com.gus", category: "EmailFolderService")
+
+    init(modelContext: ModelContext) {
+        self.modelContext = modelContext
+    }
+
+    // MARK: - Folder Name Utilities
+
+    static let wellKnownFolders: Set<String> = [
+        "inbox", "junkemail", "deleteditems", "sentitems", "drafts", "archive",
+        "outbox", "clutter", "conflicts", "localfailures", "serverfailures",
+        "syncissues", "recoverableitemsdeletions"
+    ]
+
+    static func isWellKnownFolder(_ name: String) -> Bool {
+        wellKnownFolders.contains(name.lowercased())
+    }
+
+    static func isGusFolder(_ displayName: String) -> Bool {
+        displayName.hasPrefix("GUS-")
+    }
+
+    /// Get the GUS server folder name for a category, or nil if it maps to an Outlook built-in folder
+    static func gusFolderName(for category: GusEmailCategory) -> String? {
+        switch category {
+        case .newsletters: "GUS-Newsletters"
+        case .offers: "GUS-Offers"
+        case .orders: "GUS-Orders"
+        case .inbox, .junk, .phishing, .archived: nil
+        }
+    }
+
+    // MARK: - Sync Folders
+
+    /// Sync folder structure from provider. Creates/updates EmailFolder records.
+    @MainActor
+    func syncFolders(accountID: UUID, folderDTOs: [EmailFolderDTO]) {
+        for dto in folderDTOs {
+            let folderID = dto.folderID
+            let descriptor = FetchDescriptor<EmailFolder>(
+                predicate: #Predicate { $0.folderID == folderID }
+            )
+
+            if let existing = try? modelContext.fetch(descriptor).first {
+                existing.displayName = dto.displayName
+                existing.parentFolderID = dto.parentFolderID
+                existing.messageCount = dto.totalItemCount
+                existing.unreadCount = dto.unreadItemCount
+                existing.lastSyncAt = Date()
+            } else {
+                let folder = EmailFolder(folderID: dto.folderID, accountID: accountID, displayName: dto.displayName)
+                folder.parentFolderID = dto.parentFolderID
+                folder.messageCount = dto.totalItemCount
+                folder.unreadCount = dto.unreadItemCount
+                folder.isGusManaged = Self.isGusFolder(dto.displayName)
+                folder.lastSyncAt = Date()
+
+                let nameLower = dto.displayName.lowercased()
+                if nameLower == "inbox" { folder.wellKnownName = "inbox" }
+                else if nameLower == "junk email" || nameLower == "junk" { folder.wellKnownName = "junkemail" }
+                else if nameLower == "deleted items" || nameLower == "trash" { folder.wellKnownName = "deleteditems" }
+                else if nameLower == "sent items" || nameLower == "sent" { folder.wellKnownName = "sentitems" }
+                else if nameLower == "drafts" { folder.wellKnownName = "drafts" }
+                else if nameLower == "archive" { folder.wellKnownName = "archive" }
+
+                modelContext.insert(folder)
+            }
+        }
+        try? modelContext.save()
+    }
+
+    /// Get all folders for an account, sorted by display name
+    func foldersForAccount(_ accountID: UUID) -> [EmailFolder] {
+        let descriptor = FetchDescriptor<EmailFolder>(
+            predicate: #Predicate { $0.accountID == accountID },
+            sortBy: [SortDescriptor(\.displayName)]
+        )
+        return (try? modelContext.fetch(descriptor)) ?? []
+    }
+
+    /// Find the folder ID for a well-known folder (e.g., "junkemail")
+    func wellKnownFolderID(accountID: UUID, wellKnownName: String) -> String? {
+        let descriptor = FetchDescriptor<EmailFolder>(
+            predicate: #Predicate { $0.accountID == accountID && $0.wellKnownName == wellKnownName }
+        )
+        return (try? modelContext.fetch(descriptor).first)?.folderID
+    }
+
+    /// Find or create a GUS-managed folder
+    func gusFolderID(accountID: UUID, category: GusEmailCategory) -> String? {
+        guard let folderName = Self.gusFolderName(for: category) else { return nil }
+        let descriptor = FetchDescriptor<EmailFolder>(
+            predicate: #Predicate { $0.accountID == accountID && $0.displayName == folderName }
+        )
+        return (try? modelContext.fetch(descriptor).first)?.folderID
+    }
+}
