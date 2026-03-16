@@ -6,10 +6,7 @@ struct EmailMessageRow: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: 8) {
-            // Unread indicator
-            Circle()
-                .fill(message.isRead ? .clear : .blue)
-                .frame(width: 8, height: 8)
+            threatIndicator
                 .padding(.top, 6)
 
             VStack(alignment: .leading, spacing: 2) {
@@ -44,18 +41,81 @@ struct EmailMessageRow: View {
                 }
                 .buttonStyle(.plain)
 
-                if let type = message.emailType {
-                    Text(type.label)
-                        .font(.system(size: 9))
-                        .padding(.horizontal, 4)
-                        .padding(.vertical, 1)
-                        .background(colorFor(type).opacity(0.15))
-                        .foregroundStyle(colorFor(type))
-                        .clipShape(Capsule())
-                }
+                threatBadge
             }
         }
         .padding(.vertical, 4)
+    }
+
+    // MARK: - Threat Indicator
+
+    @ViewBuilder
+    private var threatIndicator: some View {
+        if !message.isRead {
+            Circle()
+                .fill(threatDotColor)
+                .frame(width: 8, height: 8)
+        } else {
+            Circle()
+                .fill(.clear)
+                .frame(width: 8, height: 8)
+        }
+    }
+
+    private var threatDotColor: Color {
+        guard let category = message.threatCategory else { return .blue }
+        switch category {
+        case .safe: return .blue
+        case .bulk: return .blue
+        case .spam: return .orange
+        case .suspicious: return .yellow
+        case .phishing: return .red
+        case .highRisk: return .red
+        }
+    }
+
+    // MARK: - Threat Badge
+
+    @ViewBuilder
+    private var threatBadge: some View {
+        if let category = message.threatCategory {
+            switch category {
+            case .safe:
+                EmptyView()
+            case .bulk:
+                badgePill("Bulk", color: .gray)
+            case .spam:
+                badgePill("Spam", color: .orange)
+            case .suspicious:
+                badgePill("Suspicious", color: .yellow)
+            case .phishing:
+                badgePill("Phishing", color: .red)
+            case .highRisk:
+                HStack(spacing: 2) {
+                    Image(systemName: "exclamationmark.shield.fill")
+                        .font(.system(size: 8))
+                    Text("DANGER")
+                        .font(.system(size: 8, weight: .bold))
+                }
+                .padding(.horizontal, 4)
+                .padding(.vertical, 1)
+                .background(Color.red.opacity(0.2))
+                .foregroundStyle(.red)
+                .clipShape(Capsule())
+            }
+        } else if let type = message.emailType {
+            badgePill(type.label, color: colorForEmailType(type))
+        }
+    }
+
+    private func badgePill(_ text: String, color: Color) -> some View {
+        Text(text)
+            .font(.system(size: 9))
+            .padding(.horizontal, 4)
+            .padding(.vertical, 1)
+            .background(color.opacity(0.15))
+            .foregroundStyle(color)
+            .clipShape(Capsule())
     }
 
     private func timeAgo(_ date: Date) -> String {
@@ -69,7 +129,7 @@ struct EmailMessageRow: View {
         return formatter.string(from: date)
     }
 
-    private func colorFor(_ type: EmailType) -> Color {
+    private func colorForEmailType(_ type: EmailType) -> Color {
         switch type {
         case .personal: .blue
         case .business: .purple
