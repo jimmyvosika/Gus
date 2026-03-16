@@ -24,6 +24,9 @@ final class EmailSyncService: @unchecked Sendable {
     /// Threat filter pipeline — injected after construction
     var threatPipeline: ThreatFilterPipeline?
 
+    /// Folder service for syncing server folders
+    var folderService: EmailFolderService?
+
     /// Sync interval in seconds
     static let syncInterval: TimeInterval = 90
 
@@ -116,6 +119,16 @@ final class EmailSyncService: @unchecked Sendable {
                 try? modelContext.save()
             }
 
+            // Sync folder structure
+            if let folderSvc = folderService {
+                do {
+                    let folderDTOs = try await provider.listFolders(accessToken: token)
+                    await folderSvc.syncFolders(accountID: account.id, folderDTOs: folderDTOs)
+                } catch {
+                    logger.warning("Failed to sync folders for \(account.emailAddress): \(error.localizedDescription)")
+                }
+            }
+
             // Fetch new messages
             let result = try await provider.fetchMessages(
                 accessToken: token,
@@ -142,6 +155,7 @@ final class EmailSyncService: @unchecked Sendable {
                     msg.receivedAt = dto.receivedAt
                     msg.hasUnsubscribeLink = dto.hasUnsubscribeLink
                     msg.unsubscribeURL = dto.unsubscribeURL ?? ""
+                    msg.serverFolderID = dto.parentFolderID
                     modelContext.insert(msg)
                     newCount += 1
 
@@ -171,6 +185,9 @@ final class EmailSyncService: @unchecked Sendable {
                             modelContext: modelContext
                         )
                     }
+
+                    // Auto-assign smart folder category
+                    msg.assignGusCategory()
                 }
             }
 

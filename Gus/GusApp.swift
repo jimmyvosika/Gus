@@ -165,6 +165,11 @@ struct GusApp: App {
             vm.emailSyncService.threatPipeline = threatPipeline
         }
 
+        // Wire folder sync service
+        let folderContext = ModelContext(container)
+        let folderService = EmailFolderService(modelContext: folderContext)
+        vm.emailSyncService.folderService = folderService
+
         // Per-model personality calibration — empirically tests which model is best for each personality
         let calibration = PersonalityCalibrationEngine(personalityRegistry: registry, modelRouter: councilRouter)
         council.calibrationEngine = calibration
