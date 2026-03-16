@@ -31,6 +31,27 @@ final class EmailMessage {
     var receivedAt: Date = Date()
     var classifiedAt: Date? = nil
 
+    // MARK: - Threat Assessment
+
+    var threatCategoryRaw: String = ""
+    var riskScore: Int = 0
+    var threatConfidence: Double = 0.0
+    var threatReasonsData: Data? = nil
+    var ruleHitsData: Data? = nil
+    var hardFloor: Int = 0
+    var recommendedActionRaw: String = ""
+
+    // AI second-pass
+    var aiIntentRaw: String = ""
+    var aiSocialSignalsData: Data? = nil
+    var aiConfidenceMalicious: Double = 0.0
+    var aiConfidenceBulk: Double = 0.0
+    var aiConfidencePersonal: Double = 0.0
+
+    // Assessment metadata
+    var threatAssessedAt: Date? = nil
+    var threatVersion: Int = 0
+
     var emailType: EmailType? {
         get { emailTypeRaw.isEmpty ? nil : EmailType(rawValue: emailTypeRaw) }
         set { emailTypeRaw = newValue?.rawValue ?? "" }
@@ -64,6 +85,47 @@ final class EmailMessage {
 
     /// Whether this message has been classified by AI
     var isClassified: Bool { classifiedAt != nil }
+
+    var threatCategory: ThreatCategory? {
+        get { threatCategoryRaw.isEmpty ? nil : ThreatCategory(rawValue: threatCategoryRaw) }
+        set { threatCategoryRaw = newValue?.rawValue ?? "" }
+    }
+
+    var recommendedAction: ThreatAction? {
+        get { recommendedActionRaw.isEmpty ? nil : ThreatAction(rawValue: recommendedActionRaw) }
+        set { recommendedActionRaw = newValue?.rawValue ?? "" }
+    }
+
+    var aiIntent: EmailIntent? {
+        get { aiIntentRaw.isEmpty ? nil : EmailIntent(rawValue: aiIntentRaw) }
+        set { aiIntentRaw = newValue?.rawValue ?? "" }
+    }
+
+    var threatReasons: [String] {
+        get {
+            guard let data = threatReasonsData else { return [] }
+            return (try? JSONDecoder().decode([String].self, from: data)) ?? []
+        }
+        set { threatReasonsData = try? JSONEncoder().encode(newValue) }
+    }
+
+    var ruleHits: [String] {
+        get {
+            guard let data = ruleHitsData else { return [] }
+            return (try? JSONDecoder().decode([String].self, from: data)) ?? []
+        }
+        set { ruleHitsData = try? JSONEncoder().encode(newValue) }
+    }
+
+    var aiSocialSignals: [String] {
+        get {
+            guard let data = aiSocialSignalsData else { return [] }
+            return (try? JSONDecoder().decode([String].self, from: data)) ?? []
+        }
+        set { aiSocialSignalsData = try? JSONEncoder().encode(newValue) }
+    }
+
+    var isThreatAssessed: Bool { threatAssessedAt != nil }
 
     init(providerMessageID: String, accountID: UUID) {
         self.id = UUID()
