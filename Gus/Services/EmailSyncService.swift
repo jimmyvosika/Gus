@@ -31,6 +31,8 @@ final class EmailSyncService: @unchecked Sendable {
     private var pendingActions: [PendingEmailAction] = []
     /// Provider message IDs of messages GUS just moved — suppress @removed events for these
     private var pendingMoveIDs: Set<String> = []
+    /// Tracks how many cycles each pending move ID has survived without being consumed
+    private var pendingMoveIDAge: [String: Int] = [:]
     /// How many pending actions are queued (for UI indicator)
     var pendingActionCount: Int { pendingActions.count }
     /// Sync cycle counter for tiered folder sync frequency
@@ -170,7 +172,7 @@ final class EmailSyncService: @unchecked Sendable {
                         continue
                     }
 
-                    await syncFolderDelta(
+                    newCount += await syncFolderDelta(
                         folder: folder,
                         provider: provider,
                         accessToken: token,
@@ -182,6 +184,15 @@ final class EmailSyncService: @unchecked Sendable {
                 if isInitialSync {
                     account.initialSyncCompletedAt = Date()
                     logger.info("Initial sync complete for \(account.emailAddress)")
+                }
+
+                // Age and prune stale pending move IDs (not consumed within 10 cycles)
+                for id in pendingMoveIDs {
+                    pendingMoveIDAge[id, default: 0] += 1
+                    if pendingMoveIDAge[id, default: 0] > 10 {
+                        pendingMoveIDs.remove(id)
+                        pendingMoveIDAge.removeValue(forKey: id)
+                    }
                 }
             } else {
                 // Legacy sync for non-delta providers (Gmail)
@@ -371,7 +382,8 @@ final class EmailSyncService: @unchecked Sendable {
     // MARK: - Delta Sync
 
     @MainActor
-    private func syncFolderDelta(folder: EmailFolder, provider: any EmailProviderProtocol, accessToken: String, accountID: UUID, isInitialSync: Bool) async {
+    @discardableResult
+    private func syncFolderDelta(folder: EmailFolder, provider: any EmailProviderProtocol, accessToken: String, accountID: UUID, isInitialSync: Bool) async -> Int {
         let folderID = folder.folderID
         var currentDeltaLink: String? = folder.deltaLink.isEmpty ? nil : folder.deltaLink
         var totalNew = 0
@@ -421,6 +433,9 @@ final class EmailSyncService: @unchecked Sendable {
 
                         modelContext.insert(msg)
 
+                        // Update or create contact record for sender
+                        updateContact(emailAddress: dto.fromAddress, displayName: dto.fromName)
+
                         // Only threat-assess + classify NEW messages in Inbox, and only after initial sync
                         if !isInitialSync && folder.wellKnownName == "inbox" {
                             if let pipeline = threatPipeline {
@@ -442,6 +457,7 @@ final class EmailSyncService: @unchecked Sendable {
                 for removedID in result.removedIDs {
                     // Check if this is a GUS-initiated move — if so, skip the deletion
                     if pendingMoveIDs.remove(removedID) != nil {
+                        pendingMoveIDAge.removeValue(forKey: removedID)
                         continue
                     }
                     let descriptor = FetchDescriptor<EmailMessage>(
@@ -482,6 +498,7 @@ final class EmailSyncService: @unchecked Sendable {
                 logger.warning("Delta sync failed for \(folder.displayName): \(error.localizedDescription)")
             }
         }
+        return totalNew
     }
 
     // MARK: - Server Push Actions
@@ -565,6 +582,7 @@ final class EmailSyncService: @unchecked Sendable {
             let newID = try await provider.moveMessage(accessToken: token, messageID: oldID, destinationFolderID: destinationFolderID)
             // Track old ID so delta sync doesn't treat the @removed event as a deletion
             pendingMoveIDs.insert(oldID)
+            pendingMoveIDAge[oldID] = 0
             // Update message with new ID if it changed
             if newID != oldID {
                 message.providerMessageID = newID
