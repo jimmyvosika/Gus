@@ -3,13 +3,27 @@ import SwiftData
 
 enum EmailInboxFilter: String, CaseIterable {
     case all = "All"
-    case personal = "Personal"
-    case business = "Business"
+    case inbox = "Inbox"
     case newsletters = "Newsletters"
     case orders = "Orders"
-    case spam = "Spam"
+    case offers = "Offers"
+    case junk = "Junk"
+    case phishing = "Phishing"
     case unread = "Unread"
     case starred = "Starred"
+
+    /// Map to GusEmailCategory for predicate building
+    var gusCategory: GusEmailCategory? {
+        switch self {
+        case .inbox: .inbox
+        case .newsletters: .newsletters
+        case .orders: .orders
+        case .offers: .offers
+        case .junk: .junk
+        case .phishing: .phishing
+        case .all, .unread, .starred: nil
+        }
+    }
 }
 
 @Observable
@@ -40,34 +54,8 @@ final class EmailInboxViewModel {
     }
 
     func refresh() {
-        var predicates: [Predicate<EmailMessage>] = []
-
-        if let accountID = selectedAccountID {
-            predicates.append(#Predicate { $0.accountID == accountID })
-        }
-
-        switch selectedFilter {
-        case .all:
-            predicates.append(#Predicate { !$0.isArchived })
-        case .personal:
-            predicates.append(#Predicate { $0.emailTypeRaw == "personal" && !$0.isArchived })
-        case .business:
-            predicates.append(#Predicate { $0.emailTypeRaw == "business" && !$0.isArchived })
-        case .newsletters:
-            predicates.append(#Predicate { $0.emailTypeRaw == "newsletter" && !$0.isArchived })
-        case .orders:
-            predicates.append(#Predicate { $0.isOrderConfirmation && !$0.isArchived })
-        case .spam:
-            predicates.append(#Predicate { $0.isSpam })
-        case .unread:
-            predicates.append(#Predicate { !$0.isRead && !$0.isArchived })
-        case .starred:
-            predicates.append(#Predicate { $0.isStarred && !$0.isArchived })
-        }
-
-        // SwiftData doesn't support combining predicates easily,
-        // so we fetch with the filter predicate and do search in-memory.
         let predicate: Predicate<EmailMessage>
+
         switch selectedFilter {
         case .all:
             if let accountID = selectedAccountID {
@@ -75,35 +63,41 @@ final class EmailInboxViewModel {
             } else {
                 predicate = #Predicate { !$0.isArchived }
             }
-        case .personal:
+        case .inbox:
             if let accountID = selectedAccountID {
-                predicate = #Predicate { $0.accountID == accountID && $0.emailTypeRaw == "personal" && !$0.isArchived }
+                predicate = #Predicate { $0.accountID == accountID && $0.gusCategoryRaw == "inbox" && !$0.isArchived }
             } else {
-                predicate = #Predicate { $0.emailTypeRaw == "personal" && !$0.isArchived }
-            }
-        case .business:
-            if let accountID = selectedAccountID {
-                predicate = #Predicate { $0.accountID == accountID && $0.emailTypeRaw == "business" && !$0.isArchived }
-            } else {
-                predicate = #Predicate { $0.emailTypeRaw == "business" && !$0.isArchived }
+                predicate = #Predicate { ($0.gusCategoryRaw == "inbox" || $0.gusCategoryRaw == "") && !$0.isArchived }
             }
         case .newsletters:
             if let accountID = selectedAccountID {
-                predicate = #Predicate { $0.accountID == accountID && $0.emailTypeRaw == "newsletter" && !$0.isArchived }
+                predicate = #Predicate { $0.accountID == accountID && $0.gusCategoryRaw == "newsletters" }
             } else {
-                predicate = #Predicate { $0.emailTypeRaw == "newsletter" && !$0.isArchived }
+                predicate = #Predicate { $0.gusCategoryRaw == "newsletters" }
             }
         case .orders:
             if let accountID = selectedAccountID {
-                predicate = #Predicate { $0.accountID == accountID && $0.isOrderConfirmation && !$0.isArchived }
+                predicate = #Predicate { $0.accountID == accountID && $0.gusCategoryRaw == "orders" }
             } else {
-                predicate = #Predicate { $0.isOrderConfirmation && !$0.isArchived }
+                predicate = #Predicate { $0.gusCategoryRaw == "orders" }
             }
-        case .spam:
+        case .offers:
             if let accountID = selectedAccountID {
-                predicate = #Predicate { $0.accountID == accountID && $0.isSpam }
+                predicate = #Predicate { $0.accountID == accountID && $0.gusCategoryRaw == "offers" }
             } else {
-                predicate = #Predicate { $0.isSpam }
+                predicate = #Predicate { $0.gusCategoryRaw == "offers" }
+            }
+        case .junk:
+            if let accountID = selectedAccountID {
+                predicate = #Predicate { $0.accountID == accountID && ($0.gusCategoryRaw == "junk" || $0.isSpam) }
+            } else {
+                predicate = #Predicate { $0.gusCategoryRaw == "junk" || $0.isSpam }
+            }
+        case .phishing:
+            if let accountID = selectedAccountID {
+                predicate = #Predicate { $0.accountID == accountID && $0.gusCategoryRaw == "phishing" }
+            } else {
+                predicate = #Predicate { $0.gusCategoryRaw == "phishing" }
             }
         case .unread:
             if let accountID = selectedAccountID {
@@ -173,16 +167,61 @@ final class EmailInboxViewModel {
         refresh()
     }
 
+    // MARK: - Quick Actions
+
+    func confirmJunk(_ message: EmailMessage) {
+        message.gusCategory = .junk
+        message.userConfirmedCategory = true
+        message.isSpam = true
+        try? modelContext.save()
+        refresh()
+    }
+
+    func confirmNotJunk(_ message: EmailMessage) {
+        message.gusCategory = .inbox
+        message.userConfirmedCategory = true
+        message.isSpam = false
+        try? modelContext.save()
+        refresh()
+    }
+
+    func confirmPhishing(_ message: EmailMessage) {
+        message.gusCategory = .phishing
+        message.userConfirmedCategory = true
+        try? modelContext.save()
+        refresh()
+    }
+
+    func blockSender(_ message: EmailMessage) {
+        confirmPhishing(message)
+
+        let addr = message.fromAddress.lowercased()
+        let descriptor = FetchDescriptor<EmailContact>(
+            predicate: #Predicate { $0.emailAddress == addr }
+        )
+        if let contact = try? modelContext.fetch(descriptor).first {
+            contact.isBlacklisted = true
+            contact.userTrustLevel = .blocked
+        } else {
+            let contact = EmailContact(emailAddress: addr)
+            contact.isBlacklisted = true
+            contact.userTrustLevel = .blocked
+            contact.displayName = message.fromName
+            modelContext.insert(contact)
+        }
+        try? modelContext.save()
+    }
+
     func unreadCountFor(filter: EmailInboxFilter) -> Int {
-        // Quick count without full fetch
         let predicate: Predicate<EmailMessage>
         switch filter {
         case .all: predicate = #Predicate { !$0.isRead && !$0.isArchived }
-        case .personal: predicate = #Predicate { !$0.isRead && $0.emailTypeRaw == "personal" && !$0.isArchived }
-        case .business: predicate = #Predicate { !$0.isRead && $0.emailTypeRaw == "business" && !$0.isArchived }
-        case .newsletters: predicate = #Predicate { !$0.isRead && $0.emailTypeRaw == "newsletter" && !$0.isArchived }
-        case .orders: predicate = #Predicate { !$0.isRead && $0.isOrderConfirmation && !$0.isArchived }
-        case .spam: predicate = #Predicate { !$0.isRead && $0.isSpam }
+        case .inbox: predicate = #Predicate { !$0.isRead && ($0.gusCategoryRaw == "inbox" || $0.gusCategoryRaw == "") && !$0.isArchived }
+        case .newsletters: predicate = #Predicate { !$0.isRead && $0.gusCategoryRaw == "newsletters" }
+        case .orders: predicate = #Predicate { !$0.isRead && $0.gusCategoryRaw == "orders" }
+        case .offers: predicate = #Predicate { !$0.isRead && $0.gusCategoryRaw == "offers" }
+        case .junk: predicate = #Predicate { !$0.isRead && ($0.gusCategoryRaw == "junk" || $0.isSpam) }
+        case .phishing: predicate = #Predicate { !$0.isRead && $0.gusCategoryRaw == "phishing" }
         case .unread: predicate = #Predicate { !$0.isRead && !$0.isArchived }
         case .starred: predicate = #Predicate { !$0.isRead && $0.isStarred && !$0.isArchived }
         }

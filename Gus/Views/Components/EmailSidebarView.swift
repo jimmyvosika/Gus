@@ -38,8 +38,29 @@ struct EmailSidebarView: View {
                 }
             }
 
-            Section("Mailbox") {
-                ForEach(EmailInboxFilter.allCases, id: \.rawValue) { filter in
+            Section("Smart Folders") {
+                ForEach(smartFolderFilters, id: \.rawValue) { filter in
+                    HStack {
+                        Label(filter.rawValue, systemImage: iconFor(filter))
+                            .foregroundStyle(colorFor(filter))
+                        Spacer()
+                        let count = viewModel.unreadCountFor(filter: filter)
+                        if count > 0 {
+                            Text("\(count)")
+                                .font(.caption2)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(badgeColorFor(filter).opacity(0.2))
+                                .foregroundStyle(badgeColorFor(filter))
+                                .clipShape(Capsule())
+                        }
+                    }
+                    .tag(filter.rawValue)
+                }
+            }
+
+            Section("Other") {
+                ForEach(otherFilters, id: \.rawValue) { filter in
                     HStack {
                         Label(filter.rawValue, systemImage: iconFor(filter))
                         Spacer()
@@ -60,16 +81,45 @@ struct EmailSidebarView: View {
         .listStyle(.sidebar)
     }
 
+    private var smartFolderFilters: [EmailInboxFilter] {
+        [.inbox, .newsletters, .orders, .offers, .junk, .phishing]
+    }
+
+    private var otherFilters: [EmailInboxFilter] {
+        [.all, .unread, .starred]
+    }
+
     private func iconFor(_ filter: EmailInboxFilter) -> String {
         switch filter {
         case .all: "tray"
-        case .personal: "person"
-        case .business: "briefcase"
+        case .inbox: "tray.fill"
         case .newsletters: "newspaper"
         case .orders: "shippingbox"
-        case .spam: "xmark.bin"
+        case .offers: "tag"
+        case .junk: "xmark.bin"
+        case .phishing: "exclamationmark.shield"
         case .unread: "envelope.badge"
         case .starred: "star"
+        }
+    }
+
+    private func colorFor(_ filter: EmailInboxFilter) -> Color {
+        switch filter {
+        case .inbox: .blue
+        case .newsletters: .green
+        case .orders: .purple
+        case .offers: .orange
+        case .junk: .pink
+        case .phishing: .red
+        default: .primary
+        }
+    }
+
+    private func badgeColorFor(_ filter: EmailInboxFilter) -> Color {
+        switch filter {
+        case .phishing: .red
+        case .junk: .orange
+        default: .blue
         }
     }
 }
