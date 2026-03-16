@@ -27,6 +27,20 @@ final class EmailSyncService: @unchecked Sendable {
     /// Folder service for syncing server folders
     var folderService: EmailFolderService?
 
+    /// Queue of failed server actions awaiting retry
+    private var pendingActions: [PendingEmailAction] = []
+    /// Provider message IDs of messages GUS just moved — suppress @removed events for these
+    private var pendingMoveIDs: Set<String> = []
+    /// How many pending actions are queued (for UI indicator)
+    var pendingActionCount: Int { pendingActions.count }
+    /// Sync cycle counter for tiered folder sync frequency
+    private var syncCycleCount: Int = 0
+
+    private static let pendingActionsPath: URL = {
+        let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
+        return appSupport.appending(path: "GUS/pending-email-actions.json")
+    }()
+
     /// Sync interval in seconds
     static let syncInterval: TimeInterval = 90
 
@@ -36,6 +50,7 @@ final class EmailSyncService: @unchecked Sendable {
     init(modelContext: ModelContext, oauthService: OAuthService) {
         self.modelContext = modelContext
         self.oauthService = oauthService
+        loadPendingActions()
     }
 
     /// Start the background sync timer.
@@ -129,70 +144,106 @@ final class EmailSyncService: @unchecked Sendable {
                 }
             }
 
-            // Fetch new messages
-            let result = try await provider.fetchMessages(
-                accessToken: token,
-                since: lastSync,
-                pageToken: nil
-            )
-
-            // Deduplicate and save
+            // Track new messages for UI reporting
             var newCount = 0
-            for dto in result.messages {
-                if !messageExists(providerMessageID: dto.id, accountID: account.id) {
-                    let msg = EmailMessage(providerMessageID: dto.id, accountID: account.id)
-                    msg.threadID = dto.threadID
-                    msg.fromAddress = dto.fromAddress
-                    msg.fromName = dto.fromName
-                    msg.toAddresses = dto.toAddresses
-                    msg.ccAddresses = dto.ccAddresses
-                    msg.subject = dto.subject
-                    msg.bodyText = dto.bodyText
-                    msg.bodyHTML = dto.bodyHTML
-                    msg.snippet = dto.snippet
-                    msg.isRead = dto.isRead
-                    msg.isStarred = dto.isStarred
-                    msg.receivedAt = dto.receivedAt
-                    msg.hasUnsubscribeLink = dto.hasUnsubscribeLink
-                    msg.unsubscribeURL = dto.unsubscribeURL ?? ""
-                    msg.serverFolderID = dto.parentFolderID
-                    modelContext.insert(msg)
-                    newCount += 1
 
-                    // Update or create contact
-                    updateContact(emailAddress: dto.fromAddress, displayName: dto.fromName)
+            // Delta sync for delta-capable providers
+            if provider.supportsDeltaSync {
+                // Flush pending action queue
+                await flushPendingActions(provider: provider, accessToken: token)
 
-                    // Threat assessment
-                    syncProgress = "Assessing message \(newCount) from \(dto.fromName.isEmpty ? dto.fromAddress : dto.fromName)..."
-                    if let pipeline = threatPipeline {
-                        var rawHeaders: [String: String] = [:]
-                        do {
-                            rawHeaders = try await provider.fetchRawHeaders(accessToken: token, messageID: dto.id)
-                        } catch {
-                            logger.warning("Failed to fetch headers for \(dto.id): \(error.localizedDescription)")
-                        }
+                let isInitialSync = account.initialSyncCompletedAt == nil
+                syncCycleCount += 1
 
-                        let addr = dto.fromAddress.lowercased()
-                        let contactDescriptor = FetchDescriptor<EmailContact>(
-                            predicate: #Predicate { $0.emailAddress == addr }
-                        )
-                        let contact = try? modelContext.fetch(contactDescriptor).first
+                // Get all folders for this account
+                let acctID = account.id
+                let folderDescriptor = FetchDescriptor<EmailFolder>(
+                    predicate: #Predicate { $0.accountID == acctID }
+                )
+                let folders = (try? modelContext.fetch(folderDescriptor)) ?? []
 
-                        let _ = await pipeline.assess(
-                            message: msg,
-                            rawHeaders: rawHeaders,
-                            contact: contact,
-                            modelContext: modelContext
-                        )
+                for folder in folders {
+                    // Priority folders (inbox + GUS) sync every cycle
+                    // Other folders sync every 5th cycle
+                    let isPriority = folder.wellKnownName == "inbox" || folder.isGusManaged
+                    if !isPriority && !isInitialSync && syncCycleCount % 5 != 0 {
+                        continue
                     }
 
-                    // Auto-assign smart folder category
-                    msg.assignGusCategory()
+                    await syncFolderDelta(
+                        folder: folder,
+                        provider: provider,
+                        accessToken: token,
+                        accountID: account.id,
+                        isInitialSync: isInitialSync
+                    )
                 }
+
+                if isInitialSync {
+                    account.initialSyncCompletedAt = Date()
+                    logger.info("Initial sync complete for \(account.emailAddress)")
+                }
+            } else {
+                // Legacy sync for non-delta providers (Gmail)
+                let result = try await provider.fetchMessages(
+                    accessToken: token,
+                    since: lastSync,
+                    pageToken: nil
+                )
+
+                for dto in result.messages {
+                    if !messageExists(providerMessageID: dto.id, accountID: account.id) {
+                        let msg = EmailMessage(providerMessageID: dto.id, accountID: account.id)
+                        msg.threadID = dto.threadID
+                        msg.fromAddress = dto.fromAddress
+                        msg.fromName = dto.fromName
+                        msg.toAddresses = dto.toAddresses
+                        msg.ccAddresses = dto.ccAddresses
+                        msg.subject = dto.subject
+                        msg.bodyText = dto.bodyText
+                        msg.bodyHTML = dto.bodyHTML
+                        msg.snippet = dto.snippet
+                        msg.isRead = dto.isRead
+                        msg.isStarred = dto.isStarred
+                        msg.receivedAt = dto.receivedAt
+                        msg.hasUnsubscribeLink = dto.hasUnsubscribeLink
+                        msg.unsubscribeURL = dto.unsubscribeURL ?? ""
+                        msg.serverFolderID = dto.parentFolderID
+                        modelContext.insert(msg)
+                        newCount += 1
+
+                        updateContact(emailAddress: dto.fromAddress, displayName: dto.fromName)
+
+                        syncProgress = "Assessing message \(newCount) from \(dto.fromName.isEmpty ? dto.fromAddress : dto.fromName)..."
+                        if let pipeline = threatPipeline {
+                            var rawHeaders: [String: String] = [:]
+                            do {
+                                rawHeaders = try await provider.fetchRawHeaders(accessToken: token, messageID: dto.id)
+                            } catch {
+                                logger.warning("Failed to fetch headers for \(dto.id): \(error.localizedDescription)")
+                            }
+
+                            let addr = dto.fromAddress.lowercased()
+                            let contactDescriptor = FetchDescriptor<EmailContact>(
+                                predicate: #Predicate { $0.emailAddress == addr }
+                            )
+                            let contact = try? modelContext.fetch(contactDescriptor).first
+
+                            let _ = await pipeline.assess(
+                                message: msg,
+                                rawHeaders: rawHeaders,
+                                contact: contact,
+                                modelContext: modelContext
+                            )
+                        }
+
+                        msg.assignGusCategory()
+                    }
+                }
+
+                account.syncCursor = result.nextPageToken
             }
 
-            // Update account sync cursor
-            account.syncCursor = result.nextPageToken
             account.lastSyncAt = Date()
             account.syncStatus = .idle
             account.consecutiveErrors = 0
@@ -243,6 +294,193 @@ final class EmailSyncService: @unchecked Sendable {
             try? modelContext.save()
         } catch {
             logger.error("Failed to fetch profile for account: \(error)")
+        }
+    }
+
+    // MARK: - Pending Action Queue
+
+    private func loadPendingActions() {
+        guard FileManager.default.fileExists(atPath: Self.pendingActionsPath.path) else { return }
+        do {
+            let data = try Data(contentsOf: Self.pendingActionsPath)
+            pendingActions = try JSONDecoder().decode([PendingEmailAction].self, from: data)
+        } catch {
+            logger.warning("Failed to load pending actions: \(error.localizedDescription)")
+            pendingActions = []
+        }
+    }
+
+    private func savePendingActions() {
+        do {
+            let dir = Self.pendingActionsPath.deletingLastPathComponent()
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            let data = try JSONEncoder().encode(pendingActions)
+            try data.write(to: Self.pendingActionsPath, options: .atomic)
+        } catch {
+            logger.warning("Failed to save pending actions: \(error.localizedDescription)")
+        }
+    }
+
+    func queueAction(_ action: PendingEmailAction) {
+        pendingActions.append(action)
+        savePendingActions()
+    }
+
+    @MainActor
+    private func flushPendingActions(provider: any EmailProviderProtocol, accessToken: String) async {
+        guard !pendingActions.isEmpty else { return }
+
+        var remaining: [PendingEmailAction] = []
+        for var action in pendingActions {
+            do {
+                try await executePendingAction(action, provider: provider, accessToken: accessToken)
+            } catch {
+                action.retryCount += 1
+                if action.retryCount < 5 {
+                    remaining.append(action)
+                } else {
+                    logger.warning("Dropping pending action \(action.action.rawValue) for \(action.providerMessageID) after 5 retries")
+                }
+            }
+        }
+        pendingActions = remaining
+        savePendingActions()
+    }
+
+    private func executePendingAction(_ action: PendingEmailAction, provider: any EmailProviderProtocol, accessToken: String) async throws {
+        switch action.action {
+        case .markRead:
+            try await provider.markRead(accessToken: accessToken, messageID: action.providerMessageID, isRead: true)
+        case .markUnread:
+            try await provider.markRead(accessToken: accessToken, messageID: action.providerMessageID, isRead: false)
+        case .star:
+            try await provider.setFlag(accessToken: accessToken, messageID: action.providerMessageID, flagged: true)
+        case .unstar:
+            try await provider.setFlag(accessToken: accessToken, messageID: action.providerMessageID, flagged: false)
+        case .delete:
+            try await provider.delete(accessToken: accessToken, messageID: action.providerMessageID)
+        case .archive:
+            try await provider.archive(accessToken: accessToken, messageID: action.providerMessageID)
+        case .move:
+            if let folderID = action.parameters["destinationFolderID"] {
+                let _ = try await provider.moveMessage(accessToken: accessToken, messageID: action.providerMessageID, destinationFolderID: folderID)
+            }
+        }
+    }
+
+    // MARK: - Delta Sync
+
+    @MainActor
+    private func syncFolderDelta(folder: EmailFolder, provider: any EmailProviderProtocol, accessToken: String, accountID: UUID, isInitialSync: Bool) async {
+        let folderID = folder.folderID
+        var currentDeltaLink: String? = folder.deltaLink.isEmpty ? nil : folder.deltaLink
+        var totalNew = 0
+        var totalRemoved = 0
+        var totalUpdated = 0
+
+        do {
+            // Follow pages until we get a deltaLink (not a nextPageLink)
+            var hasMorePages = true
+            while hasMorePages {
+                let result = try await provider.fetchDelta(
+                    accessToken: accessToken,
+                    folderID: folderID,
+                    deltaLink: currentDeltaLink
+                )
+
+                // Process new/modified messages
+                for dto in result.messages {
+                    let msgID = dto.id
+                    let descriptor = FetchDescriptor<EmailMessage>(
+                        predicate: #Predicate { $0.providerMessageID == msgID }
+                    )
+                    if let existing = try? modelContext.fetch(descriptor).first {
+                        // Update existing message properties (bidirectional sync)
+                        existing.isRead = dto.isRead
+                        existing.isStarred = dto.isStarred
+                        existing.serverFolderID = dto.parentFolderID
+                        totalUpdated += 1
+                    } else {
+                        // New message
+                        let msg = EmailMessage(providerMessageID: dto.id, accountID: accountID)
+                        msg.threadID = dto.threadID
+                        msg.fromAddress = dto.fromAddress
+                        msg.fromName = dto.fromName
+                        msg.toAddresses = dto.toAddresses
+                        msg.ccAddresses = dto.ccAddresses
+                        msg.subject = dto.subject
+                        msg.bodyText = dto.bodyText
+                        msg.bodyHTML = dto.bodyHTML
+                        msg.snippet = dto.snippet
+                        msg.isRead = dto.isRead
+                        msg.isStarred = dto.isStarred
+                        msg.receivedAt = dto.receivedAt
+                        msg.hasUnsubscribeLink = dto.hasUnsubscribeLink
+                        msg.unsubscribeURL = dto.unsubscribeURL ?? ""
+                        msg.serverFolderID = dto.parentFolderID
+
+                        modelContext.insert(msg)
+
+                        // Only threat-assess + classify NEW messages in Inbox, and only after initial sync
+                        if !isInitialSync && folder.wellKnownName == "inbox" {
+                            if let pipeline = threatPipeline {
+                                let _ = await pipeline.assess(
+                                    message: msg,
+                                    rawHeaders: [:],
+                                    contact: nil,
+                                    modelContext: modelContext
+                                )
+                            }
+                            msg.assignGusCategory()
+                        }
+
+                        totalNew += 1
+                    }
+                }
+
+                // Process removals
+                for removedID in result.removedIDs {
+                    // Check if this is a GUS-initiated move — if so, skip the deletion
+                    if pendingMoveIDs.remove(removedID) != nil {
+                        continue
+                    }
+                    let descriptor = FetchDescriptor<EmailMessage>(
+                        predicate: #Predicate { $0.providerMessageID == removedID }
+                    )
+                    if let existing = try? modelContext.fetch(descriptor).first {
+                        modelContext.delete(existing)
+                        totalRemoved += 1
+                    }
+                }
+
+                // Check for more pages vs final delta link
+                if let nextPage = result.nextPageLink {
+                    currentDeltaLink = nextPage
+                } else {
+                    // Got the final deltaLink — store it and stop paging
+                    if !result.deltaLink.isEmpty {
+                        folder.deltaLink = result.deltaLink
+                    }
+                    hasMorePages = false
+                }
+            }
+
+            folder.lastSyncAt = Date()
+            try? modelContext.save()
+
+            if totalNew > 0 || totalRemoved > 0 || totalUpdated > 0 {
+                logger.info("Delta sync \(folder.displayName): +\(totalNew) new, ~\(totalUpdated) updated, -\(totalRemoved) removed")
+            }
+        } catch {
+            // Handle 410 Gone — delta token expired
+            if let providerError = error as? EmailProviderError,
+               case .apiError(let code, _) = providerError, code == 410 {
+                logger.warning("Delta token expired for \(folder.displayName), resetting for full re-sync")
+                folder.deltaLink = ""
+                try? modelContext.save()
+            } else {
+                logger.warning("Delta sync failed for \(folder.displayName): \(error.localizedDescription)")
+            }
         }
     }
 
