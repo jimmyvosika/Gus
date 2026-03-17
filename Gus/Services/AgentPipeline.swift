@@ -1161,13 +1161,23 @@ final class AgentPipeline: @unchecked Sendable {
                     observer?.pipelineDidCompleteStep(step.title, index: step.stepNumber - 1, output: String(step.output.prefix(1000)), taskID: taskID)
                     observer?.pipelineDidRecordCost(taskCents: Double(costGuard.taskCosts[taskID] ?? 0), dailyCents: Double(costGuard.dailyCosts), taskID: taskID)
 
+                    // -- Evidence collection --
+                    let collectedEvidence = EvidenceCollector.collect(
+                        writtenFiles: stepResult.writtenFiles,
+                        commandResults: stepResult.commandResults.map { ($0.command, $0.exitCode, $0.output) },
+                        projectFolder: projectFolder
+                    )
+                    step.evidence = collectedEvidence
+                    try? modelContext.save()
+
                     // -- Verification gate --
                     if let verifier = stepVerifier {
                         let vResult = await verifier.verify(
                             stepInstruction: step.instruction,
                             stepOutput: step.output,
                             artifactPaths: step.artifactPaths,
-                            commandResults: stepResult.commandResults
+                            commandResults: stepResult.commandResults,
+                            evidence: collectedEvidence
                         )
                         let emoji: String
                         switch vResult.verdict {
@@ -1339,13 +1349,23 @@ final class AgentPipeline: @unchecked Sendable {
                                 observer?.pipelineDidCompleteStep(step.title, index: step.stepNumber - 1, output: String(step.output.prefix(1000)), taskID: taskID)
                                 observer?.pipelineDidRecordCost(taskCents: Double(costGuard.taskCosts[taskID] ?? 0), dailyCents: Double(costGuard.dailyCosts), taskID: taskID)
 
+                                // -- Evidence collection --
+                                let collectedEvidence = EvidenceCollector.collect(
+                                    writtenFiles: stepResult.writtenFiles,
+                                    commandResults: stepResult.commandResults.map { ($0.command, $0.exitCode, $0.output) },
+                                    projectFolder: projectFolder
+                                )
+                                step.evidence = collectedEvidence
+                                try? modelContext.save()
+
                                 // -- Verification gate --
                                 if let verifier = stepVerifier {
                                     let vResult = await verifier.verify(
                                         stepInstruction: step.instruction,
                                         stepOutput: step.output,
                                         artifactPaths: step.artifactPaths,
-                                        commandResults: stepResult.commandResults
+                                        commandResults: stepResult.commandResults,
+                                        evidence: collectedEvidence
                                     )
                                     let emoji: String
                                     switch vResult.verdict {
