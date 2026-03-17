@@ -1583,6 +1583,74 @@ final class AgentScheduler: @unchecked Sendable {
                 unblockTask(task, reason: "Blocking task completed")
             }
         }
+
+        // Check if this was a subtask — if so, check if parent is ready for synthesis
+        checkSubtaskCompletion(completedChildID: completedTaskID)
+    }
+
+    /// Checks if all subtasks of a parent are terminal. If so, resumes parent for synthesis.
+    private func checkSubtaskCompletion(completedChildID: UUID) {
+        let descriptor = FetchDescriptor<ProjectTask>(predicate: #Predicate { $0.id == completedChildID })
+        guard let childTask = try? modelContext.fetch(descriptor).first,
+              let parentID = childTask.parentTaskID else { return }
+
+        let siblingDescriptor = FetchDescriptor<ProjectTask>(predicate: #Predicate { $0.parentTaskID == parentID })
+        guard let siblings = try? modelContext.fetch(siblingDescriptor), !siblings.isEmpty else { return }
+
+        // Record subtaskCompleted audit event for this individual child
+        if let completedChild = siblings.first(where: { $0.id == completedChildID }) {
+            let costCents = auditLedger?.totalCost(forTaskTree: completedChild.id) ?? 0
+            let cid = completedChildID
+            let stepDescriptor = FetchDescriptor<AgentStep>(predicate: #Predicate { $0.taskID == cid })
+            let stepCount = (try? modelContext.fetchCount(stepDescriptor)) ?? 0
+            auditLedger?.record(
+                .subtaskCompleted(childTaskID: completedChildID, parentTaskID: parentID, stepCount: stepCount, costCents: costCents),
+                taskID: completedChildID,
+                personalityID: nil,
+                modelID: nil,
+                parentTaskID: parentID
+            )
+        }
+
+        let allTerminal = siblings.allSatisfy { sibling in
+            sibling.progress == .done || sibling.progress == .awaitingReview || sibling.progressRaw == "failed"
+        }
+
+        guard allTerminal else {
+            let remaining = siblings.filter { $0.progress != .done && $0.progress != .awaitingReview && $0.progressRaw != "failed" }
+            logger.info("Subtask \(completedChildID) done, but \(remaining.count) siblings still running for parent \(parentID)")
+            return
+        }
+
+        logger.info("All \(siblings.count) subtasks terminal for parent \(parentID) — resuming parent for synthesis")
+
+        if let parentPipeline = activePipelines[parentID] {
+            Task {
+                await parentPipeline.synthesizeSubtaskResults()
+                await MainActor.run {
+                    self.activePipelines.removeValue(forKey: parentID)
+                }
+            }
+        } else {
+            logger.warning("Parent pipeline not found for \(parentID) — creating fresh pipeline for synthesis")
+            resumeParentForSynthesis(parentID: parentID)
+        }
+    }
+
+    /// Creates a fresh pipeline for a parent task that needs synthesis after app restart.
+    private func resumeParentForSynthesis(parentID: UUID) {
+        guard let router = questionRouter else { return }
+
+        let pipeline = AgentPipeline(taskID: parentID, modelContext: modelContext, questionRouter: router)
+        configurePipeline(pipeline)
+        activePipelines[parentID] = pipeline
+
+        Task {
+            await pipeline.synthesizeSubtaskResults()
+            await MainActor.run {
+                self.activePipelines.removeValue(forKey: parentID)
+            }
+        }
     }
 
     /// Called after email sync — checks if any reply matches a waited-on email address or thread.
