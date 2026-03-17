@@ -578,6 +578,7 @@ final class TaskIntakeViewModel: @unchecked Sendable {
         pipeline.observer = self
         pipeline.skipIntake = true
         pipeline.intelService = intelService
+        pipeline.contextIndex = ProjectContextIndex(intelService: intelService)
         activePipeline = pipeline
 
         // Register with scheduler so its pickUpAgentTasks() skips this task

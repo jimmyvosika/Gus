@@ -44,6 +44,8 @@ final class AgentPipeline: @unchecked Sendable {
     var personalityRegistry: PersonalityRegistry?
     /// Calibration engine — maps personalities to their best-performing models.
     var calibrationEngine: PersonalityCalibrationEngine?
+    /// Project context index — provides targeted code retrieval for step context enrichment.
+    var contextIndex: ProjectContextIndex?
     /// Optional SwiftData context for querying AgentRole models.
     var roleModelContext: ModelContext?
 
@@ -1860,6 +1862,24 @@ final class AgentPipeline: @unchecked Sendable {
             if !intel.techStack.buildCommands.isEmpty {
                 let cmds = intel.techStack.buildCommands.map { "\($0.key): \($0.value)" }.joined(separator: "\n")
                 parts.append("\nBUILD COMMANDS:\n\(cmds)")
+            }
+        }
+
+        // Context index — targeted code retrieval
+        if let contextIndex, let project = task.project, !project.localFolderPath.isEmpty {
+            let arch = contextIndex.getArchitectureDescription(projectPath: project.localFolderPath)
+            if !arch.pattern.isEmpty {
+                parts.append("\nARCHITECTURE: \(arch.pattern)")
+                if !arch.conventions.isEmpty {
+                    parts.append("CONVENTIONS: " + arch.conventions.joined(separator: ", "))
+                }
+            }
+
+            // Pull recent patterns for temporal context
+            let recentPatterns = contextIndex.getRecentPatterns(projectPath: project.localFolderPath, since: Date().addingTimeInterval(-86400 * 7))
+            if !recentPatterns.isEmpty {
+                let patternLines = recentPatterns.prefix(3).map { "  - \($0.description)" }
+                parts.append("\nRECENT ACTIVITY:\n" + patternLines.joined(separator: "\n"))
             }
         }
 
