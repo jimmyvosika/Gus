@@ -311,11 +311,21 @@ struct CalibrationSettingsPane: View {
             VStack(alignment: .leading, spacing: 4) {
                 // Live "currently running" row — appears above the log while a run is active
                 if let activeRun = recentRuns.first(where: { $0.status == "running" }) {
-                    HStack(spacing: 8) {
-                        ProgressView().controlSize(.mini)
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text("Running \(activeRun.mode) calibration…")
-                                .font(.caption.weight(.medium))
+                    let wasResumed = activeRun.completedPairs > 0
+                    HStack(alignment: .top, spacing: 8) {
+                        ProgressView().controlSize(.mini).padding(.top, 2)
+                        VStack(alignment: .leading, spacing: 3) {
+                            HStack {
+                                Text(wasResumed ? "Resuming \(activeRun.mode) calibration…" : "Running \(activeRun.mode) calibration…")
+                                    .font(.caption.weight(.medium))
+                                Spacer()
+                                Button("Cancel") {
+                                    Task { await roleCalibrationEngine?.cancelCalibration() }
+                                }
+                                .font(.caption)
+                                .buttonStyle(.plain)
+                                .foregroundStyle(.red)
+                            }
                             if activeRun.totalPairs > 0 {
                                 let lastPairEvent = calibrationEvents.first(where: { $0.kindRaw == "calibrationPairCompleted" })
                                 if let last = lastPairEvent, let info = pairInfo(from: last) {

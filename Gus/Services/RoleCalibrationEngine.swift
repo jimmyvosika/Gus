@@ -51,6 +51,23 @@ actor RoleCalibrationEngine {
         _ = try? await runCalibration(mode: mode)
     }
 
+    /// Cancel the active calibration run. Marks the run as "cancelled" in SwiftData.
+    func cancelCalibration() {
+        guard isRunning else { return }
+        // Mark any in-progress run as cancelled so it won't auto-resume
+        let descriptor = FetchDescriptor<CalibrationRun>(
+            predicate: #Predicate<CalibrationRun> { $0.status == "running" }
+        )
+        if let run = (try? modelContext.fetch(descriptor))?.first {
+            run.status = "cancelled"
+            run.completedAt = Date()
+            try? modelContext.save()
+        }
+        isRunning = false
+        progress = nil
+        logger.info("Calibration cancelled by user")
+    }
+
     func runCalibration(mode: CalibrationMode, projectScope: String? = nil) async throws -> CalibrationRun {
         guard !isRunning else { throw CalibrationError.alreadyRunning }
         isRunning = true
@@ -117,14 +134,22 @@ actor RoleCalibrationEngine {
                             currentRole: role.name
                         )
 
+                        var pairCompositeScore = 0.0
                         do {
                             let response = try await generateResponse(
                                 model: model, role: role, prompt: prompt,
                                 runNumber: runNumber, runID: run.id
                             )
 
+                            var evalScores: [Double] = []
                             for judge in judges {
-                                try await evaluateResponse(response: response, judgeModel: judge, role: role)
+                                if let score = try? await evaluateResponse(response: response, judgeModel: judge, role: role),
+                                   score >= 0 {
+                                    evalScores.append(score)
+                                }
+                            }
+                            if !evalScores.isEmpty {
+                                pairCompositeScore = evalScores.reduce(0, +) / Double(evalScores.count)
                             }
 
                             runConstraintValidators(response: response, role: role, prompt: prompt)
@@ -137,7 +162,7 @@ actor RoleCalibrationEngine {
                         try modelContext.save()
 
                         auditLedger?.record(
-                            .calibrationPairCompleted(runID: run.id, modelID: model, roleSlug: role.slug, compositeScore: 0),
+                            .calibrationPairCompleted(runID: run.id, modelID: model, roleSlug: role.slug, compositeScore: pairCompositeScore),
                             taskID: nil, personalityID: nil, modelID: model
                         )
 
@@ -202,11 +227,13 @@ actor RoleCalibrationEngine {
 
     // MARK: - Evaluate Response
 
+    /// Returns the composite score (0–100) if parsing succeeded, or -1.0 if the judge's output couldn't be parsed.
+    @discardableResult
     private func evaluateResponse(
         response: CalibrationResponse,
         judgeModel: String,
         role: AgentRoleSnapshot
-    ) async throws {
+    ) async throws -> Double {
         let rubricPrompt = JudgePanel.buildJudgePrompt(role: JudgePanel.AgentRoleSnapshot(
             name: role.name, category: role.category, thinkingStyle: role.thinkingStyle,
             priorities: role.priorities, outputFormat: role.outputFormat,
@@ -252,6 +279,7 @@ actor RoleCalibrationEngine {
         }
 
         modelContext.insert(evaluation)
+        return evaluation.compositeScore
     }
 
     // MARK: - Constraint Validators
