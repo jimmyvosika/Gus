@@ -71,7 +71,10 @@ struct RefinementEvaluator: Sendable {
         }
 
         // 2. Fall back to cloud via FallbackChainExecutor (embeds system prompt in prompt string)
+        // Note: cloud fallback does not exclude the producer model — FallbackChainExecutor has no
+        // model-exclusion API. In practice this only fires when no local models are available.
         if let executor = fallbackExecutor {
+            let producerModelName = producerModelID.split(separator: ":").dropFirst().joined(separator: ":")
             let combinedPrompt = roleSystemPrompt + "\n\n" + userPrompt
             do {
                 let result = try await executor.execute(
@@ -80,8 +83,11 @@ struct RefinementEvaluator: Sendable {
                     label: "refinement-eval",
                     skipQualityGate: true
                 )
-                let parsed = parseScore(from: result.output)
                 let evaluatorID = "\(result.provider.label):\(result.model)"
+                if evaluatorID.contains(producerModelName) {
+                    Self.logger.warning("Cloud evaluator '\(evaluatorID)' may be same model as producer '\(producerModelID)' — cross-model guarantee not enforced at cloud tier")
+                }
+                let parsed = parseScore(from: result.output)
                 Self.logger.info("Refinement evaluation by \(evaluatorID) (cloud fallback): score=\(parsed.score)")
                 return Evaluation(
                     score: parsed.score,

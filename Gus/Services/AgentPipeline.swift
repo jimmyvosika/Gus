@@ -2148,7 +2148,8 @@ final class AgentPipeline: @unchecked Sendable {
             ),
             taskID: taskID,
             personalityID: activePersonality?.id ?? "unknown",
-            modelID: evaluation.evaluatorModel
+            modelID: evaluation.evaluatorModel,
+            parentTaskID: parentTaskID
         )
 
         if evaluation.passed {
