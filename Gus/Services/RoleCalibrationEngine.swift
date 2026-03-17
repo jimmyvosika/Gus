@@ -43,6 +43,13 @@ actor RoleCalibrationEngine {
 
     // MARK: - Run Calibration
 
+    /// Void-returning entry point for fire-and-forget callers (e.g. AgentScheduler night-shift).
+    /// Avoids non-Sendable CalibrationRun crossing actor isolation boundaries.
+    func runCalibrationIfIdle(mode: CalibrationMode) async {
+        guard !isRunning else { return }
+        _ = try? await runCalibration(mode: mode)
+    }
+
     func runCalibration(mode: CalibrationMode, projectScope: String? = nil) async throws -> CalibrationRun {
         guard !isRunning else { throw CalibrationError.alreadyRunning }
         isRunning = true

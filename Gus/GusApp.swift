@@ -33,6 +33,8 @@ struct GusApp: App {
     private var budgetEnforcementService: BudgetEnforcementService?
     private var auditLedger: AuditLedgerService?
     private var roleRecruitmentService: RoleRecruitmentService?
+    private var roleCalibrationEngine: RoleCalibrationEngine?
+    private var calibratedModelSelector: CalibratedModelSelector?
 
     private static let schema = Schema([
         Project.self, ProjectRules.self, Week.self,
@@ -243,6 +245,27 @@ struct GusApp: App {
         vm.agentScheduler.auditLedger = auditLedger
         budgetService.auditLedger = auditLedger
         council.auditLedger = auditLedger
+
+        // Role Calibration Engine — empirically maps local models to AgentRoles
+        let calibrationContext = ModelContext(container)
+        let judgePanel = JudgePanel(ollamaService: vm.ollamaService)
+        let batteryContext = ModelContext(container)
+        let testBattery = CalibrationTestBattery(modelContext: batteryContext)
+        let roleCalEngine = RoleCalibrationEngine(
+            modelContext: calibrationContext,
+            ollamaService: vm.ollamaService,
+            judgePanel: judgePanel,
+            testBattery: testBattery,
+            auditLedger: auditLedger
+        )
+        Task { try? await testBattery.seedIfNeeded() }
+        self.roleCalibrationEngine = roleCalEngine
+        vm.agentScheduler.roleCalibrationEngine = roleCalEngine
+
+        // Calibrated model selector — queries matrix for routing decisions
+        let selectorContext = ModelContext(container)
+        let modelSelector = CalibratedModelSelector(modelContext: selectorContext)
+        self.calibratedModelSelector = modelSelector
 
         // Dead man's switch check every 30 minutes
         let scheduler = vm.agentScheduler
