@@ -157,6 +157,7 @@
 		8936EC24E1FA872E05EEE36C /* PolicyRuleEditor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9114FD07E88D4701EE26A69C /* PolicyRuleEditor.swift */; };
 		89BEDB09CCD7E75F48A4C882 /* ScheduleService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8FB10DAE715060BCF3CDDAA0 /* ScheduleService.swift */; };
 		8A6E32190AA1EAAE008DFC1F /* TimelineEventTypeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA0F67F31F3406632D764773 /* TimelineEventTypeTests.swift */; };
+		8A70F5E460F8847631EEC6A9 /* CostTrendingService.swift in Sources */ = {isa = PBXBuildFile; fileRef = B4E09C212F47685BBA1EFE17 /* CostTrendingService.swift */; };
 		8AB1FCEBAA0ED995661F5293 /* WorkItem.swift in Sources */ = {isa = PBXBuildFile; fileRef = 21E297C3A213E86B529589C6 /* WorkItem.swift */; };
 		8BA1E5FF56F6340B4EAE5199 /* ConfirmationPatternServiceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E54CC453A1B2AF8A9EA59E05 /* ConfirmationPatternServiceTests.swift */; };
 		8BA867A20429F2580421B169 /* SessionLogView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6B9F443AAA020DF4D0987273 /* SessionLogView.swift */; };
@@ -167,6 +168,7 @@
 		9180E956723E62AF5392D778 /* QualityGate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6D69858DB4A74714C0AF66D1 /* QualityGate.swift */; };
 		91AAEA3A5BCA41E0AA4AC806 /* EmailMessage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9E7408F824F9E2125EA798C1 /* EmailMessage.swift */; };
 		941FD8281913D0CF73DF6751 /* PolicyEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 383B1ABD01F70D6B01F87FCA /* PolicyEngine.swift */; };
+		95252FEB246CE031F3CD2291 /* CostTrendingServiceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E777FFA70529825AEF866C60 /* CostTrendingServiceTests.swift */; };
 		95A4813DE5D654A1639778E1 /* AutopilotView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 96A6AE84022C3FB8C49BF2DE /* AutopilotView.swift */; };
 		96C96D099025816087D7B9AC /* EmailModelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D4E99BF54B9D3C73A7CA35A4 /* EmailModelTests.swift */; };
 		97214B2FCCD922A806EC30C9 /* QuestionFlowView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 26F7BC161CF734E2EBBD6B19 /* QuestionFlowView.swift */; };
@@ -528,6 +530,7 @@
 		B3A4283EE26BE2EA7EAEF6AF /* ProjectTasksViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProjectTasksViewModel.swift; sourceTree = "<group>"; };
 		B3AC4EC5715FDF4893ECDEFE /* WorkGraphViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkGraphViewModel.swift; sourceTree = "<group>"; };
 		B494655A5C262D545617031A /* UtilitiesTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UtilitiesTests.swift; sourceTree = "<group>"; };
+		B4E09C212F47685BBA1EFE17 /* CostTrendingService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CostTrendingService.swift; sourceTree = "<group>"; };
 		B4E98099FAF0AA969A6F1C65 /* TimeFormatting.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TimeFormatting.swift; sourceTree = "<group>"; };
 		B5D013048CE85B15EC8F26FF /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		B66B547B02D73BB3FFBAE2C0 /* EmailNormalizerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EmailNormalizerTests.swift; sourceTree = "<group>"; };
@@ -594,6 +597,7 @@
 		E5A754ECB4B10F9ADA206998 /* ConfirmationPatternService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConfirmationPatternService.swift; sourceTree = "<group>"; };
 		E5B79E25C24F6CCC9CEF48B6 /* RuleTemplateSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RuleTemplateSheet.swift; sourceTree = "<group>"; };
 		E695DA97679C9B7A2641CDB8 /* GusIntel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GusIntel.swift; sourceTree = "<group>"; };
+		E777FFA70529825AEF866C60 /* CostTrendingServiceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CostTrendingServiceTests.swift; sourceTree = "<group>"; };
 		E93B7813CA0A22053374A5F5 /* BucketServiceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BucketServiceTests.swift; sourceTree = "<group>"; };
 		EB18023FD20140B9AAC88B74 /* CouncilOrchestratorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CouncilOrchestratorTests.swift; sourceTree = "<group>"; };
 		EB768FBB4F41CA1DBD79BCA7 /* EmailMessageThreatTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EmailMessageThreatTests.swift; sourceTree = "<group>"; };
@@ -737,6 +741,7 @@
 				6705F2DF5CC7C7463E42EAC1 /* ConfirmationActionTests.swift */,
 				E54CC453A1B2AF8A9EA59E05 /* ConfirmationPatternServiceTests.swift */,
 				0B8F984AEEA4D7B1EF3351EC /* ConfirmationPatternTests.swift */,
+				E777FFA70529825AEF866C60 /* CostTrendingServiceTests.swift */,
 				EB18023FD20140B9AAC88B74 /* CouncilOrchestratorTests.swift */,
 				F28970E4D4BB6730574A52FF /* CouncilVotingEngineTests.swift */,
 				EFE775B54A7B492C7CFC9DBE /* DashboardViewModelTests.swift */,
@@ -969,6 +974,7 @@
 				5EE5648735C686D872B3C77A /* CalendarService.swift */,
 				48D244F0F3FC8E4F502CA2AB /* ChannelService.swift */,
 				4ED0E3E8E5B57FB848D8A39C /* ClaudeBinaryResolver.swift */,
+				B4E09C212F47685BBA1EFE17 /* CostTrendingService.swift */,
 				8966B50BCFFC14FA4FE9DC17 /* CouncilOrchestrator.swift */,
 				C86ED6AC4AAD7B12CEA4F40B /* CouncilVotingEngine.swift */,
 				9A088A66C3912A13E00AED95 /* CredentialVault.swift */,
@@ -1176,6 +1182,7 @@
 				215575D39E6C2E0CB198FBBC /* ConfirmationActionTests.swift in Sources */,
 				8BA1E5FF56F6340B4EAE5199 /* ConfirmationPatternServiceTests.swift in Sources */,
 				5953C35D0AAE9055DE0960FE /* ConfirmationPatternTests.swift in Sources */,
+				95252FEB246CE031F3CD2291 /* CostTrendingServiceTests.swift in Sources */,
 				F30E07C47F2CB859A929246A /* CouncilOrchestratorTests.swift in Sources */,
 				10CCC418521D767CB9245322 /* CouncilVotingEngineTests.swift in Sources */,
 				3CFAFB34DC01DE57DA64CADB /* DashboardViewModelTests.swift in Sources */,
@@ -1271,6 +1278,7 @@
 				D96B55C36935B00B2D7D4609 /* CompletedTaskDetailView.swift in Sources */,
 				3D853D1AE51D32421D032873 /* ConfirmationPattern.swift in Sources */,
 				073134C46B96B35F6E496550 /* ConfirmationPatternService.swift in Sources */,
+				8A70F5E460F8847631EEC6A9 /* CostTrendingService.swift in Sources */,
 				BFB6625AAECAC017ED949F32 /* CouncilBlockView.swift in Sources */,
 				9F55794C09EF9A8387820627 /* CouncilChannelView.swift in Sources */,
 				BE71DC320A6AF4CB83625DE9 /* CouncilChannelViewModel.swift in Sources */,
