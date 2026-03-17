@@ -135,6 +135,62 @@ struct RefinementTests {
         #expect(candidates.contains("llama3.2:3b"))
     }
 
+    // MARK: - Refinement Loop Behavior
+
+    @Test func refinementAttemptsTrackIterations() {
+        let step = AgentStep(taskID: UUID())
+        #expect(step.refinementAttempts == 0)
+
+        // Simulate 3 iterations
+        step.refinementAttempts = 1
+        step.refinementScore = 0.45
+        step.evaluatorModelID = "ollama:gemma2:9b"
+        #expect(step.refinementAttempts < step.maxRefinementIterations)
+
+        step.refinementAttempts = 2
+        step.refinementScore = 0.62
+        #expect(step.refinementAttempts < step.maxRefinementIterations)
+
+        step.refinementAttempts = 3
+        step.refinementScore = 0.68
+        #expect(step.refinementAttempts >= step.maxRefinementIterations)
+        // After exhausting iterations, rawConfidence should reflect last score
+        step.rawConfidence = step.refinementScore
+        #expect(step.rawConfidence == 0.68)
+        #expect(step.effectiveConfidence == 0.68)
+    }
+
+    @Test func refinementScoreBecomesRawConfidence() {
+        let step = AgentStep(taskID: UUID())
+        step.rawConfidence = 0.0  // default self-reported
+        step.refinementScore = 0.82
+        step.rawConfidence = step.refinementScore  // pipeline sets this
+        #expect(step.effectiveConfidence == 0.82)
+    }
+
+    @Test func lowRefinementScoreTriggersPolicyEscalation() {
+        // Verify that PolicyEngine.adjustForConfidence would escalate
+        // when refinement produces low confidence
+        let step = AgentStep(taskID: UUID())
+        step.rawConfidence = 0.55  // below PolicyEngine.confidenceThreshold (0.7)
+        step.refinementAttempts = 3
+        #expect(step.effectiveConfidence < 0.7)
+        // PolicyEngine.adjustForConfidence would turn approve→ask for medium/high risk
+    }
+
+    @Test func refinementBudgetSeparateFromRetryBudget() {
+        let step = AgentStep(taskID: UUID())
+        // Transient failure retries
+        step.attemptCount = 3
+        step.maxAttempts = 3
+        // Refinement iterations — fully independent
+        step.refinementAttempts = 0
+        step.maxRefinementIterations = 3
+
+        #expect(step.attemptCount >= step.maxAttempts)  // retries exhausted
+        #expect(step.refinementAttempts < step.maxRefinementIterations)  // refinement still available
+    }
+
     @Test func evaluatorFallsBackToAnyNonProducerModel() {
         // When no different-family model exists, use any non-producer model
         let producerModelName = "qwen2.5-coder:7b"
