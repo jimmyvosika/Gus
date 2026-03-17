@@ -14,6 +14,8 @@ final class AgentPipeline: @unchecked Sendable {
     var costGuard: CostGuard = CostGuard()
     var circuitBreaker: CircuitBreaker = CircuitBreaker()
     var whatsAppService: WhatsAppService?
+    /// Blast radius guard for pre-execution safety scoring
+    var blastRadiusGuard: BlastRadiusGuard?
     /// Credential vault — allows pipeline steps to retrieve stored credentials for automation tasks.
     var credentialVault: CredentialVault?
     /// Smart model router — classifies steps and assigns best provider/model.
@@ -72,6 +74,7 @@ final class AgentPipeline: @unchecked Sendable {
         let cooldownSeconds: Int
         private var results: [Bool] = []
         private(set) var trippedAt: Date?
+        private var tripped = false
 
         init(maxFailures: Int = 5, windowSize: Int = 10, cooldownSeconds: Int = 900) {
             self.maxFailures = maxFailures
@@ -80,9 +83,19 @@ final class AgentPipeline: @unchecked Sendable {
         }
 
         func recordSuccess() { results.append(true); trimWindow() }
-        func recordFailure() { results.append(false); trimWindow(); checkTrip() }
+        func recordFailure(highRisk: Bool = false) {
+            results.append(false)
+            trimWindow()
+            if highRisk {
+                tripped = true
+                trippedAt = Date()
+            } else {
+                checkTrip()
+            }
+        }
 
         var isTripped: Bool {
+            if tripped { return true }
             let failures = results.suffix(windowSize).filter { !$0 }.count
             return failures > windowSize / 2
         }
@@ -724,6 +737,38 @@ final class AgentPipeline: @unchecked Sendable {
                 return
             }
 
+            // b2. Check blast radius before execution
+            var stepIsHighRisk = false
+            if let brGuard = blastRadiusGuard,
+               step.executionType == "shell",
+               !step.commandTemplate.isEmpty {
+                let brResult = await brGuard.evaluate(
+                    command: step.commandTemplate,
+                    filePaths: step.artifactPaths,
+                    arguments: [],
+                    stepTitle: step.title,
+                    workingDirectory: step.workingDirectory
+                )
+                if brResult.score >= 5 {
+                    postMessage(content: "BLOCKED: Blast radius 5 — \(brResult.reason). Command: \(step.commandTemplate)", type: .error)
+                    step.status = .failed
+                    step.errorMessage = "Blast radius hard block: \(brResult.reason)"
+                    try? modelContext.save()
+                    continue
+                } else if brResult.score >= 4 {
+                    isPaused = true
+                    postMessage(content: "PAUSED: Blast radius 4 — \(brResult.reason). Requires human approval. Command: \(step.commandTemplate)", type: .status)
+                    step.status = .pending
+                    step.blockedReason = "Blast radius 4: \(brResult.reason) — awaiting human approval"
+                    try? modelContext.save()
+                    return
+                } else if brResult.score >= 3 {
+                    postMessage(content: "WARNING: Blast radius 3 — \(brResult.reason). Command: \(step.commandTemplate)", type: .status)
+                    step.blockedReason = "High blast radius: \(brResult.reason)"
+                    stepIsHighRisk = true
+                }
+            }
+
             // c. Check circuit breaker
             if circuitBreaker.isTripped && !circuitBreaker.canProbe {
                 postMessage(content: "Circuit breaker tripped — skipping step: \(step.title)", type: .status)
@@ -1070,7 +1115,7 @@ final class AgentPipeline: @unchecked Sendable {
                     step.completedAt = nil
                     step.errorMessage = error.localizedDescription
                     try? modelContext.save()
-                    circuitBreaker.recordFailure()
+                    circuitBreaker.recordFailure(highRisk: stepIsHighRisk)
                     observer?.pipelineDidFailStep(step.title, index: step.stepNumber - 1, error: error.localizedDescription, attempt: step.attemptCount, maxAttempts: maxRetries, taskID: taskID)
                     postMessage(content: "Step \(step.stepNumber) failed: \(error.localizedDescription)", type: .error, timelineEvent: .stepFailed)
                 }
@@ -1255,7 +1300,7 @@ final class AgentPipeline: @unchecked Sendable {
                                     errorText.contains("billing")
 
                                 step.errorMessage = result.output
-                                circuitBreaker.recordFailure()
+                                circuitBreaker.recordFailure(highRisk: stepIsHighRisk)
                                 observer?.pipelineDidReceiveAPIResponse(provider: currentProvider, model: effectiveModel, responseTokens: result.usage.outputTokens, costCents: 0, durationMs: stepCallDurationMs, truncatedOutput: String(result.output.prefix(500)), taskID: taskID)
                                 observer?.pipelineDidFailStep(step.title, index: step.stepNumber - 1, error: result.output, attempt: step.attemptCount, maxAttempts: maxRetries * availableProviders.count, taskID: taskID)
 
@@ -1279,7 +1324,7 @@ final class AgentPipeline: @unchecked Sendable {
                                 errorText.contains("http 503")
 
                             step.errorMessage = error.localizedDescription
-                            circuitBreaker.recordFailure()
+                            circuitBreaker.recordFailure(highRisk: stepIsHighRisk)
                             observer?.pipelineDidFailStep(step.title, index: step.stepNumber - 1, error: error.localizedDescription, attempt: step.attemptCount, maxAttempts: maxRetries * availableProviders.count, taskID: taskID)
                             logger.warning("Step \(step.stepNumber) attempt \(step.attemptCount) failed with \(currentProvider.label): \(error.localizedDescription)")
 

@@ -223,7 +223,7 @@ struct TaskIntakeView: View {
             Text("Select a Project")
                 .font(.title2.bold())
 
-            ForEach(viewModel.availableProjects) { project in
+            ForEach(viewModel.availableProjects, id: \.id) { project in
                 Button {
                     viewModel.selectProject(project)
                 } label: {

@@ -117,4 +117,26 @@ final class BlastRadiusGuardTests: XCTestCase {
         let result = guard_.parseLayer2Response(json, fallbackScore: 4, fallbackReason: "Recursive delete")
         XCTAssertEqual(result.score, 5)
     }
+
+    // MARK: - CircuitBreaker highRisk
+
+    func testCircuitBreakerHighRiskTripsOnSingleFailure() {
+        let cb = AgentPipeline.CircuitBreaker(maxFailures: 5, windowSize: 10)
+        XCTAssertFalse(cb.isTripped)
+
+        cb.recordFailure(highRisk: true)
+        XCTAssertTrue(cb.isTripped)
+    }
+
+    func testCircuitBreakerNormalFailureDoesNotTripImmediately() {
+        let cb = AgentPipeline.CircuitBreaker(maxFailures: 5, windowSize: 10)
+        cb.recordFailure()
+        XCTAssertFalse(cb.isTripped) // 1 of 10 is not > 50%
+    }
+
+    func testCircuitBreakerHighRiskDefaultIsFalse() {
+        let cb = AgentPipeline.CircuitBreaker(maxFailures: 5, windowSize: 10)
+        cb.recordFailure() // highRisk defaults to false
+        XCTAssertFalse(cb.isTripped)
+    }
 }
