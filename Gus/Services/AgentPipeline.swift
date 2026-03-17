@@ -931,8 +931,16 @@ final class AgentPipeline: @unchecked Sendable {
                 {
                   "commands": [{"command": "mkdir -p output", "description": "Create output directory"}],
                   "files": [{"path": "relative/path/to/file.ext", "content": "full file content here"}],
-                  "summary": "Brief description of what was created/changed"
+                  "summary": "Brief description of what was created/changed",
+                  "confidence": 0.85
                 }
+
+                The "confidence" field (0.0–1.0) is your honest self-assessment of how well your output satisfies the instruction:
+                - 0.9–1.0: Fully confident, straightforward task with clear solution
+                - 0.7–0.9: High confidence, minor uncertainties
+                - 0.5–0.7: Moderate confidence, some assumptions made
+                - 0.3–0.5: Low confidence, significant uncertainty
+                - 0.0–0.3: Very uncertain, guessing
 
                 EXECUTION ORDER: files are written first, then commands run. This means you CAN write a script file and then run it in the same step.
 
@@ -1126,6 +1134,11 @@ final class AgentPipeline: @unchecked Sendable {
                         step.output = Self.truncate(callResult.output, limit: Self.maxStepOutputChars)
                     }
 
+                    // Store confidence
+                    step.rawConfidence = stepResult.isEmpty
+                        ? ConfidenceExtractor.extract(from: callResult.output)
+                        : stepResult.confidence
+
                     let costCents = TokenCost.estimateCents(
                         provider: currentProvider,
                         model: effectiveModel,
@@ -1142,7 +1155,7 @@ final class AgentPipeline: @unchecked Sendable {
                        let personalityID = activePersonality?.id {
                         budgetService.recordSpend(personalityID: personalityID, cents: costCents)
                     }
-                    auditLedger?.recordStep(.stepCompleted(stepID: step.id, inputTokens: callResult.usage.inputTokens, outputTokens: callResult.usage.outputTokens, costCents: costCents, durationSeconds: step.startedAt.map { Date().timeIntervalSince($0) } ?? 0), taskID: taskID, personalityID: activePersonality?.id ?? "unknown", modelID: "\(currentProvider.label):\(effectiveModel)")
+                    auditLedger?.recordStep(.stepCompleted(stepID: step.id, inputTokens: callResult.usage.inputTokens, outputTokens: callResult.usage.outputTokens, costCents: costCents, durationSeconds: step.startedAt.map { Date().timeIntervalSince($0) } ?? 0, rawConfidence: step.rawConfidence), taskID: taskID, personalityID: activePersonality?.id ?? "unknown", modelID: "\(currentProvider.label):\(effectiveModel)")
 
                     // Check token budget warning
                     if let monitor = tokenBudgetMonitor,
@@ -1314,6 +1327,11 @@ final class AgentPipeline: @unchecked Sendable {
                                     step.output = Self.truncate(result.output, limit: Self.maxStepOutputChars)
                                 }
 
+                                // Store confidence
+                                step.rawConfidence = stepResult.isEmpty
+                                    ? ConfidenceExtractor.extract(from: result.output)
+                                    : stepResult.confidence
+
                                 let costCents = TokenCost.estimateCents(
                                     provider: currentProvider,
                                     model: step.model.isEmpty ? currentProvider.defaultModel : step.model,
@@ -1330,7 +1348,7 @@ final class AgentPipeline: @unchecked Sendable {
                                    let personalityID = activePersonality?.id {
                                     budgetService.recordSpend(personalityID: personalityID, cents: costCents)
                                 }
-                                auditLedger?.recordStep(.stepCompleted(stepID: step.id, inputTokens: result.usage.inputTokens, outputTokens: result.usage.outputTokens, costCents: costCents, durationSeconds: step.startedAt.map { Date().timeIntervalSince($0) } ?? 0), taskID: taskID, personalityID: activePersonality?.id ?? "unknown", modelID: "\(currentProvider.label):\(effectiveModel)")
+                                auditLedger?.recordStep(.stepCompleted(stepID: step.id, inputTokens: result.usage.inputTokens, outputTokens: result.usage.outputTokens, costCents: costCents, durationSeconds: step.startedAt.map { Date().timeIntervalSince($0) } ?? 0, rawConfidence: step.rawConfidence), taskID: taskID, personalityID: activePersonality?.id ?? "unknown", modelID: "\(currentProvider.label):\(effectiveModel)")
 
                                 // Check token budget warning
                                 if let monitor = tokenBudgetMonitor,
@@ -1855,6 +1873,7 @@ final class AgentPipeline: @unchecked Sendable {
         var writtenFiles: [String] = []
         var commandResults: [CommandResult] = []
         var summary: String = ""
+        var confidence: Double = ConfidenceExtractor.defaultConfidence
 
         var isEmpty: Bool { writtenFiles.isEmpty && commandResults.isEmpty && summary.isEmpty }
     }
@@ -1892,6 +1911,9 @@ final class AgentPipeline: @unchecked Sendable {
         }
 
         result.summary = json["summary"] as? String ?? ""
+
+        // Extract self-reported confidence
+        result.confidence = ConfidenceExtractor.extract(from: output)
 
         // 1. Write files FIRST so commands can reference them (e.g., python3 script.py)
         if let files = json["files"] as? [[String: Any]] {
