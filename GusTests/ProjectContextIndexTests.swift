@@ -208,10 +208,37 @@ struct ProjectContextIndexTests {
 
     // MARK: - getRepresentativeCode tests
 
+    /// Creates temp files on disk matching the test intel fixture.
+    private static func createTempProjectFiles() -> String {
+        let projectPath = NSTemporaryDirectory() + "gus-test-project-\(UUID().uuidString)"
+        let fm = FileManager.default
+        let files: [(String, String)] = [
+            ("Src/Services/AuthService.swift", "class AuthService {\n    func login() {}\n    func logout() {}\n    func refreshToken() {}\n}\n"),
+            ("Src/Services/APIClient.swift", "class APIClient {\n    func get(url: String) {}\n    func post(url: String, body: Data) {}\n}\n"),
+            ("Src/Models/User.swift", "struct User {\n    let id: UUID\n    let name: String\n}\n"),
+            ("web/index.ts", "export function main() {\n    console.log('hello');\n}\n"),
+            ("README.md", "# Test Project\n"),
+        ]
+        for (path, content) in files {
+            let fullPath = (projectPath as NSString).appendingPathComponent(path)
+            let dir = (fullPath as NSString).deletingLastPathComponent
+            try? fm.createDirectory(atPath: dir, withIntermediateDirectories: true)
+            try? content.write(toFile: fullPath, atomically: true, encoding: .utf8)
+        }
+        return projectPath
+    }
+
+    private static func cleanupTempProject(_ path: String) {
+        try? FileManager.default.removeItem(atPath: path)
+    }
+
     @Test func representativeCodeScoresBySymbolDensity() {
-        let intel = Self.makeTestIntel()
+        let projectPath = Self.createTempProjectFiles()
+        defer { Self.cleanupTempProject(projectPath) }
+        var intel = Self.makeTestIntel()
+        intel.folderPath = projectPath
         let index = ProjectContextIndex(intelProvider: { _ in intel })
-        let snippets = index.getRepresentativeCode(projectPath: "/tmp/test-project", language: "Swift", maxSnippets: 3)
+        let snippets = index.getRepresentativeCode(projectPath: projectPath, language: "Swift", maxSnippets: 3)
         // AuthService has 4 symbols (3 funcs + 1 class), should rank first
         #expect(!snippets.isEmpty)
         #expect(snippets[0].path.contains("AuthService"))
@@ -219,18 +246,24 @@ struct ProjectContextIndexTests {
     }
 
     @Test func representativeCodeFiltersByLanguage() {
-        let intel = Self.makeTestIntel()
+        let projectPath = Self.createTempProjectFiles()
+        defer { Self.cleanupTempProject(projectPath) }
+        var intel = Self.makeTestIntel()
+        intel.folderPath = projectPath
         let index = ProjectContextIndex(intelProvider: { _ in intel })
-        let tsSnippets = index.getRepresentativeCode(projectPath: "/tmp/test-project", language: "TypeScript", maxSnippets: 10)
+        let tsSnippets = index.getRepresentativeCode(projectPath: projectPath, language: "TypeScript", maxSnippets: 10)
         for snippet in tsSnippets {
             #expect(snippet.language == "TypeScript")
         }
     }
 
     @Test func representativeCodeIncludesModuleName() {
-        let intel = Self.makeTestIntel()
+        let projectPath = Self.createTempProjectFiles()
+        defer { Self.cleanupTempProject(projectPath) }
+        var intel = Self.makeTestIntel()
+        intel.folderPath = projectPath
         let index = ProjectContextIndex(intelProvider: { _ in intel })
-        let snippets = index.getRepresentativeCode(projectPath: "/tmp/test-project", language: "Swift", maxSnippets: 3)
+        let snippets = index.getRepresentativeCode(projectPath: projectPath, language: "Swift", maxSnippets: 3)
         // AuthService.swift is a keyFile in the Services module
         if let authSnippet = snippets.first(where: { $0.path.contains("AuthService") }) {
             #expect(authSnippet.moduleName == "Services")
@@ -238,16 +271,22 @@ struct ProjectContextIndexTests {
     }
 
     @Test func representativeCodeRespectsMaxSnippets() {
-        let intel = Self.makeTestIntel()
+        let projectPath = Self.createTempProjectFiles()
+        defer { Self.cleanupTempProject(projectPath) }
+        var intel = Self.makeTestIntel()
+        intel.folderPath = projectPath
         let index = ProjectContextIndex(intelProvider: { _ in intel })
-        let snippets = index.getRepresentativeCode(projectPath: "/tmp/test-project", language: nil, maxSnippets: 2)
+        let snippets = index.getRepresentativeCode(projectPath: projectPath, language: nil, maxSnippets: 2)
         #expect(snippets.count <= 2)
     }
 
     @Test func representativeCodeReturnsAllLanguagesWhenNil() {
-        let intel = Self.makeTestIntel()
+        let projectPath = Self.createTempProjectFiles()
+        defer { Self.cleanupTempProject(projectPath) }
+        var intel = Self.makeTestIntel()
+        intel.folderPath = projectPath
         let index = ProjectContextIndex(intelProvider: { _ in intel })
-        let snippets = index.getRepresentativeCode(projectPath: "/tmp/test-project", language: nil, maxSnippets: 10)
+        let snippets = index.getRepresentativeCode(projectPath: projectPath, language: nil, maxSnippets: 10)
         let languages = Set(snippets.map(\.language))
         // Should include both Swift and TypeScript (Markdown excluded — no symbols)
         #expect(languages.count >= 2)

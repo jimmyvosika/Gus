@@ -12,7 +12,15 @@ final class ProjectContextIndex: @unchecked Sendable {
 
     /// Optional ranking enhancer — embeddings slot in here later.
     /// Takes (query, initial BM25-ranked results) → re-ranked results.
-    var rankingEnhancer: ((String, [ScoredResult]) -> [ScoredResult])?
+    /// Thread-safe: guarded by `lock`.
+    private var _rankingEnhancer: ((String, [ScoredResult]) -> [ScoredResult])?
+    var rankingEnhancer: ((String, [ScoredResult]) -> [ScoredResult])? {
+        get { lock.withLock { _rankingEnhancer } }
+        set { lock.withLock { _rankingEnhancer = newValue } }
+    }
+
+    /// Protects mutable state (invertedIndexCache, _rankingEnhancer).
+    private let lock = NSLock()
 
     // MARK: - Init
 
@@ -194,9 +202,13 @@ final class ProjectContextIndex: @unchecked Sendable {
     }
 
     /// Get or build the inverted index for a project, with caching.
+    /// Thread-safe: guarded by `lock`.
     private func getIndex(for projectPath: String, intel: GusIntel) -> InvertedIndex {
+        lock.lock()
+        defer { lock.unlock() }
+
         if let cached = invertedIndexCache[projectPath],
-           cached.scanTimestamp == intel.lastIncrementalScanAt ?? intel.lastFullScanAt {
+           cached.scanTimestamp == (intel.lastIncrementalScanAt ?? intel.lastFullScanAt) {
             return cached.index
         }
 
@@ -226,29 +238,25 @@ final class ProjectContextIndex: @unchecked Sendable {
         let b = 0.75
         let n = Double(index.documents.count)
 
-        var scores: [(docIdx: Int, score: Double)] = []
+        // Scatter scores per document — canonical BM25 pattern
+        var scoreMap: [Int: Double] = [:]
 
-        for (docIdx, doc) in index.documents.enumerated() {
-            var docScore = 0.0
+        for term in queryTerms {
+            guard let postings = index.postings[term] else { continue }
+            let df = Double(postings.count)
+            let idf = log((n - df + 0.5) / (df + 0.5) + 1.0)
 
-            for term in queryTerms {
-                guard let postings = index.postings[term] else { continue }
-                let df = Double(postings.count)
-                let idf = log((n - df + 0.5) / (df + 0.5) + 1.0)
-
-                if let posting = postings.first(where: { $0.fileIdx == docIdx }) {
-                    let tf = Double(posting.tf)
-                    let docLen = Double(doc.termCount)
-                    let numerator = tf * (k1 + 1)
-                    let denominator = tf + k1 * (1 - b + b * docLen / max(index.avgDocLength, 1))
-                    docScore += idf * numerator / denominator
-                }
-            }
-
-            if docScore > 0 {
-                scores.append((docIdx: docIdx, score: docScore))
+            for posting in postings {
+                let doc = index.documents[posting.fileIdx]
+                let tf = Double(posting.tf)
+                let docLen = Double(doc.termCount)
+                let numerator = tf * (k1 + 1)
+                let denominator = tf + k1 * (1 - b + b * docLen / max(index.avgDocLength, 1))
+                scoreMap[posting.fileIdx, default: 0.0] += idf * numerator / denominator
             }
         }
+
+        let scores = scoreMap.map { (docIdx: $0.key, score: $0.value) }
 
         guard !scores.isEmpty else { return [] }
 
@@ -361,13 +369,7 @@ final class ProjectContextIndex: @unchecked Sendable {
         return topFiles.compactMap { entry -> CodeSnippet? in
             let fullPath = (projectPath as NSString).appendingPathComponent(entry.file.path)
             guard let content = try? String(contentsOfFile: fullPath, encoding: .utf8) else {
-                return CodeSnippet(
-                    path: entry.file.path,
-                    language: entry.file.language,
-                    content: "(file not readable)",
-                    moduleName: entry.moduleName,
-                    symbolCount: entry.symbolCount
-                )
+                return nil // File may have been deleted since last scan — skip it
             }
             let lines = content.components(separatedBy: "\n").prefix(100)
             return CodeSnippet(
