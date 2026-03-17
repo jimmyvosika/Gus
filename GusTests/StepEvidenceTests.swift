@@ -173,4 +173,211 @@ struct StepEvidenceTests {
         let result = TestResultParser.parse(output: "")
         #expect(result == nil)
     }
+
+    // MARK: - EvidenceCollector
+
+    @Test func collectCommandEvidence() {
+        let entries = EvidenceCollector.collect(
+            writtenFiles: [],
+            commandResults: [(command: "swift build", exitCode: Int32(0), output: "Build complete!")],
+            projectFolder: "/tmp"
+        )
+        #expect(entries.count == 1)
+        if case .commandOutput(let cmd, let code, let summary) = entries[0].evidence {
+            #expect(cmd == "swift build")
+            #expect(code == 0)
+            #expect(summary == "Build complete!")
+        } else {
+            Issue.record("Expected commandOutput evidence")
+        }
+    }
+
+    @Test func collectCommandWithTestResults() {
+        let output = "Executed 10 tests, with 0 failures (0 unexpected) in 1.234 (1.567) seconds"
+        let entries = EvidenceCollector.collect(
+            writtenFiles: [],
+            commandResults: [(command: "xcodebuild test", exitCode: Int32(0), output: output)],
+            projectFolder: "/tmp"
+        )
+        // Should produce both commandOutput AND testResults
+        #expect(entries.count == 2)
+        let hasCommand = entries.contains { if case .commandOutput = $0.evidence { return true } else { return false } }
+        let hasTests = entries.contains { if case .testResults = $0.evidence { return true } else { return false } }
+        #expect(hasCommand)
+        #expect(hasTests)
+    }
+
+    @Test func collectFailedCommand() {
+        let entries = EvidenceCollector.collect(
+            writtenFiles: [],
+            commandResults: [(command: "false", exitCode: Int32(1), output: "error")],
+            projectFolder: "/tmp"
+        )
+        #expect(entries.count == 1)
+        if case .commandOutput(_, let code, _) = entries[0].evidence {
+            #expect(code == 1)
+        } else {
+            Issue.record("Expected commandOutput evidence")
+        }
+    }
+
+    @Test func collectFilesCreated() {
+        // Create a temporary file to test with
+        let tmpDir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try? FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+        let filePath = tmpDir.appendingPathComponent("test.swift").path
+        FileManager.default.createFile(atPath: filePath, contents: "let x = 1".data(using: .utf8))
+
+        let entries = EvidenceCollector.collect(
+            writtenFiles: [filePath],
+            commandResults: [],
+            projectFolder: tmpDir.path
+        )
+
+        let fileEntries = entries.filter { if case .filesCreated = $0.evidence { return true } else { return false } }
+        #expect(fileEntries.count == 1)
+
+        // Cleanup
+        try? FileManager.default.removeItem(at: tmpDir)
+    }
+
+    @Test func collectMissingFileNotIncluded() {
+        let entries = EvidenceCollector.collect(
+            writtenFiles: ["/nonexistent/path/file.swift"],
+            commandResults: [],
+            projectFolder: "/tmp"
+        )
+        let fileEntries = entries.filter { if case .filesCreated = $0.evidence { return true } else { return false } }
+        #expect(fileEntries.count == 0)
+        // Should produce a textSnippet noting the missing file
+        let snippets = entries.filter { if case .textSnippet = $0.evidence { return true } else { return false } }
+        #expect(snippets.count == 1)
+    }
+
+    @Test func collectFilesModifiedWhenPreExisting() {
+        let tmpDir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try? FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+        let filePath = tmpDir.appendingPathComponent("existing.swift").path
+        FileManager.default.createFile(atPath: filePath, contents: "updated".data(using: .utf8))
+
+        let entries = EvidenceCollector.collect(
+            writtenFiles: [filePath],
+            commandResults: [],
+            preExistingFiles: [filePath],
+            projectFolder: tmpDir.path
+        )
+
+        let modified = entries.filter { if case .filesModified = $0.evidence { return true } else { return false } }
+        #expect(modified.count == 1)
+        let created = entries.filter { if case .filesCreated = $0.evidence { return true } else { return false } }
+        #expect(created.count == 0)
+
+        try? FileManager.default.removeItem(at: tmpDir)
+    }
+
+    @Test func collectTimestampsArePresent() {
+        let before = Date()
+        let entries = EvidenceCollector.collect(
+            writtenFiles: [],
+            commandResults: [(command: "echo", exitCode: Int32(0), output: "hi")],
+            projectFolder: "/tmp"
+        )
+        let after = Date()
+        #expect(entries[0].collectedAt >= before)
+        #expect(entries[0].collectedAt <= after)
+    }
+
+    @Test func collectOutputTruncation() {
+        let longOutput = String(repeating: "x", count: 1000)
+        let entries = EvidenceCollector.collect(
+            writtenFiles: [],
+            commandResults: [(command: "cat", exitCode: Int32(0), output: longOutput)],
+            projectFolder: "/tmp"
+        )
+        if case .commandOutput(_, _, let summary) = entries[0].evidence {
+            #expect(summary.count <= 500)
+        }
+    }
+
+    // MARK: - Evidence Summary Formatting
+
+    @Test func formatSummaryBasic() {
+        let entries = [
+            EvidenceEntry(evidence: .filesCreated(["a.swift", "b.swift"]), collectedAt: Date()),
+            EvidenceEntry(evidence: .commandOutput(command: "swift build", exitCode: 0, summary: "ok"), collectedAt: Date()),
+            EvidenceEntry(evidence: .testResults(passed: 10, failed: 0, skipped: 1), collectedAt: Date())
+        ]
+        let summary = EvidenceCollector.formatSummary(entries: entries)
+        #expect(summary.contains("Files created: 2"))
+        #expect(summary.contains("swift build"))
+        #expect(summary.contains("exit 0"))
+        #expect(summary.contains("10 passed"))
+        #expect(summary.contains("0 failed"))
+    }
+
+    @Test func formatSummaryEmpty() {
+        let summary = EvidenceCollector.formatSummary(entries: [])
+        #expect(summary.contains("No evidence"))
+    }
+
+    @Test func collectEmptyFileNotIncluded() {
+        let tmpDir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try? FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+        let filePath = tmpDir.appendingPathComponent("empty.swift").path
+        FileManager.default.createFile(atPath: filePath, contents: Data())
+
+        let entries = EvidenceCollector.collect(
+            writtenFiles: [filePath],
+            commandResults: [],
+            projectFolder: tmpDir.path
+        )
+
+        let fileEntries = entries.filter { if case .filesCreated = $0.evidence { return true } else { return false } }
+        #expect(fileEntries.count == 0)
+        let snippets = entries.filter { if case .textSnippet = $0.evidence { return true } else { return false } }
+        #expect(snippets.count == 1)
+
+        try? FileManager.default.removeItem(at: tmpDir)
+    }
+
+    @Test func collectInvalidMagicBytes() {
+        let tmpDir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try? FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+        let filePath = tmpDir.appendingPathComponent("image.png").path
+        // Write non-PNG bytes to a .png file
+        FileManager.default.createFile(atPath: filePath, contents: "not a real png file".data(using: .utf8))
+
+        let entries = EvidenceCollector.collect(
+            writtenFiles: [filePath],
+            commandResults: [],
+            projectFolder: tmpDir.path
+        )
+
+        let snippets = entries.filter {
+            if case .textSnippet(let label, _) = $0.evidence { return label == "invalid-file" } else { return false }
+        }
+        #expect(snippets.count >= 1)
+
+        try? FileManager.default.removeItem(at: tmpDir)
+    }
+
+    @Test func collectHTMLErrorPageDetection() {
+        let tmpDir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try? FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+        let filePath = tmpDir.appendingPathComponent("download.pdf").path
+        FileManager.default.createFile(atPath: filePath, contents: "<!DOCTYPE html><html><body>404</body></html>".data(using: .utf8))
+
+        let entries = EvidenceCollector.collect(
+            writtenFiles: [filePath],
+            commandResults: [],
+            projectFolder: tmpDir.path
+        )
+
+        let htmlSnippets = entries.filter {
+            if case .textSnippet(_, let content) = $0.evidence { return content.contains("HTML") } else { return false }
+        }
+        #expect(htmlSnippets.count >= 1)
+
+        try? FileManager.default.removeItem(at: tmpDir)
+    }
 }

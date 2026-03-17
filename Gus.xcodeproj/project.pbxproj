@@ -192,6 +192,7 @@
 		9C27DF04BEB95E0B049872F0 /* EmailMetrics.swift in Sources */ = {isa = PBXBuildFile; fileRef = D8136E6AB16EFDAE93BE64BA /* EmailMetrics.swift */; };
 		9C41BE5B2A04D59B40A7FAB2 /* EmailSyncService.swift in Sources */ = {isa = PBXBuildFile; fileRef = ED6D180F11E26E59ABE9979D /* EmailSyncService.swift */; };
 		9CB612B979D8F53B88005C46 /* LocalModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9CBEE73BF9696CE4543820F2 /* LocalModel.swift */; };
+		9D2F8607B4DC6497F1E5F20A /* EvidenceCollector.swift in Sources */ = {isa = PBXBuildFile; fileRef = E33C9887859D91674EB30186 /* EvidenceCollector.swift */; };
 		9D94F961474A4D03DD663063 /* BucketService.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1FCFF8EF263C632334089A1 /* BucketService.swift */; };
 		9E063FE92136B3CF241B1DB1 /* PersonalityBudget.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7550CB3AC9D0686AA74A3959 /* PersonalityBudget.swift */; };
 		9E945F6E9CC995CBED4DDB57 /* PolicyMetrics.swift in Sources */ = {isa = PBXBuildFile; fileRef = ADB0C55F6CAAB89123AEEA8E /* PolicyMetrics.swift */; };
@@ -247,6 +248,7 @@
 		C1738C81C934C1B9386BE9AB /* SimulatorManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 97360440D27316ABCB898B10 /* SimulatorManager.swift */; };
 		C1E02BB1ADECBBBD8395179E /* LLMExtractionService.swift in Sources */ = {isa = PBXBuildFile; fileRef = FE2BF88651B701318BA8FB0B /* LLMExtractionService.swift */; };
 		C219EBAB40D283B19DCA9FA5 /* CouncilDecision.swift in Sources */ = {isa = PBXBuildFile; fileRef = 49AD8B80659EB83325AA4C15 /* CouncilDecision.swift */; };
+		C2F32C9A8E6411066A795A84 /* TestResultParser.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8162A4AF122DD50293C0EC32 /* TestResultParser.swift */; };
 		C33B93BEABE6536B7ACEBAB2 /* NudgeService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 897D2B918FD80563C5A24DA2 /* NudgeService.swift */; };
 		C51C4FB818E0F1B7BE2DCF3B /* CostDashboardPane.swift in Sources */ = {isa = PBXBuildFile; fileRef = 97F5F47B3235BB8104FC8378 /* CostDashboardPane.swift */; };
 		C599E236528F13A576200C4D /* WeeklyOverride.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4F21BB8B3512DA9AE58EDFD3 /* WeeklyOverride.swift */; };
@@ -482,6 +484,7 @@
 		7F68023CB52E2107ED60176B /* AgentRoleGalleryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentRoleGalleryView.swift; sourceTree = "<group>"; };
 		7FA5680DD0909FBB27085FED /* EnumsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EnumsTests.swift; sourceTree = "<group>"; };
 		80ADDA45647CDB4471A64346 /* BudgetAlertRecord.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BudgetAlertRecord.swift; sourceTree = "<group>"; };
+		8162A4AF122DD50293C0EC32 /* TestResultParser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TestResultParser.swift; sourceTree = "<group>"; };
 		81DB5EB7899DA642B86493B0 /* EmailComposeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EmailComposeView.swift; sourceTree = "<group>"; };
 		823789807E9FAA61DBD2DE70 /* TaskSpec.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TaskSpec.swift; sourceTree = "<group>"; };
 		82389326063F8762D71CEBA7 /* BudgetsSettingsPane.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BudgetsSettingsPane.swift; sourceTree = "<group>"; };
@@ -624,6 +627,7 @@
 		E20638AE496737E75DE0684D /* EmailSidebarView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EmailSidebarView.swift; sourceTree = "<group>"; };
 		E20BC021BDAD099E838B8908 /* ThreatDecisionEngineTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ThreatDecisionEngineTests.swift; sourceTree = "<group>"; };
 		E293241F6859ED03C2AAB5FF /* RuleTemplateTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RuleTemplateTests.swift; sourceTree = "<group>"; };
+		E33C9887859D91674EB30186 /* EvidenceCollector.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EvidenceCollector.swift; sourceTree = "<group>"; };
 		E3C83AC3C13291F69CCF448C /* CouncilBlockView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CouncilBlockView.swift; sourceTree = "<group>"; };
 		E3F8170611306C9074D0AAE7 /* ProjectIconView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProjectIconView.swift; sourceTree = "<group>"; };
 		E4456C8EBB0B149B7431DBFA /* WeekView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WeekView.swift; sourceTree = "<group>"; };
@@ -1038,6 +1042,7 @@
 				1717366E750842E558983AC0 /* EmailMetricsService.swift */,
 				E4A49F63442AF175A46B1514 /* EmailSuggestionService.swift */,
 				ED6D180F11E26E59ABE9979D /* EmailSyncService.swift */,
+				E33C9887859D91674EB30186 /* EvidenceCollector.swift */,
 				59D8D42F2D33FB0BFBA62A9E /* FallbackChainExecutor.swift */,
 				1CB5C41552D8F561B5693372 /* IdleDetectionService.swift */,
 				AD92C865CC87CEDC45C6F69F /* IntakeEngine.swift */,
@@ -1074,6 +1079,7 @@
 				97360440D27316ABCB898B10 /* SimulatorManager.swift */,
 				D89AB7E7DBF7156452ACED82 /* StepVerifier.swift */,
 				9EE4BABD441B1043581666D2 /* TaskScorer.swift */,
+				8162A4AF122DD50293C0EC32 /* TestResultParser.swift */,
 				594D9B3BC17F6D2939AB78BB /* TokenBudgetMonitor.swift */,
 				B0373A10B6AAD0C79E202ECF /* TranscriptParser.swift */,
 				D29A4BEF00B8A8B42B8E9F55 /* TreeSitterParser.swift */,
@@ -1399,6 +1405,7 @@
 				B73FF3B6AA14E91088A0B751 /* EmailWritingStyle.swift in Sources */,
 				E955A9CC69B02125FDD02101 /* EmergencyContact.swift in Sources */,
 				2A854B43019CD2C584939844 /* Enums.swift in Sources */,
+				9D2F8607B4DC6497F1E5F20A /* EvidenceCollector.swift in Sources */,
 				AA57D8EDBACC48550CC077A8 /* FallbackChainExecutor.swift in Sources */,
 				A40516CCD2AC098FDC33E7DA /* FilePreviewView.swift in Sources */,
 				6CB96D3EDEDC4EE171A9C6CA /* FloatingWidgetView.swift in Sources */,
@@ -1508,6 +1515,7 @@
 				FE5D0125B6380B2BBFECD914 /* TaskScorer.swift in Sources */,
 				7BBFE618DFB032877B02FAA2 /* TaskSidebarRowView.swift in Sources */,
 				823154ED9AD742FAAACC6DF6 /* TaskSpec.swift in Sources */,
+				C2F32C9A8E6411066A795A84 /* TestResultParser.swift in Sources */,
 				F061DA9CDA07F27B3D7C6C06 /* ThreatAIClassifier.swift in Sources */,
 				24B53CC58D2B1CDC56A0E10B /* ThreatDecisionEngine.swift in Sources */,
 				61BEA6612182A62E44620A45 /* ThreatEnums.swift in Sources */,
