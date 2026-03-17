@@ -50,6 +50,8 @@ final class AgentPipeline: @unchecked Sendable {
     var toolProvider: MCPToolProvider?
     /// Optional SwiftData context for querying AgentRole models.
     var roleModelContext: ModelContext?
+    /// Role recruitment service — staffs tasks with best-fit roles per phase.
+    var roleRecruitmentService: RoleRecruitmentService?
 
     // MARK: - Types
 
@@ -185,6 +187,22 @@ final class AgentPipeline: @unchecked Sendable {
     // MARK: - Run
 
     func run() async {
+        // Recruitment phase — staff the task with best-fit roles
+        if let recruiter = roleRecruitmentService {
+            phase = .recruitment
+            observer?.pipelineDidChangePhase(.recruitment, taskID: taskID)
+            do {
+                let tid = taskID
+                let taskDescriptor = FetchDescriptor<ProjectTask>(predicate: #Predicate { $0.id == tid })
+                let projectSlug = (try? modelContext.fetch(taskDescriptor).first)?
+                    .project?.name.lowercased().replacingOccurrences(of: " ", with: "")
+                let count = try await recruiter.staffTaskByID(tid, projectSlug: projectSlug)
+                postMessage(content: "Staffed \(count) phase roles", type: .status)
+            } catch {
+                logger.warning("Recruitment failed, using default roles: \(error)")
+            }
+        }
+
         phase = .intelligence
         observer?.pipelineDidChangePhase(.intelligence, taskID: taskID)
         auditLedger?.record(.taskCreated(projectID: nil, source: "pipeline"), taskID: taskID, personalityID: activePersonality?.id, modelID: nil)
@@ -920,6 +938,7 @@ final class AgentPipeline: @unchecked Sendable {
                 enrichedPromptBase += agentRole.systemPrompt + "\n\n"
                 roleTemperature = agentRole.temperature
                 agentRole.usageCount += 1
+                agentRole.lastUsedAt = Date()
                 try? roleModelContext?.save()
             }
             // Personality system prompt (council deliberation persona — layered on top of role)
@@ -1736,13 +1755,28 @@ final class AgentPipeline: @unchecked Sendable {
     /// Returns nil if no role matches or roleModelContext is not set.
     func roleForPhase(_ phase: String) -> AgentRole? {
         guard let ctx = roleModelContext else { return nil }
+
+        // 1. Check StaffingPlan assignment for this phase
+        let tid = taskID
+        let taskDescriptor = FetchDescriptor<ProjectTask>(predicate: #Predicate { $0.id == tid })
+        if let task = try? ctx.fetch(taskDescriptor).first,
+           let plan = task.staffingPlan,
+           let assignment = plan.assignments.first(where: { $0.phase == phase }) {
+            let slug = assignment.roleSlug
+            let roleDescriptor = FetchDescriptor<AgentRole>(
+                predicate: #Predicate<AgentRole> { $0.slug == slug && $0.isActive == true }
+            )
+            if let role = try? ctx.fetch(roleDescriptor).first {
+                return role
+            }
+        }
+
+        // 2. Fall back to existing deterministic selection
         let descriptor = FetchDescriptor<AgentRole>(
             predicate: #Predicate<AgentRole> { $0.isActive == true },
             sortBy: [SortDescriptor(\.slug)]
         )
         guard let roles = try? ctx.fetch(descriptor) else { return nil }
-        // Filter by phase in-memory (pipelinePhasesData is JSON, can't query with predicate)
-        // Deterministic: sorted by slug, so same role wins on repeated runs
         return roles.first { $0.pipelinePhases.contains(phase) }
     }
 

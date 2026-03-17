@@ -15,6 +15,17 @@ final class RoleRecruitmentService {
 
     // MARK: - Public API
 
+    /// Called from nonisolated contexts (e.g. AgentPipeline). Fetches the task by ID,
+    /// runs recruitment, persists the StaffingPlan, and returns the assignment count.
+    func staffTaskByID(_ taskID: UUID, projectSlug: String?) async throws -> Int {
+        let descriptor = FetchDescriptor<ProjectTask>(predicate: #Predicate { $0.id == taskID })
+        guard let task = try? modelContext.fetch(descriptor).first else { return 0 }
+        let plan = try await staffTask(task, projectSlug: projectSlug)
+        task.staffingPlan = plan
+        try? modelContext.save()
+        return plan.assignments.count
+    }
+
     func staffTask(_ task: ProjectTask, projectSlug: String?) async throws -> StaffingPlan {
         let identifiedNeeds = await identifyNeeds(task: task, projectScope: projectSlug)
 
