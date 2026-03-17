@@ -266,6 +266,7 @@ struct GusApp: App {
         let selectorContext = ModelContext(container)
         let modelSelector = CalibratedModelSelector(modelContext: selectorContext)
         self.calibratedModelSelector = modelSelector
+        vm.agentScheduler.calibratedModelSelector = modelSelector
 
         // Dead man's switch check every 30 minutes
         let scheduler = vm.agentScheduler

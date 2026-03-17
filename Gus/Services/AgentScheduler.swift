@@ -28,6 +28,7 @@ final class AgentScheduler: @unchecked Sendable {
     /// Role recruitment service — staffs tasks with best-fit roles per phase.
     var roleRecruitmentService: RoleRecruitmentService?
     var roleCalibrationEngine: RoleCalibrationEngine?
+    var calibratedModelSelector: CalibratedModelSelector?
     private var calibrationTask: Task<Void, Never>?
     var blastRadiusGuard: BlastRadiusGuard?
     var tokenBudgetMonitor: TokenBudgetMonitor?
@@ -1415,6 +1416,7 @@ final class AgentScheduler: @unchecked Sendable {
         pipeline.auditLedger = auditLedger
         pipeline.roleModelContext = modelContext
         pipeline.roleRecruitmentService = roleRecruitmentService
+        pipeline.calibratedModelSelector = calibratedModelSelector
     }
 
     func resumeOrStartPipeline(for taskID: UUID) {
