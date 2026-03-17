@@ -44,6 +44,12 @@ final class AgentStep {
     var attemptCount: Int = 0
     var maxAttempts: Int = 3
 
+    // Refinement loop tracking (separate from transient-failure retries)
+    var refinementAttempts: Int = 0
+    var maxRefinementIterations: Int = 3
+    var evaluatorModelID: String = ""
+    var refinementScore: Double = 0.0
+
     // Timestamps
     var startedAt: Date?
     var completedAt: Date?
