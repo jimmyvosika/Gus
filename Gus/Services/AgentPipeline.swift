@@ -52,6 +52,10 @@ final class AgentPipeline: @unchecked Sendable {
     var roleModelContext: ModelContext?
     /// Role recruitment service — staffs tasks with best-fit roles per phase.
     var roleRecruitmentService: RoleRecruitmentService?
+    /// Parent task ID — set when this pipeline is running a subtask.
+    var parentTaskID: UUID? = nil
+    /// Set to true by decompose() when parallel subtasks are created instead of steps.
+    private(set) var didSpawnSubtasks: Bool = false
 
     // MARK: - Types
 
@@ -67,6 +71,7 @@ final class AgentPipeline: @unchecked Sendable {
         case paused
         case failed
         case awaitingHuman = "awaiting_human"
+        case waitingOnSubtasks  // parent waiting for child subtasks to complete
     }
 
     // MARK: - Memory Constants
@@ -205,7 +210,7 @@ final class AgentPipeline: @unchecked Sendable {
 
         phase = .intelligence
         observer?.pipelineDidChangePhase(.intelligence, taskID: taskID)
-        auditLedger?.record(.taskCreated(projectID: nil, source: "pipeline"), taskID: taskID, personalityID: activePersonality?.id, modelID: nil)
+        auditLedger?.record(.taskCreated(projectID: nil, source: parentTaskID != nil ? "subtask" : "pipeline"), taskID: taskID, personalityID: activePersonality?.id, modelID: nil, parentTaskID: parentTaskID)
         await investigate()
         guard !isPaused && phase != .failed && phase != .awaitingHuman else { return }
 
@@ -283,6 +288,13 @@ final class AgentPipeline: @unchecked Sendable {
             }
 
             postMessage(content: planContent, type: .plan)
+        }
+
+        // If decompose() created parallel subtasks, wait for them instead of executing steps
+        if didSpawnSubtasks {
+            phase = .waitingOnSubtasks
+            observer?.pipelineDidChangePhase(.waitingOnSubtasks, taskID: taskID)
+            return
         }
 
         phase = .implement
@@ -1747,6 +1759,114 @@ final class AgentPipeline: @unchecked Sendable {
             let projectName = task?.project?.name ?? "Unknown"
             Task { await service.sendAgentTaskCompleted(title: taskTitle, projectName: projectName) }
         }
+    }
+
+    // MARK: - Parallel Subtask Synthesis
+
+    /// Called when parent pipeline resumes after all subtasks complete.
+    func synthesizeSubtaskResults() async {
+        logger.info("Synthesizing subtask results for parent task \(self.taskID)")
+
+        let tid = taskID
+        let taskDescriptor = FetchDescriptor<ProjectTask>(predicate: #Predicate { $0.id == tid })
+        guard let parentTask = try? modelContext.fetch(taskDescriptor).first else {
+            logger.error("Parent task not found for synthesis: \(self.taskID)")
+            phase = .failed
+            return
+        }
+
+        let childIDs = parentTask.childTaskIDs
+        var childSummaries: [String] = []
+        var completedCount = 0
+        var failedCount = 0
+
+        for childID in childIDs {
+            let childDescriptor = FetchDescriptor<ProjectTask>(predicate: #Predicate { $0.id == childID })
+            guard let child = try? modelContext.fetch(childDescriptor).first else { continue }
+
+            if child.progress == .done || child.progress == .awaitingReview {
+                completedCount += 1
+                let msgDescriptor = FetchDescriptor<TaskMessage>(
+                    predicate: #Predicate { $0.taskID == childID && $0.messageTypeRaw == "summary" },
+                    sortBy: [SortDescriptor(\TaskMessage.createdAt, order: .reverse)]
+                )
+                if let summaryMsg = try? modelContext.fetch(msgDescriptor).first {
+                    childSummaries.append("### \(child.title)\n\(summaryMsg.content)")
+                } else {
+                    childSummaries.append("### \(child.title)\n(Completed — no summary available)")
+                }
+            } else {
+                failedCount += 1
+                childSummaries.append("### \(child.title)\n**FAILED** — this workstream did not complete successfully.")
+            }
+        }
+
+        let synthesisInput = childSummaries.joined(separator: "\n\n---\n\n")
+        let synthesisPrompt = """
+        You are synthesizing the results of \(childIDs.count) parallel subtasks into a coherent deliverable.
+        The parent task was: \(parentTask.title)
+
+        \(completedCount) subtask(s) completed successfully. \(failedCount) subtask(s) failed.
+
+        === SUBTASK RESULTS ===
+        \(synthesisInput)
+
+        Produce a unified summary that:
+        1. Integrates the findings from all completed subtasks
+        2. Notes any gaps from failed subtasks
+        3. Provides actionable next steps if applicable
+
+        Be concise but thorough.
+        """
+
+        var synthesisOutput = "Synthesis of \(completedCount) completed subtask(s):\n\n" + synthesisInput
+        if let executor = fallbackExecutor {
+            do {
+                let result = try await executor.execute(
+                    prompt: synthesisPrompt,
+                    stepType: .simple,
+                    label: "synthesis-\(tid.uuidString.prefix(8))"
+                )
+                if !result.output.isEmpty {
+                    synthesisOutput = result.output
+                }
+                let costCents = TokenCost.estimateCents(
+                    provider: result.provider, model: result.model,
+                    inputTokens: result.usage.inputTokens, outputTokens: result.usage.outputTokens
+                )
+                costGuard.recordCost(taskID: taskID, cents: costCents)
+                recordTokenUsage(provider: result.provider, usage: result.usage, label: "synthesis")
+            } catch {
+                logger.warning("Synthesis LLM call failed, using raw concatenation: \(error)")
+            }
+        }
+
+        let msg = TaskMessage(taskID: taskID, content: synthesisOutput, sender: .ai, messageType: .summary)
+        modelContext.insert(msg)
+        try? modelContext.save()
+
+        auditLedger?.record(
+            .synthesisCompleted(parentTaskID: taskID, childResults: completedCount, failedCount: failedCount),
+            taskID: taskID,
+            personalityID: activePersonality?.id,
+            modelID: nil,
+            parentTaskID: nil
+        )
+
+        if failedCount == childIDs.count {
+            phase = .failed
+            postMessage(content: "All \(failedCount) subtasks failed.", type: .error, timelineEvent: .error)
+            auditLedger?.record(
+                .taskFailed(reason: "All \(failedCount) parallel subtasks failed"),
+                taskID: taskID, personalityID: activePersonality?.id, modelID: nil
+            )
+        } else {
+            parentTask.progress = .awaitingReview
+            postMessage(content: "Synthesized results from \(completedCount)/\(childIDs.count) subtasks.", type: .status, timelineEvent: .phaseTransition)
+        }
+        try? modelContext.save()
+
+        NotificationCenter.default.post(name: .taskDidComplete, object: nil, userInfo: ["taskID": taskID])
     }
 
     // MARK: - Agent Role Lookup
