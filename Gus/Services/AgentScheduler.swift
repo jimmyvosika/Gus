@@ -69,6 +69,8 @@ final class AgentScheduler: @unchecked Sendable {
     private var sessionObserver: Any?
     private var queueRequestObserver: Any?
     private var resumePipelineObserver: Any?
+    private var taskCompletionObserver: Any?
+    private var emailSyncObserver: Any?
 
     // MARK: - Init
 
@@ -126,6 +128,25 @@ final class AgentScheduler: @unchecked Sendable {
             self?.resumeOrStartPipeline(for: taskID)
         }
 
+        // Observe task completions for waiting-on-task unblock
+        taskCompletionObserver = NotificationCenter.default.addObserver(
+            forName: .taskDidComplete,
+            object: nil,
+            queue: .main
+        ) { [weak self] notification in
+            guard let taskID = notification.userInfo?["taskID"] as? UUID else { return }
+            self?.checkTaskCompletionUnblocks(completedTaskID: taskID)
+        }
+
+        // Observe email sync completions for waiting-on-human/external unblock
+        emailSyncObserver = NotificationCenter.default.addObserver(
+            forName: .emailSyncDidComplete,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            self?.checkEmailUnblocks()
+        }
+
         // Set up power scheduler for wake-from-sleep support
         powerScheduler.startObservingWake { [weak self] in
             self?.tick()
@@ -148,6 +169,12 @@ final class AgentScheduler: @unchecked Sendable {
             NotificationCenter.default.removeObserver(observer)
         }
         if let observer = resumePipelineObserver {
+            NotificationCenter.default.removeObserver(observer)
+        }
+        if let observer = taskCompletionObserver {
+            NotificationCenter.default.removeObserver(observer)
+        }
+        if let observer = emailSyncObserver {
             NotificationCenter.default.removeObserver(observer)
         }
     }
@@ -1503,6 +1530,141 @@ final class AgentScheduler: @unchecked Sendable {
             sessions.first(where: { $0.id == sessionID })?.projectID
         })
     }
+
+    // MARK: - Waiting State Unblock
+
+    /// Shared unblock logic: clears waiting state, sets unblockedAt, updates progress, emits audit event.
+    private func unblockTask(_ task: ProjectTask, reason: String) {
+        guard let state = task.waitingState else { return }
+        let waitedSeconds = task.waitingStateSince.map { Date().timeIntervalSince($0) } ?? 0
+        let previousDescription = state.displayDescription
+
+        task.waitingState = nil
+        // Do NOT clear waitingStateSince — the dashboard UI uses it to compute "Blocked for X days"
+        task.unblockedAt = Date()
+        task.progress = .inProgress
+
+        auditLedger?.record(
+            .taskUnblocked(previousState: previousDescription, waitedSeconds: waitedSeconds),
+            taskID: task.id,
+            personalityID: nil,
+            modelID: nil
+        )
+
+        logger.info("Task \(task.id) unblocked: \(reason) (waited \(Int(waitedSeconds))s)")
+        try? modelContext.save()
+        NotificationCenter.default.post(name: .taskDataDidChange, object: nil)
+    }
+
+    /// Fetch all tasks currently in a waiting state.
+    private func fetchWaitingTasks() -> [ProjectTask] {
+        let descriptor = FetchDescriptor<ProjectTask>(
+            predicate: #Predicate { !$0.waitingStateData.isEmpty }
+        )
+        return (try? modelContext.fetch(descriptor)) ?? []
+    }
+
+    /// Called when a task completes — unblocks any tasks waiting on it.
+    func checkTaskCompletionUnblocks(completedTaskID: UUID) {
+        let waitingTasks = fetchWaitingTasks()
+        for task in waitingTasks {
+            if case .waitingOnTask(let blockerID, _) = task.waitingState, blockerID == completedTaskID {
+                unblockTask(task, reason: "Blocking task completed")
+            }
+        }
+    }
+
+    /// Called after email sync — checks if any reply matches a waited-on email address or thread.
+    func checkEmailUnblocks() {
+        let waitingTasks = fetchWaitingTasks().filter { task in
+            guard let state = task.waitingState else { return false }
+            return state.emailAddress != nil || state.emailThreadID != nil
+        }
+
+        guard !waitingTasks.isEmpty else { return }
+
+        for task in waitingTasks {
+            guard let state = task.waitingState,
+                  let since = task.waitingStateSince else { continue }
+
+            // Check thread match first (most precise)
+            if let threadID = state.emailThreadID {
+                let tid = threadID
+                let threadPredicate = #Predicate<EmailMessage> {
+                    $0.threadID == tid
+                }
+                var threadDescriptor = FetchDescriptor<EmailMessage>(predicate: threadPredicate)
+                threadDescriptor.fetchLimit = 5
+                if let emails = try? modelContext.fetch(threadDescriptor),
+                   emails.contains(where: { $0.receivedAt >= since }) {
+                    unblockTask(task, reason: "Email reply in thread \(threadID)")
+                    continue
+                }
+            }
+
+            // Check email address match
+            if let address = state.emailAddress {
+                let addrLower = address.lowercased()
+                let addrPredicate = #Predicate<EmailMessage> {
+                    $0.fromAddress == addrLower
+                }
+                var addrDescriptor = FetchDescriptor<EmailMessage>(predicate: addrPredicate)
+                addrDescriptor.fetchLimit = 5
+                if let emails = try? modelContext.fetch(addrDescriptor),
+                   emails.contains(where: { $0.receivedAt >= since }) {
+                    unblockTask(task, reason: "Email reply from \(address)")
+                    continue
+                }
+            }
+        }
+    }
+
+    /// Called on DMS 30-min timer — unblocks schedule-based waits and orphaned task dependencies.
+    func checkScheduleUnblocks() {
+        let waitingTasks = fetchWaitingTasks()
+        let now = Date()
+
+        for task in waitingTasks {
+            guard let state = task.waitingState else { continue }
+
+            switch state {
+            case .waitingOnSchedule(let date, _):
+                if date <= now {
+                    unblockTask(task, reason: "Schedule date reached")
+                }
+
+            case .waitingOnTask(let blockerID, _):
+                // Check for orphaned dependency — blocking task no longer exists
+                let blockerDescriptor = FetchDescriptor<ProjectTask>(
+                    predicate: #Predicate { $0.id == blockerID }
+                )
+                let blockerExists = ((try? modelContext.fetch(blockerDescriptor))?.first) != nil
+                if !blockerExists {
+                    unblockTask(task, reason: "Blocking task deleted")
+                }
+
+            default:
+                break
+            }
+        }
+    }
+
+    /// All tasks currently in a waiting state, sorted by longest-waiting first.
+    func waitingTasks() -> [ProjectTask] {
+        let tasks = fetchWaitingTasks()
+        return tasks.sorted { ($0.waitingStateSince ?? .distantFuture) < ($1.waitingStateSince ?? .distantFuture) }
+    }
+
+    /// Tasks unblocked since the given date (for "Unblocked Today" display).
+    func recentlyUnblockedTasks(since: Date) -> [ProjectTask] {
+        let sinceDate = since
+        let descriptor = FetchDescriptor<ProjectTask>(
+            predicate: #Predicate { $0.unblockedAt != nil },
+            sortBy: [SortDescriptor(\.unblockedAt, order: .reverse)]
+        )
+        let tasks = (try? modelContext.fetch(descriptor)) ?? []
+        return tasks.filter { ($0.unblockedAt ?? .distantPast) >= sinceDate }
+    }
 }
 
 // MARK: - Notification Name
@@ -1517,4 +1679,6 @@ extension Notification.Name {
     static let resumeAgentPipelineRequested = Notification.Name("ResumeAgentPipelineRequested")
     /// Posted by PolicyEngine when a trust pattern graduates to auto-approved. userInfo: ["signature": String]
     static let trustPatternDidGraduate = Notification.Name("TrustPatternDidGraduate")
+    /// Posted when a ProjectTask transitions to .completed. userInfo: ["taskID": UUID]
+    static let taskDidComplete = Notification.Name("TaskDidComplete")
 }
