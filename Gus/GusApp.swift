@@ -228,10 +228,12 @@ struct GusApp: App {
         council.auditLedger = auditLedger
 
         // Dead man's switch check every 30 minutes
-        self.dmsTimer = Timer.scheduledTimer(withTimeInterval: 1800, repeats: true) { [weak dms, weak budgetService, weak auditLedger] _ in
+        let scheduler = vm.agentScheduler
+        self.dmsTimer = Timer.scheduledTimer(withTimeInterval: 1800, repeats: true) { [weak dms, weak budgetService, weak auditLedger, weak scheduler] _ in
             dms?.checkAndTrip()
             budgetService?.resetIfNewMonth()
             auditLedger?.archiveIfNeeded()
+            scheduler?.checkScheduleUnblocks()
         }
 
         // Start the local API server for agent integration

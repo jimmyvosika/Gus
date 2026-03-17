@@ -162,6 +162,7 @@ final class DashboardViewModel {
         task.progress = .done
         do { try modelContext.save() } catch { logger.error("Save failed: \(error)") }
         NotificationCenter.default.post(name: .taskDataDidChange, object: nil)
+        NotificationCenter.default.post(name: .taskDidComplete, object: nil, userInfo: ["taskID": task.id])
         refresh()
     }
 
@@ -173,6 +174,7 @@ final class DashboardViewModel {
         if let tasks = try? modelContext.fetch(descriptor) {
             for task in tasks {
                 task.progress = .done
+                NotificationCenter.default.post(name: .taskDidComplete, object: nil, userInfo: ["taskID": task.id])
             }
         }
         do { try modelContext.save() } catch { logger.error("Save failed: \(error)") }

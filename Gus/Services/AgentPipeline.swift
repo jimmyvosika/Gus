@@ -1530,6 +1530,11 @@ final class AgentPipeline: @unchecked Sendable {
         task?.progressRaw = TaskProgress.awaitingReview.rawValue
         try? modelContext.save()
 
+        // Notify scheduler for waiting-on-task unblock (awaitingReview counts as pipeline-complete)
+        if let taskID = task?.id {
+            NotificationCenter.default.post(name: .taskDidComplete, object: nil, userInfo: ["taskID": taskID])
+        }
+
         // 7. Send notification via questionRouter
         let notifyContent = "Task '\(taskTitle)' is ready for review"
         let notifyMsg = TaskMessage(taskID: taskID, content: notifyContent, sender: .ai, messageType: .status)
