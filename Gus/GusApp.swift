@@ -66,7 +66,8 @@ struct GusApp: App {
         BudgetAlertRecord.self,
         EmergencyContact.self,
         PersonalityBudget.self,
-        AuditEvent.self
+        AuditEvent.self,
+        AgentRole.self
     ])
 
     // MARK: - Migration from ShyftBlox
