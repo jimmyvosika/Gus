@@ -16,6 +16,8 @@ final class AgentPipeline: @unchecked Sendable {
     var whatsAppService: WhatsAppService?
     /// Blast radius guard for pre-execution safety scoring
     var blastRadiusGuard: BlastRadiusGuard?
+    /// Token budget monitor for estimate-based budget tracking
+    var tokenBudgetMonitor: TokenBudgetMonitor?
     /// Credential vault — allows pipeline steps to retrieve stored credentials for automation tasks.
     var credentialVault: CredentialVault?
     /// Smart model router — classifies steps and assigns best provider/model.
@@ -730,6 +732,18 @@ final class AgentPipeline: @unchecked Sendable {
                 return
             }
 
+            // a2. Check token budget
+            if let monitor = tokenBudgetMonitor {
+                let taskDesc = FetchDescriptor<ProjectTask>(predicate: #Predicate { $0.id == taskID })
+                let task = try? modelContext.fetch(taskDesc).first
+                let estimatedTokens = task?.estimatedTotalTokens ?? 0
+                if monitor.shouldPause(for: taskID, estimatedTokens: estimatedTokens) {
+                    isPaused = true
+                    postMessage(content: "Token budget exceeded — pipeline paused. Estimated: \(estimatedTokens), actual: \(monitor.actualTokens(for: taskID))", type: .status)
+                    return
+                }
+            }
+
             // b. Check daily cost budget
             if costGuard.isDailyOverBudget() {
                 isPaused = true
@@ -1058,6 +1072,14 @@ final class AgentPipeline: @unchecked Sendable {
                     costGuard.recordCost(taskID: taskID, cents: costCents)
                     recordTokenUsage(provider: currentProvider, usage: callResult.usage, label: "step-\(step.stepNumber)")
 
+                    // Check token budget warning
+                    if let monitor = tokenBudgetMonitor,
+                       let budgetTask = try? modelContext.fetch(FetchDescriptor<ProjectTask>(predicate: #Predicate { $0.id == taskID })).first {
+                        if let alert = monitor.shouldWarn(for: taskID, estimatedTokens: budgetTask.estimatedTotalTokens, taskTitle: budgetTask.title) {
+                            postMessage(content: "Token budget warning: \(Int(alert.utilizationPercent))% of estimate used (\(alert.actualTokens)/\(alert.estimatedTokens) tokens)", type: .status)
+                        }
+                    }
+
                     observer?.pipelineDidReceiveAPIResponse(provider: currentProvider, model: effectiveModel, responseTokens: callResult.usage.outputTokens, costCents: Double(costCents), durationMs: 0, truncatedOutput: String(callResult.output.prefix(500)), taskID: taskID)
 
                     // Dev-level message with API call details
@@ -1222,6 +1244,14 @@ final class AgentPipeline: @unchecked Sendable {
                                 circuitBreaker.recordSuccess()
                                 costGuard.recordCost(taskID: taskID, cents: costCents)
                                 recordTokenUsage(provider: currentProvider, usage: result.usage, label: "step-\(step.stepNumber)")
+
+                                // Check token budget warning
+                                if let monitor = tokenBudgetMonitor,
+                                   let budgetTask = try? modelContext.fetch(FetchDescriptor<ProjectTask>(predicate: #Predicate { $0.id == taskID })).first {
+                                    if let alert = monitor.shouldWarn(for: taskID, estimatedTokens: budgetTask.estimatedTotalTokens, taskTitle: budgetTask.title) {
+                                        postMessage(content: "Token budget warning: \(Int(alert.utilizationPercent))% of estimate used (\(alert.actualTokens)/\(alert.estimatedTokens) tokens)", type: .status)
+                                    }
+                                }
 
                                 observer?.pipelineDidReceiveAPIResponse(provider: currentProvider, model: effectiveModel, responseTokens: result.usage.outputTokens, costCents: Double(costCents), durationMs: stepCallDurationMs, truncatedOutput: String(result.output.prefix(500)), taskID: taskID)
 
@@ -2079,6 +2109,7 @@ final class AgentPipeline: @unchecked Sendable {
             contextLabel: "\(label)-\(taskID.uuidString.prefix(8))"
         )
         modelContext.insert(record)
+        record.taskID = taskID
         try? modelContext.save()
     }
 
