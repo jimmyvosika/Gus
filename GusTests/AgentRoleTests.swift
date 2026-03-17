@@ -1,5 +1,6 @@
 import Testing
 import Foundation
+import SwiftData
 @testable import Gus
 
 struct AgentRoleTests {
@@ -106,5 +107,82 @@ struct AgentRoleTests {
         #expect(role.priorities == [])
         #expect(role.negativeConstraints == [])
         #expect(role.pipelinePhases == [])
+    }
+
+    // MARK: - Seeder
+
+    @Test func seederDefinesTenRoles() {
+        let definitions = AgentRoleSeeder.seedDefinitions
+        #expect(definitions.count == 10)
+    }
+
+    @Test func seederSlugsMatchSpec() {
+        let slugs = AgentRoleSeeder.seedDefinitions.map(\.slug)
+        let expected = [
+            "code-surgeon", "skeptical-reviewer", "deep-researcher",
+            "task-decomposer", "systems-architect", "security-auditor",
+            "documentation-writer", "stakeholder-translator",
+            "test-strategist", "cost-optimizer"
+        ]
+        #expect(Set(slugs) == Set(expected))
+    }
+
+    @Test func seederAllRolesHaveNonEmptyPrompts() {
+        for def in AgentRoleSeeder.seedDefinitions {
+            #expect(!def.systemPrompt.isEmpty, "Missing system prompt for \(def.slug)")
+            #expect(!def.summary.isEmpty, "Missing summary for \(def.slug)")
+            #expect(!def.name.isEmpty, "Missing name for \(def.slug)")
+            #expect(!def.thinkingStyle.isEmpty, "Missing thinking style for \(def.slug)")
+        }
+    }
+
+    @Test func seederAllRolesHavePipelinePhases() {
+        for def in AgentRoleSeeder.seedDefinitions {
+            #expect(!def.pipelinePhases.isEmpty, "Missing pipeline phases for \(def.slug)")
+        }
+    }
+
+    @Test func seederRoleCategoriesAreValid() {
+        for def in AgentRoleSeeder.seedDefinitions {
+            #expect(RoleCategory(rawValue: def.category) != nil, "Invalid category for \(def.slug): \(def.category)")
+        }
+    }
+
+    @Test func seederTemperaturesInRange() {
+        for def in AgentRoleSeeder.seedDefinitions {
+            #expect(def.temperature >= 0.0 && def.temperature <= 2.0, "Temperature out of range for \(def.slug)")
+        }
+    }
+
+    @Test func seederPromptHashesAreComputed() {
+        for def in AgentRoleSeeder.seedDefinitions {
+            let expectedHash = AgentRole.computePromptHash(for: def.systemPrompt)
+            #expect(def.promptHash == expectedHash, "Prompt hash mismatch for \(def.slug)")
+        }
+    }
+
+    @Test func seederInsertsRolesOnEmptyContext() throws {
+        let config = ModelConfiguration(isStoredInMemoryOnly: true)
+        let container = try ModelContainer(for: AgentRole.self, configurations: config)
+        let context = ModelContext(container)
+
+        AgentRoleSeeder.seedIfNeeded(context: context)
+
+        let descriptor = FetchDescriptor<AgentRole>()
+        let count = try context.fetchCount(descriptor)
+        #expect(count == 10)
+    }
+
+    @Test func seederIsIdempotent() throws {
+        let config = ModelConfiguration(isStoredInMemoryOnly: true)
+        let container = try ModelContainer(for: AgentRole.self, configurations: config)
+        let context = ModelContext(container)
+
+        AgentRoleSeeder.seedIfNeeded(context: context)
+        AgentRoleSeeder.seedIfNeeded(context: context) // second call
+
+        let descriptor = FetchDescriptor<AgentRole>()
+        let count = try context.fetchCount(descriptor)
+        #expect(count == 10) // still 10, not 20
     }
 }

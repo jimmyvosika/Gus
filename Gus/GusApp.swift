@@ -135,6 +135,7 @@ struct GusApp: App {
         // Uses its own ModelContext (not container.mainContext which requires main actor).
         let vmContext = ModelContext(container)
         SeedDataService.seedIfNeeded(context: vmContext)
+        AgentRoleSeeder.seedIfNeeded(context: vmContext)
         let vm = MenuBarViewModel(modelContext: vmContext, workbenchManager: wb, workGraphService: wg)
         _menuBarViewModel = State(initialValue: vm)
 
