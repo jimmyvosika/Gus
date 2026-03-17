@@ -136,13 +136,13 @@ actor RoleCalibrationEngine {
         for model in models {
             let judges = await judgePanel.selectJudges(excludingModelID: model)
 
-            for role in roles {
-                let relevantPrompts = prompts.filter { prompt in
+            // Iterate prompt → role so activity log shows variety (different roles each row)
+            // rather than exhausting all prompts for one role before moving on.
+            for prompt in prompts {
+                for role in roles {
                     let targets = prompt.targetRoleSlugs
-                    return targets.isEmpty || targets.contains(role.slug)
-                }
+                    guard targets.isEmpty || targets.contains(role.slug) else { continue }
 
-                for prompt in relevantPrompts {
                     for runNumber in 1...max(1, runsPerPair) {
                         pairIndex += 1
 
