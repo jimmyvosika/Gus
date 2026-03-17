@@ -28,6 +28,7 @@ final class AgentScheduler: @unchecked Sendable {
     var blastRadiusGuard: BlastRadiusGuard?
     var tokenBudgetMonitor: TokenBudgetMonitor?
     var budgetEnforcementService: BudgetEnforcementService?
+    var auditLedger: AuditLedgerService?
     private(set) var powerScheduler = PowerScheduler()
     private(set) var activePipelines: [UUID: AgentPipeline] = [:]
     private let logger = Logger(subsystem: "com.gus", category: "AgentScheduler")
@@ -1330,6 +1331,7 @@ final class AgentScheduler: @unchecked Sendable {
         pipeline.blastRadiusGuard = blastRadiusGuard
         pipeline.tokenBudgetMonitor = tokenBudgetMonitor
         pipeline.budgetEnforcementService = budgetEnforcementService
+        pipeline.auditLedger = auditLedger
 
         // Assign personality from most recent council decision for this task
         if let council = councilOrchestrator, let registry = personalityRegistry {
@@ -1378,6 +1380,7 @@ final class AgentScheduler: @unchecked Sendable {
         pipeline.blastRadiusGuard = blastRadiusGuard
         pipeline.tokenBudgetMonitor = tokenBudgetMonitor
         pipeline.budgetEnforcementService = budgetEnforcementService
+        pipeline.auditLedger = auditLedger
         activePipelines[taskID] = pipeline
 
         Task {
