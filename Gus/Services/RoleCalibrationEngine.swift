@@ -15,6 +15,11 @@ actor RoleCalibrationEngine {
     private let auditLedger: AuditLedgerService?
     private let logger = Logger(subsystem: "com.gus", category: "RoleCalibrationEngine")
 
+    /// When set, Claude is used as the judge instead of local models.
+    private(set) var claudeAPIKey: String?
+
+    func setClaudeAPIKey(_ key: String?) { claudeAPIKey = key }
+
     private(set) var isRunning: Bool = false
     private(set) var lastCalibrationCompletedAt: Date? = nil
 
@@ -242,19 +247,33 @@ actor RoleCalibrationEngine {
 
         let judgeInput = "RESPONSE TO EVALUATE:\n\(String(response.responseText.prefix(3000)))"
 
-        let result = try await ollamaService.generate(
-            model: judgeModel,
-            prompt: judgeInput,
-            system: rubricPrompt,
-            temperature: 0.0   // always deterministic for judges
-        )
+        // Use Claude API as judge when key is available — avoids self-judging bias from local models
+        let rawJudgeOutput: String
+        let effectiveJudgeModelID: String
+        if let apiKey = claudeAPIKey, !apiKey.isEmpty {
+            rawJudgeOutput = try await callClaudeJudge(
+                system: rubricPrompt,
+                userMessage: judgeInput,
+                apiKey: apiKey
+            )
+            effectiveJudgeModelID = "claude-haiku-4-5-20251001"
+        } else {
+            let result = try await ollamaService.generate(
+                model: judgeModel,
+                prompt: judgeInput,
+                system: rubricPrompt,
+                temperature: 0.0
+            )
+            rawJudgeOutput = result.response
+            effectiveJudgeModelID = judgeModel
+        }
 
         let evaluation = CalibrationEvaluation()
         evaluation.responseID = response.id
-        evaluation.judgeModelID = judgeModel
-        evaluation.judgeRawOutput = String(result.response.prefix(2000))
+        evaluation.judgeModelID = effectiveJudgeModelID
+        evaluation.judgeRawOutput = String(rawJudgeOutput.prefix(2000))
 
-        if let parsed = JudgePanel.parseRubricScores(result.response) {
+        if let parsed = JudgePanel.parseRubricScores(rawJudgeOutput) {
             evaluation.adherence = parsed.adherence
             evaluation.priorityAlignment = parsed.priorityAlignment
             evaluation.factualAccuracy = parsed.factualAccuracy
@@ -280,6 +299,40 @@ actor RoleCalibrationEngine {
 
         modelContext.insert(evaluation)
         return evaluation.compositeScore
+    }
+
+    // MARK: - Claude Judge
+
+    private func callClaudeJudge(system: String, userMessage: String, apiKey: String) async throws -> String {
+        let url = URL(string: "https://api.anthropic.com/v1/messages")!
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue(apiKey, forHTTPHeaderField: "x-api-key")
+        request.setValue("2023-06-01", forHTTPHeaderField: "anthropic-version")
+        request.timeoutInterval = 60
+
+        let payload: [String: Any] = [
+            "model": "claude-haiku-4-5-20251001",
+            "max_tokens": 512,
+            "temperature": 0,
+            "system": system,
+            "messages": [["role": "user", "content": userMessage]]
+        ]
+        request.httpBody = try JSONSerialization.data(withJSONObject: payload)
+
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
+            let body = String(data: data, encoding: .utf8) ?? "unknown"
+            throw CalibrationError.judgeFailed("Claude API \((response as? HTTPURLResponse)?.statusCode ?? 0): \(body)")
+        }
+
+        guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let content = json["content"] as? [[String: Any]],
+              let text = content.first?["text"] as? String else {
+            throw CalibrationError.judgeFailed("Could not parse Claude response")
+        }
+        return text
     }
 
     // MARK: - Constraint Validators
@@ -529,6 +582,7 @@ enum CalibrationError: Error, Sendable {
     case alreadyRunning
     case noModelsAvailable
     case noRolesFound
+    case judgeFailed(String)
 }
 
 // MARK: - Statistical Helpers

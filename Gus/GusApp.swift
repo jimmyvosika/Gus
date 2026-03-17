@@ -259,6 +259,10 @@ struct GusApp: App {
             auditLedger: auditLedger
         )
         Task { try? await testBattery.seedIfNeeded() }
+        // Wire Claude API key for judge calls — avoids self-judging bias from local models
+        let keyLookupContext = ModelContext(container)
+        let claudeKey = SecretsStore.resolve(key: "claude-api-key", projectID: nil, context: keyLookupContext)
+        Task { await roleCalEngine.setClaudeAPIKey(claudeKey) }
         self.roleCalibrationEngine = roleCalEngine
         vm.agentScheduler.roleCalibrationEngine = roleCalEngine
 
