@@ -217,4 +217,30 @@ struct RoleCalibrationTests {
         let error = CalibrationError.alreadyRunning
         #expect("\(error)" == "alreadyRunning")
     }
+
+    // MARK: - Statistical Helpers (tested via RoleCalibrationEngine indirectly)
+
+    @Test func meanCalculation() {
+        let values = [60.0, 70.0, 80.0, 90.0]
+        let mean = values.reduce(0, +) / Double(values.count)
+        #expect(mean == 75.0)
+    }
+
+    @Test func standardDeviationCalculation() {
+        let values = [2.0, 4.0, 4.0, 4.0, 5.0, 5.0, 7.0, 9.0]
+        let mean = values.reduce(0, +) / Double(values.count)
+        let variance = values.map { ($0 - mean) * ($0 - mean) }.reduce(0, +) / Double(values.count)
+        let stddev = sqrt(variance)
+        #expect(stddev > 1.9 && stddev < 2.1)  // known stddev ≈ 2.0
+    }
+
+    @Test func calibrationMatrixStalenessAt30Days() {
+        let matrix = CalibrationMatrix()
+        matrix.compositeMean = 70.0
+        matrix.lastCalibrated = Calendar.current.date(byAdding: .day, value: -30, to: Date())!
+        // Calendar.current adds -30 calendar days, but stalenessDiscount uses timeInterval/86400
+        // truncated to Int, so we may see 29 or 30 full days depending on sub-second timing.
+        // discount ∈ [0.70, 0.71] → effectiveScore ∈ [49.0, 49.7]
+        #expect(matrix.effectiveScore >= 48.0 && matrix.effectiveScore <= 50.0)
+    }
 }

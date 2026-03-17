@@ -384,8 +384,106 @@ actor RoleCalibrationEngine {
         return digest.map { String(format: "%02x", $0) }.joined()
     }
 
-    // MARK: - Matrix Rebuild (forward declaration — implemented in Task 6)
-    func rebuildCalibrationMatrix(run: CalibrationRun) throws { /* Task 6 */ }
+    // MARK: - Matrix Rebuild
+
+    func rebuildCalibrationMatrix(run: CalibrationRun) throws {
+        // 1. Fetch all responses for this run
+        // NOTE: SwiftData #Predicate cannot capture a local UUID variable for equality comparison
+        // against a stored UUID property, so we fetch all responses and filter in-memory.
+        // Response count per run is bounded (roles × models × prompts × runsPerPair), so this
+        // is acceptable.
+        let runID = run.id
+        let responseDescriptor = FetchDescriptor<CalibrationResponse>()
+        let allResponses = (try? modelContext.fetch(responseDescriptor)) ?? []
+        let responses = allResponses.filter { $0.runID == runID }
+        guard !responses.isEmpty else {
+            logger.warning("No responses found for run \(run.id) — skipping matrix rebuild")
+            return
+        }
+
+        // 2. Group by (roleSlug | modelID | scope)
+        let grouped = Dictionary(grouping: responses) { r -> String in
+            "\(r.roleSlug)|\(r.modelID)|\(r.projectScope ?? "global")"
+        }
+
+        var entriesUpdated = 0
+
+        for (key, groupResponses) in grouped {
+            let parts = key.split(separator: "|", maxSplits: 2).map(String.init)
+            guard parts.count == 3 else { continue }
+            let roleSlug = parts[0]
+            let modelID = parts[1]
+            let scope: String? = parts[2] == "global" ? nil : parts[2]
+
+            // 3. Fetch valid evaluations for this group
+            // NOTE: SwiftData #Predicate cannot filter on a [UUID] array directly (no IN operator),
+            // so we do a full table scan and filter in-memory. CalibrationEvaluation rows per run
+            // are bounded (roles × models × prompts × judges ≈ 20×8×35×3 ≈ 16 800 max), so this
+            // is acceptable; revisit with a custom SQLite query if calibration scales further.
+            let responseIDs = groupResponses.map { $0.id }
+            let evalDescriptor = FetchDescriptor<CalibrationEvaluation>()
+            let allEvals = (try? modelContext.fetch(evalDescriptor)) ?? []
+            let evaluations = allEvals.filter { e in
+                responseIDs.contains(e.responseID) && e.judgeParseSuccess && e.compositeScore >= 0
+            }
+
+            guard !evaluations.isEmpty else { continue }
+
+            // 4. Aggregate
+            let composites = evaluations.map { $0.compositeScore }
+            let mean = composites.mean()
+            let stddev = composites.standardDeviation()
+            let ci = composites.bootstrapCI(confidence: 0.95)
+
+            // 5. Constraint pass rate from rule-based validators
+            let allConstraintResults = groupResponses.flatMap { $0.constraintValidations }
+            let constraintPassRate: Double?
+            if !allConstraintResults.isEmpty {
+                let passed = allConstraintResults.filter { $0.passed }.count
+                constraintPassRate = Double(passed) / Double(allConstraintResults.count) * 100.0
+            } else {
+                constraintPassRate = nil
+            }
+
+            // 6. Delete old matrix entry for this slug+model+scope
+            let existingDescriptor = FetchDescriptor<CalibrationMatrix>()
+            let existing = (try? modelContext.fetch(existingDescriptor)) ?? []
+            existing.filter { e in
+                e.roleSlug == roleSlug && e.modelID == modelID && e.projectScope == scope
+            }.forEach { modelContext.delete($0) }
+
+            // 7. Insert new
+            let entry = CalibrationMatrix()
+            entry.roleSlug = roleSlug
+            entry.roleVersion = groupResponses.first?.roleVersion ?? ""
+            entry.modelID = modelID
+            entry.projectScope = scope
+            entry.compositeMean = mean
+            entry.compositeStddev = stddev
+            entry.compositeCILower = ci.lower
+            entry.compositeCIUpper = ci.upper
+            entry.adherenceMean = evaluations.map { $0.adherence }.mean()
+            entry.priorityMean = evaluations.map { $0.priorityAlignment }.mean()
+            entry.accuracyMean = evaluations.map { $0.factualAccuracy }.mean()
+            entry.toneMean = evaluations.map { $0.tone }.mean()
+            entry.complianceMean = evaluations.map { $0.formatCompliance }.mean()
+            entry.avgResponseTimeMs = Int(groupResponses.map { Double($0.responseTimeMs) }.mean())
+            entry.avgResponseTokens = Int(groupResponses.map { Double($0.responseTokens) }.mean())
+            entry.runCount = groupResponses.count
+            entry.promptCount = Set(groupResponses.map { $0.testPromptID }).count
+            entry.lastCalibrated = Date()
+            entry.constraintPassRate = constraintPassRate
+            entry.constraintTestsRun = allConstraintResults.count
+
+            modelContext.insert(entry)
+            entriesUpdated += 1
+        }
+
+        try modelContext.save()
+        auditLedger?.record(.matrixRebuilt(entriesUpdated: entriesUpdated),
+                            taskID: nil, personalityID: nil, modelID: nil)
+        logger.info("Matrix rebuilt: \(entriesUpdated) entries updated")
+    }
 }
 
 // MARK: - Error
@@ -394,4 +492,35 @@ enum CalibrationError: Error, Sendable {
     case alreadyRunning
     case noModelsAvailable
     case noRolesFound
+}
+
+// MARK: - Statistical Helpers
+
+private extension Array where Element == Double {
+    func mean() -> Double {
+        guard !isEmpty else { return 0.0 }
+        return reduce(0, +) / Double(count)
+    }
+
+    func standardDeviation() -> Double {
+        guard count > 1 else { return 0.0 }
+        let m = mean()
+        let variance = map { ($0 - m) * ($0 - m) }.reduce(0, +) / Double(count)
+        return sqrt(variance)
+    }
+
+    func bootstrapCI(confidence: Double, iterations: Int = 500) -> (lower: Double, upper: Double) {
+        guard count > 1 else { return (lower: first ?? 0, upper: first ?? 0) }
+        let alpha = 1.0 - confidence
+        var bootstrapMeans: [Double] = []
+        bootstrapMeans.reserveCapacity(iterations)
+        for _ in 0..<iterations {
+            let sample = (0..<count).map { _ in self.randomElement()! }
+            bootstrapMeans.append(sample.reduce(0, +) / Double(sample.count))
+        }
+        bootstrapMeans.sort()
+        let lowerIdx = Int((Double(iterations) * alpha / 2).rounded())
+        let upperIdx = Swift.min(Int((Double(iterations) * (1.0 - alpha / 2)).rounded()), iterations - 1)
+        return (bootstrapMeans[lowerIdx], bootstrapMeans[upperIdx])
+    }
 }
