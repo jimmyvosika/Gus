@@ -68,7 +68,12 @@ struct GusApp: App {
         EmergencyContact.self,
         PersonalityBudget.self,
         AuditEvent.self,
-        AgentRole.self
+        AgentRole.self,
+        CalibrationRun.self,
+        CalibrationResponse.self,
+        CalibrationEvaluation.self,
+        CalibrationTestPrompt.self,
+        CalibrationMatrix.self
     ])
 
     // MARK: - Migration from ShyftBlox
