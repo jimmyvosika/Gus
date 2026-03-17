@@ -46,6 +46,8 @@ final class AgentPipeline: @unchecked Sendable {
     var calibrationEngine: PersonalityCalibrationEngine?
     /// Project context index — provides targeted code retrieval for step context enrichment.
     var contextIndex: ProjectContextIndex?
+    /// MCP tool provider — enables agent steps to discover and invoke MCP tools.
+    var toolProvider: MCPToolProvider?
     /// Optional SwiftData context for querying AgentRole models.
     var roleModelContext: ModelContext?
 
@@ -925,6 +927,29 @@ final class AgentPipeline: @unchecked Sendable {
                 }
             }
             enrichedPromptBase += "=== YOUR STEP INSTRUCTION ===\n\(step.instruction)\n\n"
+
+            // MCP tool definitions
+            if let toolProvider, !toolProvider.catalog.isEmpty {
+                if let toolsJSON = toolProvider.catalogAsOpenAIJSON() {
+                    enrichedPromptBase += """
+                    === AVAILABLE TOOLS ===
+                    You have access to the following MCP tools. To use a tool, include a "tool_calls" array in your JSON response:
+                    {
+                      "tool_calls": [{"name": "tool_name", "arguments": {"key": "value"}}],
+                      "files": [...],
+                      "commands": [...],
+                      "summary": "...",
+                      "confidence": 0.85
+                    }
+
+                    Available tools:
+                    \(toolsJSON)
+
+
+                    """
+                }
+            }
+
             if !projectFolder.isEmpty {
                 enrichedPromptBase += """
                 === OUTPUT FORMAT ===
@@ -1062,9 +1087,72 @@ final class AgentPipeline: @unchecked Sendable {
                     let currentProvider = callResult.provider
                     let effectiveModel = callResult.model
 
+                    // Tool-use loop: if the output contains tool_calls, execute them and loop
+                    var finalOutput = callResult.output
+                    if let toolProvider, !toolProvider.catalog.isEmpty {
+                        var toolRound = 0
+                        let modelID = "\(currentProvider):\(effectiveModel)"
+
+                        while toolRound < MCPToolProvider.maxToolRounds {
+                            let toolCalls = MCPToolProvider.parseToolCalls(from: finalOutput, availableTools: toolProvider.catalog)
+                            guard !toolCalls.isEmpty else { break }
+
+                            toolRound += 1
+                            var toolResults: [(name: String, result: MCPToolResult)] = []
+
+                            for call in toolCalls {
+                                // Validate
+                                if let error = MCPToolProvider.validateToolCall(name: call.name, argumentsJSON: call.argumentsJSON, availableTools: toolProvider.catalog) {
+                                    logger.warning("Invalid tool call: \(error)")
+                                    auditLedger?.recordStep(.toolCallFailed(stepID: step.id, toolName: call.name, serverKey: call.serverKey, modelID: modelID, error: error), taskID: taskID, personalityID: effectivePersonality?.id ?? "unknown", modelID: modelID)
+                                    toolResults.append((call.name, MCPToolResult(content: error, isError: true)))
+                                    continue
+                                }
+
+                                // Execute with recovery
+                                let start = Date()
+                                let toolResult = await toolProvider.executeWithRecovery(call: call)
+                                let durationMs = Int(Date().timeIntervalSince(start) * 1000)
+
+                                if toolResult.isError {
+                                    auditLedger?.recordStep(.toolCallFailed(stepID: step.id, toolName: call.name, serverKey: call.serverKey, modelID: modelID, error: toolResult.content), taskID: taskID, personalityID: effectivePersonality?.id ?? "unknown", modelID: modelID)
+                                } else {
+                                    auditLedger?.recordStep(.toolCallExecuted(stepID: step.id, toolName: call.name, serverKey: call.serverKey, modelID: modelID, durationMs: durationMs), taskID: taskID, personalityID: effectivePersonality?.id ?? "unknown", modelID: modelID)
+                                }
+
+                                toolResults.append((call.name, toolResult))
+                            }
+
+                            // Build tool results context and send back to LLM
+                            var toolContext = "\n=== TOOL RESULTS (round \(toolRound)) ===\n"
+                            for (name, result) in toolResults {
+                                toolContext += "Tool: \(name)\n"
+                                toolContext += "Status: \(result.isError ? "ERROR" : "SUCCESS")\n"
+                                toolContext += "Output: \(String(result.content.prefix(5000)))\n\n"
+                            }
+                            toolContext += "Continue with your task based on these tool results. Return your final response as JSON.\n"
+
+                            let truncatedPrevious = String(finalOutput.prefix(3000))
+                            let followUpPrompt = enrichedPromptBase + "\n\n=== PREVIOUS RESPONSE (round \(toolRound)) ===\n\(truncatedPrevious)\n\n\(toolContext)"
+
+                            // Re-call LLM with tool results
+                            if let followUpResult = try? await executor.execute(
+                                prompt: followUpPrompt,
+                                stepType: classifiedType,
+                                preferred: preferred,
+                                label: "step-\(step.stepNumber)-tool-round-\(toolRound)",
+                                forceCloud: stepNeedsCloud
+                            ) {
+                                finalOutput = followUpResult.output
+                            } else {
+                                break
+                            }
+                        }
+                    }
+
                     // Check for waiting state suggestion in LLM output
                     let waitingDetector = WaitingStateDetector()
-                    if let detection = waitingDetector.detect(in: callResult.output) {
+                    if let detection = waitingDetector.detect(in: finalOutput) {
                         if let suggested = waitingDetector.buildWaitingState(from: detection) {
                             // Post suggestion as a question in task chat
                             let suggestionMsg = "I think this task is blocked — \(suggested.displayDescription). Should I mark it as waiting?"
@@ -1091,7 +1179,7 @@ final class AgentPipeline: @unchecked Sendable {
                     step.totalTokens = callResult.usage.totalTokens
 
                     // Process structured output: write files + run commands
-                    let stepResult = processStepOutput(from: callResult.output, projectFolder: projectFolder)
+                    let stepResult = processStepOutput(from: finalOutput, projectFolder: projectFolder)
 
                     if !stepResult.isEmpty {
                         // Store artifact paths
@@ -1133,12 +1221,12 @@ final class AgentPipeline: @unchecked Sendable {
                         step.output = Self.truncate(outputParts.joined(separator: "\n\n"), limit: Self.maxStepOutputChars)
                     } else {
                         // No structured output parsed — store raw output as before
-                        step.output = Self.truncate(callResult.output, limit: Self.maxStepOutputChars)
+                        step.output = Self.truncate(finalOutput, limit: Self.maxStepOutputChars)
                     }
 
                     // Store confidence
                     step.rawConfidence = stepResult.isEmpty
-                        ? ConfidenceExtractor.extract(from: callResult.output)
+                        ? ConfidenceExtractor.extract(from: finalOutput)
                         : stepResult.confidence
 
                     let costCents = TokenCost.estimateCents(
@@ -1167,10 +1255,10 @@ final class AgentPipeline: @unchecked Sendable {
                         }
                     }
 
-                    observer?.pipelineDidReceiveAPIResponse(provider: currentProvider, model: effectiveModel, responseTokens: callResult.usage.outputTokens, costCents: Double(costCents), durationMs: 0, truncatedOutput: String(callResult.output.prefix(500)), taskID: taskID)
+                    observer?.pipelineDidReceiveAPIResponse(provider: currentProvider, model: effectiveModel, responseTokens: callResult.usage.outputTokens, costCents: Double(costCents), durationMs: 0, truncatedOutput: String(finalOutput.prefix(500)), taskID: taskID)
 
                     // Dev-level message with API call details
-                    let devContent = "\(currentProvider.label) [\(effectiveModel)] — \(callResult.usage.inputTokens) in / \(callResult.usage.outputTokens) out, $\(String(format: "%.4f", Double(costCents) / 100)) (attempts: \(callResult.attemptCount))\n\(String(callResult.output.prefix(200)))"
+                    let devContent = "\(currentProvider.label) [\(effectiveModel)] — \(callResult.usage.inputTokens) in / \(callResult.usage.outputTokens) out, $\(String(format: "%.4f", Double(costCents) / 100)) (attempts: \(callResult.attemptCount))\n\(String(finalOutput.prefix(200)))"
                     postMessage(content: devContent, type: .status, provider: currentProvider, model: effectiveModel, stepNumber: step.stepNumber, isDev: true)
 
                     observer?.pipelineDidCompleteStep(step.title, index: step.stepNumber - 1, output: String(step.output.prefix(1000)), taskID: taskID)

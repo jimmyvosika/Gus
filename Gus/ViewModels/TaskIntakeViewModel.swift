@@ -579,6 +579,17 @@ final class TaskIntakeViewModel: @unchecked Sendable {
         pipeline.skipIntake = true
         pipeline.intelService = intelService
         pipeline.contextIndex = ProjectContextIndex(intelService: intelService)
+
+        // MCP tool provider — per-project + global server configs
+        let mcpServerManager = MCPServerManager()
+        let projectPath = task.project?.localFolderPath
+        pipeline.toolProvider = MCPToolProvider(
+            serverManager: mcpServerManager,
+            configLoader: { MCPConfigLoader.loadConfigs(projectPath: projectPath) }
+        )
+        // Pre-load tool catalog (await to ensure catalog is ready before pipeline.run())
+        await pipeline.toolProvider?.refreshCatalog()
+
         activePipeline = pipeline
 
         // Register with scheduler so its pickUpAgentTasks() skips this task
