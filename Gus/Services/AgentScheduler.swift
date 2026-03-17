@@ -1330,18 +1330,8 @@ final class AgentScheduler: @unchecked Sendable {
     /// Resume a pipeline for a task that was in awaiting_review and got a user reply.
     /// Creates a new pipeline and calls resume() (which skips investigate/decompose
     /// and jumps straight to executing any pending steps, including the new follow-up step).
-    func resumeOrStartPipeline(for taskID: UUID) {
-        // Don't start a duplicate
-        guard activePipelines[taskID] == nil else {
-            logger.info("Pipeline already active for task \(taskID) — skipping resume")
-            return
-        }
-        guard let router = questionRouter else {
-            logger.warning("Cannot resume pipeline — questionRouter not set")
-            return
-        }
-
-        let pipeline = AgentPipeline(taskID: taskID, modelContext: modelContext, questionRouter: router)
+    /// Shared pipeline configuration — wires all services into a pipeline.
+    private func configurePipeline(_ pipeline: AgentPipeline) {
         pipeline.whatsAppService = whatsAppService
         if let ollama = ollamaService {
             pipeline.modelRouter = ModelRouter(ollamaService: ollama)
@@ -1355,7 +1345,6 @@ final class AgentScheduler: @unchecked Sendable {
         pipeline.fallbackExecutor = pipeline.modelRouter?.fallbackExecutor
         pipeline.personalityRegistry = personalityRegistry
         pipeline.calibrationEngine = calibrationEngine
-        // Always create verifier — structural checks work without Ollama
         pipeline.stepVerifier = StepVerifier(ollamaService: ollamaService)
         pipeline.blastRadiusGuard = blastRadiusGuard
         pipeline.tokenBudgetMonitor = tokenBudgetMonitor
@@ -1363,6 +1352,21 @@ final class AgentScheduler: @unchecked Sendable {
         pipeline.auditLedger = auditLedger
         pipeline.roleModelContext = modelContext
         pipeline.roleRecruitmentService = roleRecruitmentService
+    }
+
+    func resumeOrStartPipeline(for taskID: UUID) {
+        // Don't start a duplicate
+        guard activePipelines[taskID] == nil else {
+            logger.info("Pipeline already active for task \(taskID) — skipping resume")
+            return
+        }
+        guard let router = questionRouter else {
+            logger.warning("Cannot resume pipeline — questionRouter not set")
+            return
+        }
+
+        let pipeline = AgentPipeline(taskID: taskID, modelContext: modelContext, questionRouter: router)
+        configurePipeline(pipeline)
 
         // Assign personality from most recent council decision for this task
         if let council = councilOrchestrator, let registry = personalityRegistry {
@@ -1393,27 +1397,14 @@ final class AgentScheduler: @unchecked Sendable {
         }
 
         let pipeline = AgentPipeline(taskID: taskID, modelContext: modelContext, questionRouter: router)
-        pipeline.whatsAppService = whatsAppService
-        if let ollama = ollamaService {
-            pipeline.modelRouter = ModelRouter(ollamaService: ollama)
-            pipeline.modelRouter?.healthTracker = healthTracker
-            pipeline.modelRouter?.qualityGate = qualityGate
-            pipeline.modelRouter?.learningService = learningService
-            pipeline.modelRouter?.bitNetService = bitNetService
-            pipeline.modelRouter?.sanityChecker = sanityChecker
-            pipeline.modelRouter?.calibrationEngine = calibrationEngine
+        configurePipeline(pipeline)
+
+        // Propagate parentTaskID for subtask audit trail linkage
+        let taskDescriptor = FetchDescriptor<ProjectTask>(predicate: #Predicate { $0.id == taskID })
+        if let task = try? modelContext.fetch(taskDescriptor).first, let parentID = task.parentTaskID {
+            pipeline.parentTaskID = parentID
         }
-        pipeline.fallbackExecutor = pipeline.modelRouter?.fallbackExecutor
-        pipeline.personalityRegistry = personalityRegistry
-        pipeline.calibrationEngine = calibrationEngine
-        // Always create verifier — structural checks work without Ollama
-        pipeline.stepVerifier = StepVerifier(ollamaService: ollamaService)
-        pipeline.blastRadiusGuard = blastRadiusGuard
-        pipeline.tokenBudgetMonitor = tokenBudgetMonitor
-        pipeline.budgetEnforcementService = budgetEnforcementService
-        pipeline.auditLedger = auditLedger
-        pipeline.roleModelContext = modelContext
-        pipeline.roleRecruitmentService = roleRecruitmentService
+
         activePipelines[taskID] = pipeline
 
         Task {
@@ -1476,6 +1467,20 @@ final class AgentScheduler: @unchecked Sendable {
         }
 
         logger.info("Started agent pipeline for task \(taskID)")
+    }
+
+    /// Spawns pipelines for all child subtasks of a parent task.
+    func startChildPipelines(forParentTaskID parentTaskID: UUID) {
+        let descriptor = FetchDescriptor<ProjectTask>(predicate: #Predicate { $0.parentTaskID == parentTaskID })
+        guard let children = try? modelContext.fetch(descriptor), !children.isEmpty else {
+            logger.warning("No child tasks found for parent \(parentTaskID)")
+            return
+        }
+
+        logger.info("Spawning \(children.count) child pipelines for parent \(parentTaskID)")
+        for child in children {
+            startAgentPipeline(for: child.id)
+        }
     }
 
     /// Register a pipeline started by TaskIntakeViewModel so the scheduler knows about it
