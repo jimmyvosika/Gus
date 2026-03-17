@@ -17,9 +17,34 @@ final class RoleRecruitmentService {
 
     /// Called from nonisolated contexts (e.g. AgentPipeline). Fetches the task by ID,
     /// runs recruitment, persists the StaffingPlan, and returns the assignment count.
-    func staffTaskByID(_ taskID: UUID, projectSlug: String?) async throws -> Int {
+    func staffTaskByID(_ taskID: UUID, projectSlug: String?, suggestedRole: String? = nil) async throws -> Int {
         let descriptor = FetchDescriptor<ProjectTask>(predicate: #Predicate { $0.id == taskID })
         guard let task = try? modelContext.fetch(descriptor).first else { return 0 }
+
+        // If a suggestedRole is provided and matches an active role, use it directly for all phases
+        if let slug = suggestedRole {
+            let roleDescriptor = FetchDescriptor<AgentRole>(
+                predicate: #Predicate<AgentRole> { $0.isActive == true }
+            )
+            let activeRoles = (try? modelContext.fetch(roleDescriptor)) ?? []
+            if let matchedRole = activeRoles.first(where: { $0.slug == slug }) {
+                let phases = ["intelligence", "plan", "implement", "verify", "handoff"]
+                let assignments = phases.map { phase in
+                    PhaseAssignment(phase: phase, roleSlug: matchedRole.slug, reasoning: "Suggested by parallel decomposition")
+                }
+                let plan = StaffingPlan(
+                    assignments: assignments,
+                    reasoning: "Direct assignment from suggested role '\(slug)'",
+                    createdRoleSlugs: []
+                )
+                task.staffingPlan = plan
+                try modelContext.save()
+                logger.info("Staffed subtask \(taskID) with suggested role '\(slug)'")
+                return plan.assignments.count
+            }
+            logger.info("Suggested role '\(slug)' not found or inactive, falling back to full recruitment")
+        }
+
         let plan = try await staffTask(task, projectSlug: projectSlug)
         task.staffingPlan = plan
         try modelContext.save()

@@ -723,6 +723,9 @@ final class AgentPipeline: @unchecked Sendable {
             let mode = jsonObj["mode"] as? String ?? "sequential"
 
             if mode == "parallel", let subtaskArray = jsonObj["subtasks"] as? [[String: Any]], !task.isSubtask {
+                if subtaskArray.count > 5 {
+                    logger.warning("LLM returned \(subtaskArray.count) subtasks, truncating to 5")
+                }
                 let capped = Array(subtaskArray.prefix(5))
                 if capped.count < 2 {
                     logger.info("Parallel mode returned <2 subtasks, falling back to sequential")
@@ -865,12 +868,13 @@ final class AgentPipeline: @unchecked Sendable {
         parentTask.childTaskIDs = childIDs
         try? modelContext.save()
 
-        // Staff each child via RoleRecruitmentService
+        // Staff each child via RoleRecruitmentService, passing suggestedRole for direct assignment
         if let recruiter = roleRecruitmentService {
             let projectSlug = parentTask.project?.name.lowercased().replacingOccurrences(of: " ", with: "")
-            for childID in childIDs {
+            for (index, childID) in childIDs.enumerated() {
+                let suggestedRole = subtaskDicts[index]["suggestedRole"] as? String
                 do {
-                    let _ = try await recruiter.staffTaskByID(childID, projectSlug: projectSlug)
+                    let _ = try await recruiter.staffTaskByID(childID, projectSlug: projectSlug, suggestedRole: suggestedRole)
                 } catch {
                     logger.warning("Failed to staff subtask \(childID): \(error)")
                 }
