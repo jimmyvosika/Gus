@@ -45,6 +45,9 @@ enum AuditEventKind: Codable, Sendable, Equatable {
     case subtaskCompleted(childTaskID: UUID, parentTaskID: UUID, stepCount: Int, costCents: Int)
     case synthesisCompleted(parentTaskID: UUID, childResults: Int, failedCount: Int)
 
+    // Refinement loop events
+    case refinementEvaluated(stepID: UUID, attempt: Int, evaluatorModelID: String, score: Double, passed: Bool, producerModelID: String)
+
     /// Stable string discriminator for SwiftData predicate filtering.
     var discriminator: String {
         switch self {
@@ -74,6 +77,7 @@ enum AuditEventKind: Codable, Sendable, Equatable {
         case .subtasksSpawned: "subtasksSpawned"
         case .subtaskCompleted: "subtaskCompleted"
         case .synthesisCompleted: "synthesisCompleted"
+        case .refinementEvaluated: "refinementEvaluated"
         }
     }
 }

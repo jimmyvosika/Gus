@@ -40,4 +40,24 @@ struct RefinementTests {
         #expect(step.effectiveConfidence == 0.85)
     }
 
+    // MARK: - AuditEventKind
+
+    @Test func refinementEvaluatedDiscriminator() {
+        let kind = AuditEventKind.refinementEvaluated(
+            stepID: UUID(), attempt: 1, evaluatorModelID: "ollama:gemma2:9b",
+            score: 0.65, passed: false, producerModelID: "ollama:qwen2.5-coder:7b"
+        )
+        #expect(kind.discriminator == "refinementEvaluated")
+    }
+
+    @Test func refinementEvaluatedCodableRoundTrip() throws {
+        let kind = AuditEventKind.refinementEvaluated(
+            stepID: UUID(), attempt: 2, evaluatorModelID: "ollama:llama3.2:3b",
+            score: 0.82, passed: true, producerModelID: "ollama:qwen2.5-coder:7b"
+        )
+        let data = try JSONEncoder().encode(kind)
+        let decoded = try JSONDecoder().decode(AuditEventKind.self, from: data)
+        #expect(decoded == kind)
+    }
+
 }
