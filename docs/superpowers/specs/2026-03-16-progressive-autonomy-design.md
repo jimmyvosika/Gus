@@ -283,21 +283,34 @@ confirmationPatternService?.recordConfirmation(
 )
 ```
 
-**`confirmPhishing` and `blockSender`:** Extract values BEFORE `modelContext.delete(message)`:
+**`confirmPhishing` and `blockSender`:** Extract values AND call recordConfirmation BEFORE `modelContext.delete(message)`:
 ```swift
 let addr = message.fromAddress
 let confidence = message.threatConfidence
 let acctID = message.accountID
-// ... existing delete logic ...
+// Record BEFORE delete — message may be removed from context
 confirmationPatternService?.recordConfirmation(
     accountID: acctID, fromAddress: addr,
     category: .phishing, aiConfidence: confidence
 )
+// ... existing delete logic follows ...
 ```
 
-**`confirmNotJunk`:** Calls `recordRejection` instead, passing the ORIGINAL category:
+**`blockSender` additionally:** The existing code bulk-flags all messages from the sender as `.phishing` with `userConfirmedCategory = true`. Record a confirmation for EACH bulk-flagged message (not just the triggering one) to properly feed the pattern tracker:
 ```swift
-let originalCategory = message.gusCategory ?? .junk  // what GUS originally assigned
+for msg in senderMessages {
+    msg.gusCategory = .phishing
+    msg.userConfirmedCategory = true
+    confirmationPatternService?.recordConfirmation(
+        accountID: acctID, fromAddress: addr,
+        category: .phishing, aiConfidence: msg.threatConfidence
+    )
+}
+```
+
+**`confirmNotJunk`:** Calls `recordRejection` instead, passing the ORIGINAL category (before it gets overwritten to `.inbox`). Must capture BEFORE setting `message.gusCategory = .inbox`:
+```swift
+let originalCategory = message.gusCategory ?? .junk  // nil-safety fallback; gusCategory is always set for classified messages
 confirmationPatternService?.recordRejection(
     accountID: message.accountID, fromAddress: message.fromAddress,
     originalCategory: originalCategory, aiConfidence: message.threatConfidence
@@ -347,7 +360,8 @@ No changes to existing confirmation logic beyond these additions.
 
 ## 8. Out of Scope
 
-1. **Confidence decay** — Time-based score decay for stale patterns. Can be added later.
+1. **`.offers` category routing** — `GusEmailCategory.categorize()` currently maps `.marketing` → `.newsletters`, so no messages auto-route to `.offers`. The `.offers` folder exists but only receives messages via manual re-categorization or future `EmailAutoRule` creation. A future update to `categorize()` should distinguish marketing offers from newsletters.
+2. **Confidence decay** — Time-based score decay for stale patterns. Can be added later.
 2. **Selective exclude in batch confirm** — No checkbox-based exclusion within groups.
 3. **Real-time toast/undo** — Daily digest is the review mechanism, not in-the-moment toasts.
 4. **Outlook server-side inbox rules** — Requires `MailboxSettings.ReadWrite` OAuth scope. Separate future phase.
