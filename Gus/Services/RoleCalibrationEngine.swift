@@ -29,6 +29,7 @@ actor RoleCalibrationEngine {
         var completedPairs: Int
         var currentModel: String
         var currentRole: String
+        var judgeBackend: String   // "Claude API" | "Ollama: <model>" | "No judge (no key set)"
     }
 
     private(set) var progress: CalibrationProgress?
@@ -54,6 +55,12 @@ actor RoleCalibrationEngine {
     func runCalibrationIfIdle(mode: CalibrationMode) async {
         guard !isRunning else { return }
         _ = try? await runCalibration(mode: mode)
+    }
+
+    /// Throwing, Void-returning entry point for UI callers that want to catch errors
+    /// without crossing Sendable boundaries (CalibrationRun is not Sendable).
+    func runCalibrationThrowing(mode: CalibrationMode) async throws {
+        _ = try await runCalibration(mode: mode)
     }
 
     /// Cancel the active calibration run. Marks the run as "cancelled" in SwiftData.
@@ -115,6 +122,15 @@ actor RoleCalibrationEngine {
         let runsPerPair = mode.runsPerPair
         var pairIndex = 0
 
+        // Determine judge backend label for progress display
+        let judgeBackendLabel: String
+        if let key = claudeAPIKey, !key.isEmpty {
+            judgeBackendLabel = "Claude API"
+        } else {
+            judgeBackendLabel = "No judge (no Claude key)"
+            logger.warning("No Claude API key set — calibration will skip judge scoring. Add a key in Settings → Secrets.")
+        }
+
         for model in models {
             let judges = await judgePanel.selectJudges(excludingModelID: model)
 
@@ -136,7 +152,8 @@ actor RoleCalibrationEngine {
                             totalPairs: run.totalPairs,
                             completedPairs: run.completedPairs,
                             currentModel: model,
-                            currentRole: role.name
+                            currentRole: role.name,
+                            judgeBackend: judgeBackendLabel
                         )
 
                         var pairCompositeScore = 0.0
@@ -146,21 +163,22 @@ actor RoleCalibrationEngine {
                                 runNumber: runNumber, runID: run.id
                             )
 
-                            var evalScores: [Double] = []
-                            for judge in judges {
-                                if let score = try? await evaluateResponse(response: response, judgeModel: judge, role: role),
-                                   score >= 0 {
-                                    evalScores.append(score)
+                            // Only judge if we have a Claude key — no silent Ollama fallback
+                            if let apiKey = claudeAPIKey, !apiKey.isEmpty {
+                                var evalScores: [Double] = []
+                                for judge in judges {
+                                    let score = try await evaluateResponse(response: response, judgeModel: judge, role: role)
+                                    if score >= 0 { evalScores.append(score) }
                                 }
-                            }
-                            if !evalScores.isEmpty {
-                                pairCompositeScore = evalScores.reduce(0, +) / Double(evalScores.count)
+                                if !evalScores.isEmpty {
+                                    pairCompositeScore = evalScores.reduce(0, +) / Double(evalScores.count)
+                                }
                             }
 
                             runConstraintValidators(response: response, role: role, prompt: prompt)
 
                         } catch {
-                            logger.warning("Pair failed (model=\(model), role=\(role.slug), run=\(runNumber)): \(error.localizedDescription)")
+                            logger.error("Pair failed (model=\(model), role=\(role.slug), run=\(runNumber)): \(error.localizedDescription)")
                         }
 
                         run.completedPairs += 1
@@ -247,26 +265,16 @@ actor RoleCalibrationEngine {
 
         let judgeInput = "RESPONSE TO EVALUATE:\n\(String(response.responseText.prefix(3000)))"
 
-        // Use Claude API as judge when key is available — avoids self-judging bias from local models
-        let rawJudgeOutput: String
-        let effectiveJudgeModelID: String
-        if let apiKey = claudeAPIKey, !apiKey.isEmpty {
-            rawJudgeOutput = try await callClaudeJudge(
-                system: rubricPrompt,
-                userMessage: judgeInput,
-                apiKey: apiKey
-            )
-            effectiveJudgeModelID = "claude-haiku-4-5-20251001"
-        } else {
-            let result = try await ollamaService.generate(
-                model: judgeModel,
-                prompt: judgeInput,
-                system: rubricPrompt,
-                temperature: 0.0
-            )
-            rawJudgeOutput = result.response
-            effectiveJudgeModelID = judgeModel
+        // Always use Claude API — no local fallback (avoids self-judging bias)
+        guard let apiKey = claudeAPIKey, !apiKey.isEmpty else {
+            throw CalibrationError.noClaudeAPIKey
         }
+        let rawJudgeOutput = try await callClaudeJudge(
+            system: rubricPrompt,
+            userMessage: judgeInput,
+            apiKey: apiKey
+        )
+        let effectiveJudgeModelID = "claude-haiku-4-5-20251001"
 
         let evaluation = CalibrationEvaluation()
         evaluation.responseID = response.id
@@ -583,6 +591,7 @@ enum CalibrationError: Error, Sendable {
     case noModelsAvailable
     case noRolesFound
     case judgeFailed(String)
+    case noClaudeAPIKey
 }
 
 // MARK: - Statistical Helpers

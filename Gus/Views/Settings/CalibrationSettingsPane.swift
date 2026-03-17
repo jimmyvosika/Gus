@@ -17,6 +17,9 @@ struct CalibrationSettingsPane: View {
     @State private var isRunning: Bool = false
     @State private var runProgress: Double = 0
     @State private var selectedCellID: PersistentIdentifier? = nil
+    @State private var judgeBackend: String = ""
+    @State private var lastJudgeError: String? = nil
+    @State private var detailPair: PairInfo? = nil
 
     private var selectedCell: CalibrationMatrix? {
         guard let id = selectedCellID else { return nil }
@@ -40,14 +43,35 @@ struct CalibrationSettingsPane: View {
             .padding()
         }
         .navigationTitle("Calibration")
+        .sheet(item: $detailPair) { pair in
+            CalibrationPairDetailSheet(
+                runID: pair.runID,
+                modelID: pair.model,
+                roleSlug: pair.roleSlug,
+                pairScore: pair.score
+            )
+        }
+        .task {
+            // Poll engine progress to surface judge backend label
+            while !Task.isCancelled {
+                if let backend = await roleCalibrationEngine?.progress?.judgeBackend {
+                    judgeBackend = backend
+                }
+                try? await Task.sleep(for: .seconds(2))
+            }
+        }
     }
 
     // MARK: - Status Section
 
     private var statusSection: some View {
         GroupBox("Calibration Status") {
-            if let lastRun = recentRuns.first(where: { $0.status == "completed" }) {
-                VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: 8) {
+                // Judge backend status
+                judgeStatusRow
+
+                if let lastRun = recentRuns.first(where: { $0.status == "completed" }) {
+                    Divider()
                     LabeledContent("Last run") {
                         Text(lastRun.completedAt?.formatted(date: .abbreviated, time: .shortened) ?? "—")
                             .foregroundStyle(.secondary)
@@ -64,11 +88,36 @@ struct CalibrationSettingsPane: View {
                         Text("\(matrixEntries.count)")
                             .foregroundStyle(.secondary)
                     }
+                } else {
+                    Text("No calibration runs yet.")
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+
+    private var judgeStatusRow: some View {
+        HStack(spacing: 6) {
+            let hasKey = !(roleCalibrationEngine == nil)
+            // We can't directly read the actor property from here, so infer from lastJudgeError and judgeBackend
+            if judgeBackend.contains("Claude API") {
+                Image(systemName: "checkmark.seal.fill").foregroundStyle(.green)
+                Text("Judge: Claude API (claude-haiku)").font(.caption)
+            } else if let err = lastJudgeError {
+                Image(systemName: "xmark.circle.fill").foregroundStyle(.red)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Judge error").font(.caption.weight(.medium)).foregroundStyle(.red)
+                    Text(err).font(.caption2).foregroundStyle(.secondary).lineLimit(3)
                 }
             } else {
-                Text("No calibration runs yet.")
-                    .foregroundStyle(.secondary)
+                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("No Claude API key — scoring disabled").font(.caption.weight(.medium)).foregroundStyle(.orange)
+                    Text("Add key 'claude-api-key' in Settings → Secrets to enable judge scoring.")
+                        .font(.caption2).foregroundStyle(.secondary)
+                }
             }
+            Spacer()
         }
     }
 
@@ -278,13 +327,29 @@ struct CalibrationSettingsPane: View {
                 }
 
                 Button("Run Calibration Now") {
+                    lastJudgeError = nil
                     Task {
                         isRunning = true
-                        await roleCalibrationEngine?.runCalibrationIfIdle(mode: selectedMode)
+                        do {
+                            try await roleCalibrationEngine?.runCalibrationThrowing(mode: selectedMode)
+                        } catch CalibrationError.noClaudeAPIKey {
+                            lastJudgeError = "No Claude API key set. Add 'claude-api-key' in Settings \u{2192} Secrets."
+                        } catch CalibrationError.judgeFailed(let msg) {
+                            lastJudgeError = "Claude API error: \(msg)"
+                        } catch {
+                            lastJudgeError = error.localizedDescription
+                        }
                         isRunning = false
                     }
                 }
                 .disabled(isRunning || roleCalibrationEngine == nil)
+
+                if let err = lastJudgeError {
+                    Label(err, systemImage: "xmark.circle.fill")
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
 
                 if roleCalibrationEngine == nil {
                     Text("Calibration engine not connected. Check Ollama is running.")
@@ -335,9 +400,17 @@ struct CalibrationSettingsPane: View {
                                 }
                                 ProgressView(value: Double(activeRun.completedPairs), total: Double(activeRun.totalPairs))
                                     .tint(.accentColor)
-                                Text("\(activeRun.completedPairs) / \(activeRun.totalPairs) pairs")
-                                    .font(.caption2)
-                                    .foregroundStyle(.tertiary)
+                                HStack {
+                                    Text("\(activeRun.completedPairs) / \(activeRun.totalPairs) pairs")
+                                        .font(.caption2)
+                                        .foregroundStyle(.tertiary)
+                                    Spacer()
+                                    if !judgeBackend.isEmpty {
+                                        Label(judgeBackend, systemImage: judgeBackend.contains("Claude") ? "checkmark.seal" : "exclamationmark.triangle")
+                                            .font(.caption2)
+                                            .foregroundStyle(judgeBackend.contains("Claude") ? Color.green : Color.orange)
+                                    }
+                                }
                             }
                         }
                     }
@@ -362,14 +435,25 @@ struct CalibrationSettingsPane: View {
                             .foregroundStyle(eventColor(event.kindRaw))
                             .frame(width: 14)
                         if event.kindRaw == "calibrationPairCompleted", let info = pairInfo(from: event) {
-                            Text("\(info.model) · \(info.roleSlug)")
-                                .font(.caption)
-                                .lineLimit(1)
-                            Spacer()
-                            Text("\(Int(info.score))")
-                                .font(.caption.monospacedDigit().weight(.medium))
-                                .foregroundStyle(scoreColor(info.score))
-                                .frame(minWidth: 28, alignment: .trailing)
+                            Button {
+                                detailPair = info
+                            } label: {
+                                HStack {
+                                    Text("\(info.model) · \(info.roleSlug)")
+                                        .font(.caption)
+                                        .lineLimit(1)
+                                        .foregroundStyle(.primary)
+                                    Spacer()
+                                    Text("\(Int(info.score))")
+                                        .font(.caption.monospacedDigit().weight(.medium))
+                                        .foregroundStyle(scoreColor(info.score))
+                                        .frame(minWidth: 28, alignment: .trailing)
+                                    Image(systemName: "chevron.right")
+                                        .font(.caption2)
+                                        .foregroundStyle(.tertiary)
+                                }
+                            }
+                            .buttonStyle(.plain)
                         } else {
                             Text(eventLabel(event))
                                 .font(.caption)
@@ -418,7 +502,13 @@ struct CalibrationSettingsPane: View {
     }
 
     // Decodes roleSlug + compositeScore from the JSON payload of a calibrationPairCompleted event.
-    private struct PairInfo { let model: String; let roleSlug: String; let score: Double }
+    private struct PairInfo: Identifiable {
+        let id = UUID()
+        let runID: UUID
+        let model: String
+        let roleSlug: String
+        let score: Double
+    }
 
     private func pairInfo(from event: AuditEvent) -> PairInfo? {
         guard let data = event.payloadData,
@@ -428,7 +518,9 @@ struct CalibrationSettingsPane: View {
               let score = inner["compositeScore"] as? Double
         else { return nil }
         let model = (inner["modelID"] as? String) ?? event.modelID ?? "?"
-        return PairInfo(model: model, roleSlug: roleSlug, score: score)
+        let runIDString = (inner["runID"] as? String) ?? ""
+        let runID = UUID(uuidString: runIDString) ?? UUID()
+        return PairInfo(runID: runID, model: model, roleSlug: roleSlug, score: score)
     }
 
     private func scoreColor(_ score: Double) -> Color {

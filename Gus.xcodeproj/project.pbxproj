@@ -44,7 +44,8 @@
 		1B2E7164792A8B073D5966BF /* ThreatRuleEngineTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BFC2DCD90A7E553D23B271DE /* ThreatRuleEngineTests.swift */; };
 		1BB0E26DC6F143A9FE797756 /* CouncilVote.swift in Sources */ = {isa = PBXBuildFile; fileRef = FDFA19D6B7965774060E2C68 /* CouncilVote.swift */; };
 		1D34BD55EEFBB6EB95706417 /* AuditLedgerService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 02CFDAD2518E64861868667F /* AuditLedgerService.swift */; };
-		1DB18C42177093D8932F5DD8 /* AgentRoleDetailSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 694B5476C808E95FBACCC8EA /* AgentRoleDetailSheet.swift */; };
+1DB18C42177093D8932F5DD8 /* AgentRoleDetailSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 694B5476C808E95FBACCC8EA /* AgentRoleDetailSheet.swift */; };
+		D9CA6F8CA9024F9EB72DA194 /* CalibrationPairDetailSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5571A76F685F4B44A3B117ED /* CalibrationPairDetailSheet.swift */; };
 		1E3F72AEB17F3460B3641457 /* OvernightSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F5D0C84A3C0B5088B38A8B5E /* OvernightSettingsView.swift */; };
 		1FEA194B659CEE0724011304 /* ProjectWindowView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F617DB7E15B1EA5C0BE2F850 /* ProjectWindowView.swift */; };
 		205433C23C838B3C4C07CF6A /* MCPClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 26A7235CC6590BF788877E6B /* MCPClient.swift */; };
@@ -408,6 +409,7 @@
 		0A27F690EA17E9E080EFC4A2 /* WebTask.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WebTask.swift; sourceTree = "<group>"; };
 		0A8202FA8BC1091A3185D365 /* AutopilotAnalyticsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AutopilotAnalyticsView.swift; sourceTree = "<group>"; };
 		0ACFB6B5AA8F13E60706BB6D /* MCPTypesTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MCPTypesTests.swift; sourceTree = "<group>"; };
+5571A76F685F4B44A3B117ED /* CalibrationPairDetailSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CalibrationPairDetailSheet.swift; sourceTree = "<group>"; };
 		0B67DB31A7EB50405575B068 /* CalibrationSettingsPane.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CalibrationSettingsPane.swift; sourceTree = "<group>"; };
 		0B8F984AEEA4D7B1EF3351EC /* ConfirmationPatternTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConfirmationPatternTests.swift; sourceTree = "<group>"; };
 		0C4222DCC3294A0F95B80F72 /* APIServer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = APIServer.swift; sourceTree = "<group>"; };
@@ -1144,6 +1146,7 @@
 				7F68023CB52E2107ED60176B /* AgentRoleGalleryView.swift */,
 				9555EE7DC4CCE0D0E319DA79 /* AIProvidersSettingsPane.swift */,
 				82389326063F8762D71CEBA7 /* BudgetsSettingsPane.swift */,
+				5571A76F685F4B44A3B117ED /* CalibrationPairDetailSheet.swift */,
 				0B67DB31A7EB50405575B068 /* CalibrationSettingsPane.swift */,
 				97F5F47B3235BB8104FC8378 /* CostDashboardPane.swift */,
 				188E7D7D9394A95CC65A307F /* CredentialManagerPane.swift */,
@@ -1496,6 +1499,7 @@
 				20E86D0402F7D5FEC38D4E6B /* AgentPipeline.swift in Sources */,
 				8084B6993217BD258C51C2DA /* AgentRole.swift in Sources */,
 				A38A72C2EA9BC5DE2C1996C9 /* AgentRoleCardView.swift in Sources */,
+				D9CA6F8CA9024F9EB72DA194 /* CalibrationPairDetailSheet.swift in Sources */,
 				1DB18C42177093D8932F5DD8 /* AgentRoleDetailSheet.swift in Sources */,
 				01856A06521FA32DF6516539 /* AgentRoleEditorSheet.swift in Sources */,
 				5A20D1C2FD562D7D7109E0E6 /* AgentRoleGalleryView.swift in Sources */,
