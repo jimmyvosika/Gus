@@ -309,7 +309,33 @@ struct CalibrationSettingsPane: View {
     private var recentActivitySection: some View {
         GroupBox("Recent Activity") {
             VStack(alignment: .leading, spacing: 4) {
-                ForEach(calibrationEvents.prefix(20), id: \.id) { event in
+                // Live "currently running" row — appears above the log while a run is active
+                if let activeRun = recentRuns.first(where: { $0.status == "running" }) {
+                    HStack(spacing: 8) {
+                        ProgressView().controlSize(.mini)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text("Running \(activeRun.mode) calibration…")
+                                .font(.caption.weight(.medium))
+                            if activeRun.totalPairs > 0 {
+                                let lastPairEvent = calibrationEvents.first(where: { $0.kindRaw == "calibrationPairCompleted" })
+                                if let last = lastPairEvent, let info = pairInfo(from: last) {
+                                    Text("Last: \(info.model) · \(info.roleSlug) · \(Int(info.score))")
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+                                }
+                                ProgressView(value: Double(activeRun.completedPairs), total: Double(activeRun.totalPairs))
+                                    .tint(.accentColor)
+                                Text("\(activeRun.completedPairs) / \(activeRun.totalPairs) pairs")
+                                    .font(.caption2)
+                                    .foregroundStyle(.tertiary)
+                            }
+                        }
+                    }
+                    .padding(.vertical, 4)
+                    Divider()
+                }
+
+                ForEach(calibrationEvents.prefix(30), id: \.id) { event in
                     HStack(spacing: 8) {
                         Image(systemName: eventIcon(event.kindRaw))
                             .font(.caption2)
@@ -329,13 +355,27 @@ struct CalibrationSettingsPane: View {
         }
     }
 
+    // Decodes roleSlug + compositeScore from the JSON payload of a calibrationPairCompleted event.
+    private struct PairInfo { let model: String; let roleSlug: String; let score: Double }
+
+    private func pairInfo(from event: AuditEvent) -> PairInfo? {
+        guard let data = event.payloadData,
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let inner = json["calibrationPairCompleted"] as? [String: Any],
+              let roleSlug = inner["roleSlug"] as? String,
+              let score = inner["compositeScore"] as? Double
+        else { return nil }
+        let model = (inner["modelID"] as? String) ?? event.modelID ?? "?"
+        return PairInfo(model: model, roleSlug: roleSlug, score: score)
+    }
+
     private func eventIcon(_ kind: String) -> String {
         switch kind {
-        case "calibrationStarted":   "play.circle"
+        case "calibrationStarted":       "play.circle"
         case "calibrationPairCompleted": "checkmark.circle"
-        case "calibrationCompleted": "checkmark.circle.fill"
-        case "calibrationFailed":    "xmark.circle"
-        case "matrixRebuilt":        "arrow.triangle.2.circlepath"
+        case "calibrationCompleted":     "checkmark.circle.fill"
+        case "calibrationFailed":        "xmark.circle"
+        case "matrixRebuilt":            "arrow.triangle.2.circlepath"
         default: "circle"
         }
     }
@@ -354,8 +394,10 @@ struct CalibrationSettingsPane: View {
         case "calibrationStarted":
             return "Calibration started"
         case "calibrationPairCompleted":
-            let model = event.modelID ?? "unknown"
-            return "Pair scored · \(model)"
+            if let info = pairInfo(from: event) {
+                return "\(info.model) · \(info.roleSlug) · \(Int(info.score))"
+            }
+            return "Pair scored · \(event.modelID ?? "?")"
         case "calibrationCompleted":
             return "Calibration complete"
         case "calibrationFailed":
