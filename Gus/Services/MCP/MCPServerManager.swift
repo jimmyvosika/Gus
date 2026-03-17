@@ -25,6 +25,9 @@ final class MCPServerManager: @unchecked Sendable {
         self.idleTimeout = idleTimeout
     }
 
+    private var launchingKeys: Set<String> = []
+    private var launchContinuations: [String: [CheckedContinuation<MCPClient, Error>]] = [:]
+
     // MARK: - Public API
 
     /// Get or launch an MCP client for the given config.
@@ -43,34 +46,89 @@ final class MCPServerManager: @unchecked Sendable {
 
         if let existing { return existing }
 
-        // Launch new server
-        let transport = try createTransport(for: config)
-        let client = MCPClient(serverKey: config.key, transport: transport)
-
-        // Start stdio transport if applicable
-        if let stdioTransport = transport as? StdioTransport {
-            try stdioTransport.start()
+        // Check if another caller is already launching this server
+        let shouldLaunch: Bool = lock.withLock {
+            if launchingKeys.contains(config.key) {
+                return false // someone else is launching
+            }
+            launchingKeys.insert(config.key)
+            return true
         }
 
-        // MCP handshake
-        try await client.initialize()
-        try await client.discoverTools()
-
-        let managedServer = ManagedServer(
-            client: client,
-            config: config,
-            lastUsed: Date(),
-            isHealthy: true,
-            idleTimer: nil
-        )
-
-        lock.withLock {
-            activeServers[config.key] = managedServer
+        if !shouldLaunch {
+            // Wait for the other caller to finish launching
+            return try await withCheckedThrowingContinuation { continuation in
+                lock.withLock {
+                    launchContinuations[config.key, default: []].append(continuation)
+                }
+            }
         }
-        resetIdleTimer(for: config.key)
 
-        logger.info("MCP server launched: \(config.key) (\(client.tools.count) tools)")
-        return client
+        do {
+            // Launch new server
+            let transport = try createTransport(for: config)
+            let client = MCPClient(serverKey: config.key, transport: transport)
+
+            // Start stdio transport if applicable
+            if let stdioTransport = transport as? StdioTransport {
+                try stdioTransport.start()
+            }
+
+            // MCP handshake
+            try await client.initialize()
+            try await client.discoverTools()
+
+            let managedServer = ManagedServer(
+                client: client,
+                config: config,
+                lastUsed: Date(),
+                isHealthy: true,
+                idleTimer: nil
+            )
+
+            // Store client and notify waiters
+            let waiters: [CheckedContinuation<MCPClient, Error>] = lock.withLock {
+                activeServers[config.key] = managedServer
+                launchingKeys.remove(config.key)
+                let w = launchContinuations.removeValue(forKey: config.key) ?? []
+                return w
+            }
+            resetIdleTimer(for: config.key)
+            for waiter in waiters {
+                waiter.resume(returning: client)
+            }
+
+            logger.info("MCP server launched: \(config.key) (\(client.tools.count) tools)")
+            return client
+        } catch {
+            // Clean up and notify waiters of failure
+            let waiters: [CheckedContinuation<MCPClient, Error>] = lock.withLock {
+                launchingKeys.remove(config.key)
+                return launchContinuations.removeValue(forKey: config.key) ?? []
+            }
+            for waiter in waiters {
+                waiter.resume(throwing: error)
+            }
+            throw error
+        }
+    }
+
+    /// Get an existing healthy client by server key.
+    /// Throws if no active healthy client exists for that key.
+    func client(forKey key: String) async throws -> MCPClient {
+        let existing: MCPClient? = lock.withLock {
+            if var server = activeServers[key], server.isHealthy {
+                server.lastUsed = Date()
+                activeServers[key] = server
+                resetIdleTimer(for: key)
+                return server.client
+            }
+            return nil
+        }
+        guard let existing else {
+            throw MCPClientError.toolNotFound("No active server for key: \(key)")
+        }
+        return existing
     }
 
     /// Mark a server as unhealthy and attempt one relaunch.

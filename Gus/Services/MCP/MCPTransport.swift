@@ -217,7 +217,12 @@ final class StdioTransport: MCPTransport, @unchecked Sendable {
         lock.withLock { _isConnected = false }
         stdinPipe.fileHandleForWriting.closeFile()
         process.terminate()
-        process.waitUntilExit()
+        // Avoid blocking the cooperative thread pool
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            process.terminationHandler = { _ in
+                continuation.resume()
+            }
+        }
         messageContinuation.finish()
         logger.info("MCP stdio transport closed")
     }

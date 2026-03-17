@@ -94,12 +94,19 @@ enum MCPConfigLoader {
     /// Resolve `${secrets.key}` placeholders in environment variables.
     static func resolveSecrets(in env: inout [String: String], secretsResolver: (String) -> String?) {
         for (envKey, envValue) in env {
-            let range = NSRange(envValue.startIndex..., in: envValue)
-            if let match = secretsPattern.firstMatch(in: envValue, range: range) {
+            let mutableString = NSMutableString(string: envValue)
+            let range = NSRange(location: 0, length: mutableString.length)
+            let matches = secretsPattern.matches(in: envValue, range: range)
+
+            // Replace in reverse order to preserve offsets
+            for match in matches.reversed() {
                 let keyRange = Range(match.range(at: 1), in: envValue)!
                 let secretKey = String(envValue[keyRange])
-                env[envKey] = secretsResolver(secretKey) ?? ""
+                let resolved = secretsResolver(secretKey) ?? ""
+                mutableString.replaceCharacters(in: match.range, with: resolved)
             }
+
+            env[envKey] = mutableString as String
         }
     }
 }

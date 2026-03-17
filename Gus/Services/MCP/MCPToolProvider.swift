@@ -54,7 +54,7 @@ final class MCPToolProvider: @unchecked Sendable {
 
     /// Execute a validated tool call.
     func execute(call: MCPToolCall) async throws -> MCPToolResult {
-        let client = try await serverManager.client(for: MCPServerConfig(key: call.serverKey))
+        let client = try await serverManager.client(forKey: call.serverKey)
         return try await client.callTool(name: call.name, argumentsJSON: call.argumentsJSON)
     }
 

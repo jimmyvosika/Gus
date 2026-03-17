@@ -1132,7 +1132,8 @@ final class AgentPipeline: @unchecked Sendable {
                             }
                             toolContext += "Continue with your task based on these tool results. Return your final response as JSON.\n"
 
-                            let followUpPrompt = enrichedPromptBase + "\n\n=== PREVIOUS RESPONSE ===\n\(finalOutput)\n\n\(toolContext)"
+                            let truncatedPrevious = String(finalOutput.prefix(3000))
+                            let followUpPrompt = enrichedPromptBase + "\n\n=== PREVIOUS RESPONSE (round \(toolRound)) ===\n\(truncatedPrevious)\n\n\(toolContext)"
 
                             // Re-call LLM with tool results
                             if let followUpResult = try? await executor.execute(

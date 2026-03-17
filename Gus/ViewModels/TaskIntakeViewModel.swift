@@ -587,10 +587,8 @@ final class TaskIntakeViewModel: @unchecked Sendable {
             serverManager: mcpServerManager,
             configLoader: { MCPConfigLoader.loadConfigs(projectPath: projectPath) }
         )
-        // Pre-load tool catalog
-        Task {
-            await pipeline.toolProvider?.refreshCatalog()
-        }
+        // Pre-load tool catalog (await to ensure catalog is ready before pipeline.run())
+        await pipeline.toolProvider?.refreshCatalog()
 
         activePipeline = pipeline
 
