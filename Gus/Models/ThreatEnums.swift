@@ -168,3 +168,11 @@ enum GusEmailCategory: String, Codable, CaseIterable, Sendable {
         return .inbox
     }
 }
+
+// MARK: - Autonomy Tier
+
+enum AutonomyTier: String, Codable, Sendable {
+    case suggest           // Default — classify + move to GUS folder, wait for confirm
+    case autoAct           // Move silently, appears in daily digest
+    case fullyAutonomous   // Move silently, no digest (explicit rule promotion only)
+}
