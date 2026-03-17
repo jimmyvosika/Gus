@@ -12,6 +12,7 @@ enum BudgetStatus: Sendable, Equatable {
 final class BudgetEnforcementService: @unchecked Sendable {
     private let modelContext: ModelContext
     private let logger = Logger(subsystem: "com.gus", category: "BudgetEnforcement")
+    var auditLedger: AuditLedgerService?
 
     init(modelContext: ModelContext) {
         self.modelContext = modelContext
@@ -57,6 +58,7 @@ final class BudgetEnforcementService: @unchecked Sendable {
         if percent >= 100 && !budget.isPaused {
             budget.isPaused = true
             logger.warning("Budget exceeded for \(personalityID): \(budget.currentMonthSpendCents)¢ / \(budget.monthlyLimitCents)¢")
+            auditLedger?.recordBudget(.budgetPaused(spentCents: budget.currentMonthSpendCents, limitCents: budget.monthlyLimitCents), personalityID: personalityID)
         }
 
         try? modelContext.save()
@@ -66,6 +68,7 @@ final class BudgetEnforcementService: @unchecked Sendable {
     func resume(personalityID: String) {
         guard let budget = fetchBudget(for: personalityID) else { return }
         budget.isPaused = false
+        auditLedger?.recordBudget(.budgetResumed, personalityID: personalityID)
         try? modelContext.save()
         logger.info("Budget resumed for \(personalityID)")
     }
@@ -87,9 +90,11 @@ final class BudgetEnforcementService: @unchecked Sendable {
             let currentYear = calendar.component(.year, from: now)
 
             if resetYear < currentYear || (resetYear == currentYear && resetMonth < currentMonth) {
+                let previousSpend = budget.currentMonthSpendCents
                 budget.currentMonthSpendCents = 0
                 budget.isPaused = false
                 budget.lastResetDate = now
+                auditLedger?.recordBudget(.budgetReset(previousSpendCents: previousSpend), personalityID: budget.personalityID)
                 logger.info("Monthly reset for \(budget.personalityID)")
             }
         }

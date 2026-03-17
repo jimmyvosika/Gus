@@ -13,6 +13,7 @@ final class CouncilOrchestrator: @unchecked Sendable {
     var ollamaService: OllamaService?
     var questionRouter: QuestionRouter?
     var calibrationEngine: PersonalityCalibrationEngine?
+    var auditLedger: AuditLedgerService?
 
     // Active session state
     private(set) var activeSession: CouncilSession?
@@ -85,6 +86,7 @@ final class CouncilOrchestrator: @unchecked Sendable {
         modelContext.insert(session)
         try? modelContext.save()
         activeSession = session
+        auditLedger?.record(.councilStarted(sessionID: session.id, personalityIDs: teamIDs), taskID: nil, personalityID: nil, modelID: nil)
 
         // Post council start status
         let startMsg = TaskMessage(taskID: taskID, content: "Council assembled: \(teamIDs.joined(separator: ", "))", sender: .system, messageType: .status)
@@ -220,6 +222,7 @@ final class CouncilOrchestrator: @unchecked Sendable {
 
         // 6. Transition to executing
         session.phase = .executing
+        auditLedger?.record(.councilCompleted(sessionID: session.id, costCents: session.costCents, rounds: session.roundNumber), taskID: nil, personalityID: nil, modelID: nil)
         try? modelContext.save()
 
         isRunning = false
@@ -394,6 +397,7 @@ final class CouncilOrchestrator: @unchecked Sendable {
         )
 
         let result = votingEngine.tally(votes: allVotes, weights: weights)
+        auditLedger?.record(.councilVoteCompleted(sessionID: session.id, winnerPersonalityID: result.winner, agreementScore: result.agreementScore), taskID: nil, personalityID: nil, modelID: nil)
 
         // Post vote result to timeline
         let voteMsg = TaskMessage(taskID: session.taskID, content: "VOTE RESULT: \(result.winner) wins (\(String(format: "%.1f", result.winnerScore))/10, \(Int(result.agreementScore * 100))% agreement) — \(result.resolution.rawValue)", sender: .system, messageType: .text)
