@@ -7,7 +7,7 @@ final class CouncilOrchestrator: @unchecked Sendable {
     private let logger = Logger(subsystem: "com.gus", category: "CouncilOrchestrator")
 
     var personalityRegistry: PersonalityRegistry
-    var channelService: ChannelService
+    var modelContext: ModelContext
     var votingEngine: CouncilVotingEngine
     var fallbackExecutor: FallbackChainExecutor?
     var ollamaService: OllamaService?
@@ -21,10 +21,10 @@ final class CouncilOrchestrator: @unchecked Sendable {
     // 1d. Agent failure tracking
     private var failureCounts: [String: Int] = [:]
 
-    init(registry: PersonalityRegistry, channelService: ChannelService, votingEngine: CouncilVotingEngine) {
+    init(registry: PersonalityRegistry, votingEngine: CouncilVotingEngine, modelContext: ModelContext) {
         self.personalityRegistry = registry
-        self.channelService = channelService
         self.votingEngine = votingEngine
+        self.modelContext = modelContext
     }
 
     // MARK: - Team Assembly (static for testability)
@@ -71,12 +71,7 @@ final class CouncilOrchestrator: @unchecked Sendable {
         isRunning = true
         failureCounts = [:] // Reset failure counts at session start
 
-        // 1. Create channel
-        let channel = AgentChannel(projectID: taskID, sessionID: UUID(), name: "Council: \(taskDescription.prefix(40))")
-        modelContext.insert(channel)
-        try? modelContext.save()
-
-        // 2. Assemble team via LLM classification (or fallback to heuristic)
+        // 1. Assemble team via LLM classification (or fallback to heuristic)
         let candidateIDs = await classifyAndSelectPersonalities(taskDescription: taskDescription)
         let teamIDs = Self.assembleTeam(
             taskDescription: taskDescription,
@@ -84,38 +79,41 @@ final class CouncilOrchestrator: @unchecked Sendable {
             registry: personalityRegistry
         )
 
-        // 3. Create session
-        let session = CouncilSession(taskID: taskID, channelID: channel.id)
+        // 2. Create session (channelID kept for migration safety — pass dummy UUID)
+        let session = CouncilSession(taskID: taskID, channelID: UUID())
         session.assignedPersonalityIDs = teamIDs
         modelContext.insert(session)
         try? modelContext.save()
         activeSession = session
 
-        // Post status
-        channelService.post(message: ChannelMessage(
-            id: UUID(), channelID: channel.id, senderPersonalityID: nil,
-            senderModelID: nil, recipientPersonalityID: nil,
-            messageType: .status, content: "Council assembled: \(teamIDs.joined(separator: ", "))",
-            metadata: [:], timestamp: Date(), segmentIndex: 0
-        ))
+        // Post council start status
+        let startMsg = TaskMessage(taskID: taskID, content: "Council assembled: \(teamIDs.joined(separator: ", "))", sender: .system, messageType: .status)
+        startMsg.timelineEventTypeRaw = TimelineEventType.councilStart.rawValue
+        startMsg.councilSessionID = session.id
+        startMsg.isRead = false
+        self.modelContext.insert(startMsg)
+        try? self.modelContext.save()
 
-        // 4. Run phases
+        // 3. Run phases
         await runProposalPhase(session: session, taskContext: taskContext, modelContext: modelContext)
         guard session.phase != .failed else { isRunning = false; return }
 
         // Anti-groupthink check after proposals
-        let proposals = channelService.messages(channelID: session.channelID, ofType: .proposal)
+        let sessionID = session.id
+        let proposalType = TimelineEventType.councilProposal.rawValue
+        let proposalDescriptor = FetchDescriptor<TaskMessage>(
+            predicate: #Predicate { $0.councilSessionID == sessionID && $0.timelineEventTypeRaw == proposalType },
+            sortBy: [SortDescriptor(\TaskMessage.createdAt)]
+        )
+        let proposals = (try? self.modelContext.fetch(proposalDescriptor)) ?? []
         let groupthinkAnalysis = detectGroupthink(proposals: proposals)
         if groupthinkAnalysis.shouldTriggerDiscovery {
-            channelService.post(message: ChannelMessage(
-                id: UUID(), channelID: session.channelID,
-                senderPersonalityID: nil, senderModelID: nil,
-                recipientPersonalityID: nil,
-                messageType: .status,
-                content: "⚠️ Groupthink detected: proposals are short (\(proposals.map(\.content.count).reduce(0, +) / max(1, proposals.count)) avg chars) and highly similar. Consider adding diverse perspectives.",
-                metadata: ["groupthink": "true"],
-                timestamp: Date(), segmentIndex: 0
-            ))
+            let groupthinkMsg = TaskMessage(taskID: taskID, content: "Groupthink detected: proposals are short (\(proposals.map(\.content.count).reduce(0, +) / max(1, proposals.count)) avg chars) and highly similar. Consider adding diverse perspectives.", sender: .system, messageType: .status)
+            groupthinkMsg.timelineEventTypeRaw = TimelineEventType.status.rawValue
+            groupthinkMsg.councilSessionID = session.id
+            groupthinkMsg.isRead = false
+            self.modelContext.insert(groupthinkMsg)
+            try? self.modelContext.save()
             logger.warning("Groupthink detected in council session for task \(session.taskID)")
         }
 
@@ -129,9 +127,15 @@ final class CouncilOrchestrator: @unchecked Sendable {
         var finalWinner = tallyResult.winner
         if tallyResult.resolution == .mergeNeeded,
            let runnerUp = tallyResult.runnerUp {
-            let proposals = channelService.messages(channelID: session.channelID, ofType: .proposal)
-            let winnerProposal = proposals.first { $0.senderPersonalityID == tallyResult.winner }?.content ?? ""
-            let runnerUpProposal = proposals.first { $0.senderPersonalityID == runnerUp }?.content ?? ""
+            let mergeProposalType = TimelineEventType.councilProposal.rawValue
+            let mergeSessionID = session.id
+            let mergeProposalDescriptor = FetchDescriptor<TaskMessage>(
+                predicate: #Predicate { $0.councilSessionID == mergeSessionID && $0.timelineEventTypeRaw == mergeProposalType },
+                sortBy: [SortDescriptor(\TaskMessage.createdAt)]
+            )
+            let mergeProposals = (try? self.modelContext.fetch(mergeProposalDescriptor)) ?? []
+            let winnerProposal = mergeProposals.first { $0.personalityID == tallyResult.winner }?.content ?? ""
+            let runnerUpProposal = mergeProposals.first { $0.personalityID == runnerUp }?.content ?? ""
 
             let mergePrompt = """
             Two proposals scored very close in a council vote. Merge the best elements of both into a single coherent approach.
@@ -149,15 +153,23 @@ final class CouncilOrchestrator: @unchecked Sendable {
                 id: "consensus-builder", name: "Consensus Builder", category: .strategy,
                 mission: "Merge proposals", thinkingStyle: "Integrative", priorities: ["synthesis"]
             )) {
-                channelService.post(message: ChannelMessage(
-                    id: UUID(), channelID: session.channelID,
-                    senderPersonalityID: "consensus-builder",
-                    senderModelID: mergeResult.model,
-                    recipientPersonalityID: nil,
-                    messageType: .consensus,
-                    content: mergeResult.output,
-                    metadata: [:], timestamp: Date(), segmentIndex: 0
+                let mergeMsg = TaskMessage(taskID: taskID, content: mergeResult.output, sender: .ai, messageType: .text)
+                mergeMsg.timelineEventTypeRaw = TimelineEventType.councilDecision.rawValue
+                mergeMsg.isCollapsible = true
+                mergeMsg.personalityID = "consensus-builder"
+                mergeMsg.personalityName = "Consensus Builder"
+                mergeMsg.personalityEmoji = personalityEmoji(for: AgentPersonality.builtIn(
+                    id: "consensus-builder", name: "Consensus Builder", category: .strategy,
+                    mission: "Merge proposals", thinkingStyle: "Integrative", priorities: ["synthesis"]
                 ))
+                mergeMsg.personalityCategory = PersonalityCategory.strategy.rawValue
+                mergeMsg.councilSessionID = session.id
+                mergeMsg.expandedContent = mergeResult.output
+                mergeMsg.providerRaw = mergeResult.provider
+                mergeMsg.modelRaw = mergeResult.model
+                mergeMsg.isRead = false
+                self.modelContext.insert(mergeMsg)
+                try? self.modelContext.save()
                 finalWinner = "merged: \(tallyResult.winner) + \(runnerUp)"
             }
         }
@@ -181,6 +193,23 @@ final class CouncilOrchestrator: @unchecked Sendable {
         )
         persistDecision(decision)
 
+        // Post council decision to timeline
+        let winnerPersonality = personalityRegistry.personality(id: tallyResult.winner)
+        let decisionMsg = TaskMessage(taskID: taskID, content: "\(winnerPersonality?.name ?? tallyResult.winner) won (\(String(format: "%.1f", tallyResult.winnerScore))/10)", sender: .system, messageType: .text)
+        decisionMsg.timelineEventTypeRaw = TimelineEventType.councilDecision.rawValue
+        if let wp = winnerPersonality {
+            decisionMsg.personalityID = wp.id
+            decisionMsg.personalityName = wp.name
+            decisionMsg.personalityEmoji = personalityEmoji(for: wp)
+            decisionMsg.personalityCategory = wp.category.rawValue
+        }
+        decisionMsg.councilSessionID = session.id
+        decisionMsg.councilScore = tallyResult.winnerScore
+        decisionMsg.councilRoundCount = session.roundNumber
+        decisionMsg.isRead = false
+        self.modelContext.insert(decisionMsg)
+        try? self.modelContext.save()
+
         // 1a. Update personality confidence based on council outcome
         let winnerID = tallyResult.winner
         for personalityID in session.assignedPersonalityIDs {
@@ -202,7 +231,6 @@ final class CouncilOrchestrator: @unchecked Sendable {
         session.phase = .proposing
         try? modelContext.save()
 
-        let channelID = session.channelID
         // Resolve personalities up front so the task group closure only captures Sendable values
         let personalities: [AgentPersonality] = session.assignedPersonalityIDs.compactMap {
             personalityRegistry.personality(id: $0)
@@ -211,12 +239,12 @@ final class CouncilOrchestrator: @unchecked Sendable {
             await generateProposal(
                 personality: personality,
                 taskContext: taskContext,
-                channelID: channelID
+                session: session
             )
         }
     }
 
-    private func generateProposal(personality: AgentPersonality, taskContext: String, channelID: UUID) async {
+    private func generateProposal(personality: AgentPersonality, taskContext: String, session: CouncilSession) async {
         let prompt = """
         \(personality.systemPrompt)
 
@@ -229,16 +257,20 @@ final class CouncilOrchestrator: @unchecked Sendable {
 
         guard let result = await callLLM(prompt: prompt, personality: personality) else { return }
 
-        channelService.post(message: ChannelMessage(
-            id: UUID(), channelID: channelID,
-            senderPersonalityID: personality.id,
-            senderModelID: result.model,
-            recipientPersonalityID: nil,
-            messageType: .proposal,
-            content: result.output,
-            metadata: ["provider": result.provider],
-            timestamp: Date(), segmentIndex: 0
-        ))
+        let msg = TaskMessage(taskID: session.taskID, content: result.output, sender: .ai, messageType: .text)
+        msg.timelineEventTypeRaw = TimelineEventType.councilProposal.rawValue
+        msg.isCollapsible = true
+        msg.personalityID = personality.id
+        msg.personalityName = personality.name
+        msg.personalityEmoji = personalityEmoji(for: personality)
+        msg.personalityCategory = personality.category.rawValue
+        msg.councilSessionID = session.id
+        msg.expandedContent = result.output
+        msg.providerRaw = result.provider
+        msg.modelRaw = result.model
+        msg.isRead = false
+        modelContext.insert(msg)
+        try? modelContext.save()
     }
 
     private func runDebatePhase(session: CouncilSession, modelContext: ModelContext) async {
@@ -261,10 +293,21 @@ final class CouncilOrchestrator: @unchecked Sendable {
             }
 
             // Check early exit: if proposals are converging
-            let proposals = channelService.messages(channelID: session.channelID, ofType: .proposal)
+            let sessionID = session.id
+            let proposalType = TimelineEventType.councilProposal.rawValue
+            let proposalDescriptor = FetchDescriptor<TaskMessage>(
+                predicate: #Predicate { $0.councilSessionID == sessionID && $0.timelineEventTypeRaw == proposalType },
+                sortBy: [SortDescriptor(\TaskMessage.createdAt)]
+            )
+            let proposals = (try? self.modelContext.fetch(proposalDescriptor)) ?? []
             if proposals.count > 1 {
                 // Simple heuristic: if critiques are getting shorter, agreement is growing
-                let critiques = channelService.messages(channelID: session.channelID, ofType: .critique)
+                let critiqueType = TimelineEventType.councilCritique.rawValue
+                let critiqueDescriptor = FetchDescriptor<TaskMessage>(
+                    predicate: #Predicate { $0.councilSessionID == sessionID && $0.timelineEventTypeRaw == critiqueType },
+                    sortBy: [SortDescriptor(\TaskMessage.createdAt)]
+                )
+                let critiques = (try? self.modelContext.fetch(critiqueDescriptor)) ?? []
                 let lastRoundCritiques = critiques.suffix(session.assignedPersonalityIDs.count)
                 let avgLength = lastRoundCritiques.map(\.content.count).reduce(0, +) / max(1, lastRoundCritiques.count)
                 if avgLength < 200 && round >= 2 { break } // Short critiques = convergence
@@ -273,10 +316,14 @@ final class CouncilOrchestrator: @unchecked Sendable {
     }
 
     private func generateCritique(personality: AgentPersonality, session: CouncilSession) async {
-        let recentMessages = channelService.messagesForAgent(
-            channelID: session.channelID, personalityID: personality.id, count: 20
+        let sessionID = session.id
+        let contextDescriptor = FetchDescriptor<TaskMessage>(
+            predicate: #Predicate { $0.councilSessionID == sessionID },
+            sortBy: [SortDescriptor(\TaskMessage.createdAt)]
         )
-        let context = recentMessages.map { "[\($0.senderDisplayName)] \($0.content)" }.joined(separator: "\n\n")
+        let allMessages = (try? modelContext.fetch(contextDescriptor)) ?? []
+        let recentMessages = Array(allMessages.suffix(20))
+        let context = recentMessages.map { "[\($0.personalityName.isEmpty ? "System" : $0.personalityName)] \($0.content)" }.joined(separator: "\n\n")
 
         let prompt = """
         \(personality.systemPrompt)
@@ -294,15 +341,20 @@ final class CouncilOrchestrator: @unchecked Sendable {
 
         guard let result = await callLLM(prompt: prompt, personality: personality) else { return }
 
-        channelService.post(message: ChannelMessage(
-            id: UUID(), channelID: session.channelID,
-            senderPersonalityID: personality.id,
-            senderModelID: result.model,
-            recipientPersonalityID: nil,
-            messageType: .critique,
-            content: result.output,
-            metadata: [:], timestamp: Date(), segmentIndex: 0
-        ))
+        let msg = TaskMessage(taskID: session.taskID, content: result.output, sender: .ai, messageType: .text)
+        msg.timelineEventTypeRaw = TimelineEventType.councilCritique.rawValue
+        msg.isCollapsible = true
+        msg.personalityID = personality.id
+        msg.personalityName = personality.name
+        msg.personalityEmoji = personalityEmoji(for: personality)
+        msg.personalityCategory = personality.category.rawValue
+        msg.councilSessionID = session.id
+        msg.expandedContent = result.output
+        msg.providerRaw = result.provider
+        msg.modelRaw = result.model
+        msg.isRead = false
+        modelContext.insert(msg)
+        try? modelContext.save()
     }
 
     private func runVotingPhase(session: CouncilSession, modelContext: ModelContext) async -> TallyResult? {
@@ -310,8 +362,14 @@ final class CouncilOrchestrator: @unchecked Sendable {
         try? modelContext.save()
 
         var allVotes: [CouncilVote] = []
-        let proposalAuthors = channelService.messages(channelID: session.channelID, ofType: .proposal)
-            .compactMap(\.senderPersonalityID)
+        let sessionID = session.id
+        let proposalType = TimelineEventType.councilProposal.rawValue
+        let proposalDescriptor = FetchDescriptor<TaskMessage>(
+            predicate: #Predicate { $0.councilSessionID == sessionID && $0.timelineEventTypeRaw == proposalType },
+            sortBy: [SortDescriptor(\TaskMessage.createdAt)]
+        )
+        let proposalMessages = (try? self.modelContext.fetch(proposalDescriptor)) ?? []
+        let proposalAuthors = proposalMessages.map(\.personalityID)
 
         for voterID in session.assignedPersonalityIDs {
             guard let personality = personalityRegistry.personality(id: voterID) else { continue }
@@ -337,22 +395,26 @@ final class CouncilOrchestrator: @unchecked Sendable {
 
         let result = votingEngine.tally(votes: allVotes, weights: weights)
 
-        // Post result to channel
-        channelService.post(message: ChannelMessage(
-            id: UUID(), channelID: session.channelID,
-            senderPersonalityID: nil, senderModelID: nil, recipientPersonalityID: nil,
-            messageType: .vote,
-            content: "VOTE RESULT: \(result.winner) wins (\(String(format: "%.1f", result.winnerScore))/10, \(Int(result.agreementScore * 100))% agreement) — \(result.resolution.rawValue)",
-            metadata: ["resolution": result.resolution.rawValue],
-            timestamp: Date(), segmentIndex: 0
-        ))
+        // Post vote result to timeline
+        let voteMsg = TaskMessage(taskID: session.taskID, content: "VOTE RESULT: \(result.winner) wins (\(String(format: "%.1f", result.winnerScore))/10, \(Int(result.agreementScore * 100))% agreement) — \(result.resolution.rawValue)", sender: .system, messageType: .text)
+        voteMsg.timelineEventTypeRaw = TimelineEventType.councilVote.rawValue
+        voteMsg.councilSessionID = session.id
+        voteMsg.isRead = false
+        self.modelContext.insert(voteMsg)
+        try? self.modelContext.save()
 
         return result
     }
 
     private func generateVotes(voter: AgentPersonality, proposalAuthors: [String], session: CouncilSession) async -> [CouncilVote] {
-        let recentMessages = channelService.recentMessages(channelID: session.channelID, count: 30)
-        let context = recentMessages.map { "[\($0.senderDisplayName)] (\($0.messageType.rawValue)) \($0.content)" }.joined(separator: "\n\n")
+        let sessionID = session.id
+        let contextDescriptor = FetchDescriptor<TaskMessage>(
+            predicate: #Predicate { $0.councilSessionID == sessionID },
+            sortBy: [SortDescriptor(\TaskMessage.createdAt)]
+        )
+        let allSessionMessages = (try? modelContext.fetch(contextDescriptor)) ?? []
+        let recentMessages = Array(allSessionMessages.suffix(30))
+        let context = recentMessages.map { "[\($0.personalityName.isEmpty ? "System" : $0.personalityName)] (\($0.timelineEventTypeRaw)) \($0.content)" }.joined(separator: "\n\n")
 
         let authorsJSON = proposalAuthors.map { "\"\($0)\"" }.joined(separator: ", ")
         let prompt = """
@@ -568,7 +630,7 @@ final class CouncilOrchestrator: @unchecked Sendable {
         let shouldTriggerDiscovery: Bool  // Both flags true
     }
 
-    func detectGroupthink(proposals: [ChannelMessage]) -> GroupthinkAnalysis {
+    func detectGroupthink(proposals: [TaskMessage]) -> GroupthinkAnalysis {
         guard proposals.count >= 2 else {
             return GroupthinkAnalysis(isShallow: false, isSimilar: false, shouldTriggerDiscovery: false)
         }
@@ -603,5 +665,17 @@ final class CouncilOrchestrator: @unchecked Sendable {
             isSimilar: isSimilar,
             shouldTriggerDiscovery: isShallow && isSimilar
         )
+    }
+
+    // MARK: - Helpers
+
+    private func personalityEmoji(for personality: AgentPersonality) -> String {
+        switch personality.category {
+        case .ideation: return "✍️"
+        case .engineering: return "🏗️"
+        case .research: return "🔬"
+        case .strategy: return "📊"
+        case .qualityControl: return "🔍"
+        }
     }
 }

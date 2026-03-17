@@ -19,12 +19,17 @@ final class ModelRouter: @unchecked Sendable {
     var learningService: ModelLearningService?
     var bitNetService: BitNetService?
     var sanityChecker: ModelSanityChecker?
+    /// Calibration engine — when set, bestModel() uses per-personality scores.
+    var calibrationEngine: PersonalityCalibrationEngine?
+    /// Active personality ID — set by pipeline to influence model selection.
+    var activePersonalityID: String?
     private var _fallbackExecutor: FallbackChainExecutor?
 
     var fallbackExecutor: FallbackChainExecutor? {
         if let existing = _fallbackExecutor { return existing }
         guard let ht = healthTracker, let qg = qualityGate, let ls = learningService else { return nil }
         let executor = FallbackChainExecutor(healthTracker: ht, qualityGate: qg, learningService: ls)
+        executor.ollamaService = ollamaService
         _fallbackExecutor = executor
         return executor
     }
@@ -258,7 +263,7 @@ final class ModelRouter: @unchecked Sendable {
     // MARK: - Provider Assignment
 
     /// Assigns the best provider and model to each step based on classification and available models.
-    func assignProviders(steps: [AgentStep], taskScope: TaskScope, modelContext: ModelContext) async {
+    func assignProviders(steps: [AgentStep], taskScope: TaskScope, modelContext: ModelContext, personalityID: String? = nil) async {
         let models = await availableModels()
         guard !models.isEmpty else {
             logger.info("No models available — steps will use default provider chain")
@@ -271,7 +276,7 @@ final class ModelRouter: @unchecked Sendable {
             let classification = classifications.first { $0.stepNumber == step.stepNumber }
                 ?? StepClassification(stepNumber: step.stepNumber, type: .simple, complexity: .medium)
 
-            if let best = bestModel(for: classification, from: models) {
+            if let best = bestModel(for: classification, from: models, personalityID: personalityID) {
                 step.providerRaw = best.provider.rawValue
                 step.model = best.model
                 logger.info("Step \(step.stepNumber) '\(step.title)' → \(best.provider.rawValue):\(best.model) (type=\(classification.type.rawValue), complexity=\(classification.complexity.rawValue), score=\(String(format: "%.2f", best.capabilityScore)))")
@@ -327,9 +332,34 @@ final class ModelRouter: @unchecked Sendable {
         )
     }
 
+    /// Returns preferred provider tiers for each step type.
+    /// Writing/analysis benefit from premium models; data/simple can use cheaper ones.
+    private func preferredTiers(for stepType: StepType) -> [ModelTier] {
+        switch stepType {
+        case .writing:  return [.cloudPremium, .cloudCheap, .local]
+        case .analysis: return [.cloudPremium, .cloudCheap, .local]
+        case .code:     return [.cloudPremium, .cloudCheap, .local]
+        case .data:     return [.cloudCheap, .local, .cloudPremium]
+        case .simple:   return [.cloudCheap, .local, .cloudPremium]
+        }
+    }
+
     /// Pick the best model for a given classification.
-    private func bestModel(for classification: StepClassification, from models: [ModelOption]) -> ModelOption? {
-        // Check if any model has a strong learned skill for this task type
+    /// Checks calibration scores first, then learned skill ratings, then step-type tier preferences.
+    private func bestModel(
+        for classification: StepClassification,
+        from models: [ModelOption],
+        personalityID: String? = nil
+    ) -> ModelOption? {
+        // 1. Calibration-aware: if we have scores for this personality, use the best-calibrated model
+        if let pid = personalityID ?? activePersonalityID,
+           let calibration = calibrationEngine,
+           let best = calibration.bestModel(for: pid, availableModels: models) {
+            logger.info("Calibration pick for \(pid): \(best.provider.rawValue):\(best.model)")
+            return best
+        }
+
+        // 2. Check learned skill ratings for this task type
         let typeKey = classification.type.rawValue
         let skilled = models.filter { m in
             let key = "\(m.provider.rawValue):\(m.model)"
@@ -339,20 +369,28 @@ final class ModelRouter: @unchecked Sendable {
             return best
         }
 
+        // 3. Step-type-aware tier preferences (replaces old "always cloudCheap for medium")
+        let tierOrder = preferredTiers(for: classification.type)
+
         switch classification.complexity {
         case .low:
-            // Try best local model first to save API costs
+            // Try local first for cost savings
             let localModels = models.filter { $0.tier == .local }
             let minScore: Double = (classification.type == .simple || classification.type == .data) ? 0.3 : 0.5
             if let local = localModels.first(where: { $0.capabilityScore >= minScore }) {
                 return local
             }
-            return models.first { $0.tier == .cloudCheap } ?? models.first
+            for tier in tierOrder {
+                if let match = models.first(where: { $0.tier == tier }) { return match }
+            }
+            return models.first
 
         case .medium:
-            return models.first { $0.tier == .cloudCheap }
-                ?? models.first { $0.tier == .cloudPremium }
-                ?? models.max(by: { $0.capabilityScore < $1.capabilityScore })
+            // Use step-type tier preferences instead of always cloudCheap
+            for tier in tierOrder {
+                if let match = models.first(where: { $0.tier == tier }) { return match }
+            }
+            return models.max(by: { $0.capabilityScore < $1.capabilityScore })
 
         case .high:
             return models.first { $0.tier == .cloudPremium }
