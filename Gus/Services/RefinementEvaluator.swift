@@ -51,7 +51,8 @@ struct RefinementEvaluator: Sendable {
                     let response = try await ollama.generate(
                         model: model.name,
                         prompt: userPrompt,
-                        system: roleSystemPrompt
+                        system: roleSystemPrompt,
+                        temperature: 0.3
                     )
                     let parsed = parseScore(from: response.response)
                     let evaluatorID = "ollama:\(model.name)"
@@ -116,7 +117,7 @@ struct RefinementEvaluator: Sendable {
         - 0.7-0.8: Meets requirements with minor issues
         - 0.9-1.0: Excellent, fully meets or exceeds requirements
 
-        Output ONLY a JSON object: {"score": N.N, "feedback": "specific issues or praise"}
+        Output ONLY: {"score": N.N, "feedback": "specific issues or praise"}
         """
     }
 

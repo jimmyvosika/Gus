@@ -173,7 +173,7 @@ final class OllamaService: @unchecked Sendable {
     // MARK: - Generate
 
     /// Generate a completion using a local model.
-    func generate(model: String, prompt: String, system: String? = nil) async throws -> GenerateResponse {
+    func generate(model: String, prompt: String, system: String? = nil, temperature: Double? = nil) async throws -> GenerateResponse {
         let url = URL(string: "\(baseURL)/api/generate")!
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
@@ -187,6 +187,9 @@ final class OllamaService: @unchecked Sendable {
         ]
         if let system {
             payload["system"] = system
+        }
+        if let temperature {
+            payload["options"] = ["temperature": temperature]
         }
 
         request.httpBody = try JSONSerialization.data(withJSONObject: payload)
