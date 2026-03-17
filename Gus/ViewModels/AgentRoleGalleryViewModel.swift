@@ -59,6 +59,9 @@ final class AgentRoleGalleryViewModel: @unchecked Sendable {
         newRole.temperature = temperature
         newRole.negativeConstraints = negativeConstraints
         newRole.pipelinePhases = role.pipelinePhases
+        newRole.projectScope = role.projectScope
+        newRole.domain = role.domain
+        newRole.parentSlug = role.parentSlug
         newRole.promptHash = AgentRole.computePromptHash(for: systemPrompt)
         newRole.isBuiltin = false
         newRole.isActive = true
@@ -86,6 +89,9 @@ final class AgentRoleGalleryViewModel: @unchecked Sendable {
         dup.temperature = role.temperature
         dup.negativeConstraints = role.negativeConstraints
         dup.pipelinePhases = role.pipelinePhases
+        dup.projectScope = role.projectScope
+        dup.domain = role.domain
+        dup.parentSlug = role.parentSlug
         dup.promptHash = role.promptHash
         dup.isBuiltin = false
         dup.isActive = true

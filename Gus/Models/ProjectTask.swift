@@ -36,6 +36,8 @@ final class ProjectTask {
     var intakeSkipped: Bool = false
     /// JSON-encoded [String] of absolute file paths attached during intake
     var intakeAttachmentPathsData: Data = Data()
+    /// JSON-encoded StaffingPlan from role recruitment
+    var staffingPlanData: String = ""
     var createdAt: Date
 
     var project: Project?
