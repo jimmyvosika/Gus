@@ -7,6 +7,12 @@ struct CalibrationSettingsPane: View {
     @Query(sort: \CalibrationMatrix.compositeMean, order: .reverse) private var matrixEntries: [CalibrationMatrix]
     @Query(sort: \CalibrationRun.startedAt, order: .reverse) private var recentRuns: [CalibrationRun]
 
+    @Query(
+        filter: #Predicate<AuditEvent> { $0.kindRaw.contains("alibration") || $0.kindRaw.contains("atrixRebuilt") },
+        sort: \AuditEvent.timestamp,
+        order: .reverse
+    ) private var calibrationEvents: [AuditEvent]
+
     @State private var selectedMode: CalibrationMode = .standard
     @State private var isRunning: Bool = false
     @State private var runProgress: Double = 0
@@ -27,6 +33,9 @@ struct CalibrationSettingsPane: View {
                 }
                 staleAlertsSection
                 manualRunSection
+                if !calibrationEvents.isEmpty {
+                    recentActivitySection
+                }
             }
             .padding()
         }
@@ -254,11 +263,15 @@ struct CalibrationSettingsPane: View {
         GroupBox("Run Calibration") {
             VStack(alignment: .leading, spacing: 12) {
                 Picker("Mode", selection: $selectedMode) {
-                    Text("Quick (8 prompts, 1 run)").tag(CalibrationMode.quick)
-                    Text("Standard (30 prompts, 3 runs)").tag(CalibrationMode.standard)
-                    Text("Full (all prompts, 5 runs)").tag(CalibrationMode.full)
+                    Text("Quick").tag(CalibrationMode.quick)
+                    Text("Standard").tag(CalibrationMode.standard)
+                    Text("Full").tag(CalibrationMode.full)
                 }
                 .pickerStyle(.segmented)
+
+                Text(modeDescription)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
 
                 if isRunning {
                     ProgressView("Calibrating...", value: runProgress, total: 1.0)
@@ -279,6 +292,78 @@ struct CalibrationSettingsPane: View {
                         .foregroundStyle(.red)
                 }
             }
+        }
+    }
+
+    private var modeDescription: String {
+        switch selectedMode {
+        case .quick: "8 prompts · 1 run per pair · fastest"
+        case .standard: "30 prompts · 3 runs per pair · recommended"
+        case .full: "All 35 prompts · 5 runs per pair · most accurate"
+        case .projectScoped: "Project-scoped prompts only"
+        }
+    }
+
+    // MARK: - Recent Activity
+
+    private var recentActivitySection: some View {
+        GroupBox("Recent Activity") {
+            VStack(alignment: .leading, spacing: 4) {
+                ForEach(calibrationEvents.prefix(20), id: \.id) { event in
+                    HStack(spacing: 8) {
+                        Image(systemName: eventIcon(event.kindRaw))
+                            .font(.caption2)
+                            .foregroundStyle(eventColor(event.kindRaw))
+                            .frame(width: 14)
+                        Text(eventLabel(event))
+                            .font(.caption)
+                            .lineLimit(1)
+                        Spacer()
+                        Text(event.timestamp.formatted(.relative(presentation: .named)))
+                            .font(.caption2)
+                            .foregroundStyle(.tertiary)
+                    }
+                    .padding(.vertical, 1)
+                }
+            }
+        }
+    }
+
+    private func eventIcon(_ kind: String) -> String {
+        switch kind {
+        case "calibrationStarted":   "play.circle"
+        case "calibrationPairCompleted": "checkmark.circle"
+        case "calibrationCompleted": "checkmark.circle.fill"
+        case "calibrationFailed":    "xmark.circle"
+        case "matrixRebuilt":        "arrow.triangle.2.circlepath"
+        default: "circle"
+        }
+    }
+
+    private func eventColor(_ kind: String) -> Color {
+        switch kind {
+        case "calibrationCompleted": .green
+        case "calibrationFailed":    .red
+        case "matrixRebuilt":        .blue
+        default: .secondary
+        }
+    }
+
+    private func eventLabel(_ event: AuditEvent) -> String {
+        switch event.kindRaw {
+        case "calibrationStarted":
+            return "Calibration started"
+        case "calibrationPairCompleted":
+            let model = event.modelID ?? "unknown"
+            return "Pair scored · \(model)"
+        case "calibrationCompleted":
+            return "Calibration complete"
+        case "calibrationFailed":
+            return "Calibration failed"
+        case "matrixRebuilt":
+            return "Matrix rebuilt"
+        default:
+            return event.kindRaw
         }
     }
 }
