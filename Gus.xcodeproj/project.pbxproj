@@ -262,6 +262,7 @@
 		D54D14207259FB1CA145004C /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = B5D013048CE85B15EC8F26FF /* Assets.xcassets */; };
 		D63C7FDBC9CB26120F51591C /* TriageItemRow.swift in Sources */ = {isa = PBXBuildFile; fileRef = C3A7B20C6E1583AC4C7FD625 /* TriageItemRow.swift */; };
 		D65BA44E29D6209B2375D397 /* PlannerServiceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0C5046936344BA1F04793757 /* PlannerServiceTests.swift */; };
+		D82682164E980B1A184D9453 /* SafetySettingsPane.swift in Sources */ = {isa = PBXBuildFile; fileRef = 25340C8F5C8794E9863F8709 /* SafetySettingsPane.swift */; };
 		D935E0F33B76CBE0EAB4D683 /* SecretsStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 063D42783275620D5FFCD25D /* SecretsStore.swift */; };
 		D96B55C36935B00B2D7D4609 /* CompletedTaskDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 84E916FE43CB772F026433C5 /* CompletedTaskDetailView.swift */; };
 		D9DF6F0829C6005F7D10EC77 /* TranscriptParserTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFB799B0DA7786EC9201522D /* TranscriptParserTests.swift */; };
@@ -366,6 +367,7 @@
 		21E297C3A213E86B529589C6 /* WorkItem.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkItem.swift; sourceTree = "<group>"; };
 		24A9721FF8455D59C37B9A31 /* HistoryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HistoryView.swift; sourceTree = "<group>"; };
 		251C4626B16282162E7BA53B /* EmailClassifierTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EmailClassifierTests.swift; sourceTree = "<group>"; };
+		25340C8F5C8794E9863F8709 /* SafetySettingsPane.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SafetySettingsPane.swift; sourceTree = "<group>"; };
 		26F7BC161CF734E2EBBD6B19 /* QuestionFlowView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuestionFlowView.swift; sourceTree = "<group>"; };
 		27E032BFA291A299FB23DCFC /* PlannerService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlannerService.swift; sourceTree = "<group>"; };
 		2AD723C0714EC7BB043E6249 /* AgentPipeline.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentPipeline.swift; sourceTree = "<group>"; };
@@ -968,6 +970,7 @@
 				CE6A376E2B9441B0E787C557 /* GeneralSettingsPane.swift */,
 				D87453213893B06006289D43 /* LocalModelsSettingsPane.swift */,
 				425719B30F58F0C3FDEE3853 /* PersonalitiesSettingsPane.swift */,
+				25340C8F5C8794E9863F8709 /* SafetySettingsPane.swift */,
 				F58B736EF8A5707D5B6B8F55 /* SecretsSettingsPane.swift */,
 				6B6F53D27A9690F1514A103C /* SettingsView.swift */,
 				8A7FF124A4ECAC778F6026A4 /* WhatsAppSettingsPane.swift */,
@@ -1436,6 +1439,7 @@
 				13CF8C7511670C774DF00598 /* RuleTemplateProvider.swift in Sources */,
 				32FC8E9D3C0A87B5590EAA5F /* RuleTemplateSheet.swift in Sources */,
 				B36B50730F1355F7A37A7350 /* RunnerService.swift in Sources */,
+				D82682164E980B1A184D9453 /* SafetySettingsPane.swift in Sources */,
 				31F2D2A351598A2DB3892D1D /* ScheduleGridView.swift in Sources */,
 				89BEDB09CCD7E75F48A4C882 /* ScheduleService.swift in Sources */,
 				1148D0F3FEE6F01EDBDF8E75 /* SchedulingContext.swift in Sources */,
