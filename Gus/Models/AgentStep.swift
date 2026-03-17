@@ -29,6 +29,7 @@ final class AgentStep {
     var outputTokens: Int = 0
     var totalTokens: Int = 0
     var estimatedCostCents: Int = 0
+    var estimatedTokens: Int = 0
 
     // Dependencies
     var dependsOnStepIDsData: Data = Data()

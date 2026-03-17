@@ -15,6 +15,7 @@ final class ProjectTask {
     var waitingOnName: String? = nil
     var reminderDate: Date? = nil
     var estimatedMinutes: Int = 0
+    var estimatedTotalTokens: Int = 0
     var recurringSchedule: String = ""
     var isAITask: Bool = false
     var ownerRaw: String = "human"
