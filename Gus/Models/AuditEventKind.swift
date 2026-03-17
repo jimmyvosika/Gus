@@ -36,6 +36,10 @@ enum AuditEventKind: Codable, Sendable, Equatable {
     // Waiting state events
     case taskUnblocked(previousState: String, waitedSeconds: Double)
 
+    // MCP tool events
+    case toolCallExecuted(stepID: UUID, toolName: String, serverKey: String, modelID: String, durationMs: Int)
+    case toolCallFailed(stepID: UUID, toolName: String, serverKey: String, modelID: String, error: String)
+
     /// Stable string discriminator for SwiftData predicate filtering.
     var discriminator: String {
         switch self {
@@ -60,6 +64,8 @@ enum AuditEventKind: Codable, Sendable, Equatable {
         case .circuitBreakerTripped: "circuitBreakerTripped"
         case .archivalCompleted: "archivalCompleted"
         case .taskUnblocked: "taskUnblocked"
+        case .toolCallExecuted: "toolCallExecuted"
+        case .toolCallFailed: "toolCallFailed"
         }
     }
 }
