@@ -19,6 +19,7 @@ struct CalibrationSettingsPane: View {
     @State private var selectedCellID: PersistentIdentifier? = nil
     @State private var judgeBackend: String = ""
     @State private var lastJudgeError: String? = nil
+    @State private var claudeKeyIsConfigured: Bool = false
     @State private var detailPair: PairInfo? = nil
 
     private var selectedCell: CalibrationMatrix? {
@@ -52,8 +53,9 @@ struct CalibrationSettingsPane: View {
             )
         }
         .task {
-            // Poll engine progress to surface judge backend label
+            // Poll engine state: key status + running progress
             while !Task.isCancelled {
+                claudeKeyIsConfigured = await roleCalibrationEngine?.isClaudeKeyConfigured ?? false
                 if let backend = await roleCalibrationEngine?.progress?.judgeBackend {
                     judgeBackend = backend
                 }
@@ -98,9 +100,7 @@ struct CalibrationSettingsPane: View {
 
     private var judgeStatusRow: some View {
         HStack(spacing: 6) {
-            let hasKey = !(roleCalibrationEngine == nil)
-            // We can't directly read the actor property from here, so infer from lastJudgeError and judgeBackend
-            if judgeBackend.contains("Claude API") {
+            if claudeKeyIsConfigured {
                 Image(systemName: "checkmark.seal.fill").foregroundStyle(.green)
                 Text("Judge: Claude API (claude-haiku)").font(.caption)
             } else if let err = lastJudgeError {
@@ -113,7 +113,7 @@ struct CalibrationSettingsPane: View {
                 Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
                 VStack(alignment: .leading, spacing: 2) {
                     Text("No Claude API key — scoring disabled").font(.caption.weight(.medium)).foregroundStyle(.orange)
-                    Text("Add key 'claude-api-key' in Settings → Secrets to enable judge scoring.")
+                    Text("Add key 'claude-api-key' in Settings \u{2192} Secrets to enable judge scoring.")
                         .font(.caption2).foregroundStyle(.secondary)
                 }
             }

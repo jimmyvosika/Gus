@@ -20,6 +20,8 @@ actor RoleCalibrationEngine {
 
     func setClaudeAPIKey(_ key: String?) { claudeAPIKey = key }
 
+    var isClaudeKeyConfigured: Bool { !(claudeAPIKey ?? "").isEmpty }
+
     private(set) var isRunning: Bool = false
     private(set) var lastCalibrationCompletedAt: Date? = nil
 
