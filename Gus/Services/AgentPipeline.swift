@@ -1778,7 +1778,14 @@ final class AgentPipeline: @unchecked Sendable {
                                         }
                                     }
                                 } else {
-                                    // No verifier — original behavior
+                                    // No verifier — still run refinement if verify role available
+                                    let refinementPassed = await runRefinementLoop(step: step, producerModelID: "\(currentProvider.label):\(effectiveModel)")
+                                    if !refinementPassed && step.refinementAttempts < step.maxRefinementIterations {
+                                        verificationCorrection = "REFINEMENT FEEDBACK: " + step.errorMessage
+                                        step.status = .running
+                                        step.completedAt = nil
+                                        continue
+                                    }
                                     postMessage(content: "Step \(step.stepNumber) completed: \(step.title)", type: .status, timelineEvent: .stepComplete, provider: currentProvider, model: effectiveModel, stepNumber: step.stepNumber)
                                     modelRouter?.recordOutcome(stepProvider: currentProvider, stepModel: effectiveModel, taskType: "general", succeeded: true)
                                     succeeded = true
