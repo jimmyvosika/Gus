@@ -26,6 +26,14 @@ enum EmailInboxFilter: String, CaseIterable {
     }
 }
 
+struct SenderGroup: Identifiable {
+    let id: String  // domain
+    let domain: String
+    let senderAddresses: [String]
+    let messages: [EmailMessage]
+    var count: Int { messages.count }
+}
+
 @Observable
 final class EmailInboxViewModel {
     private let modelContext: ModelContext
@@ -217,6 +225,75 @@ final class EmailInboxViewModel {
             selectedMessageID = nil
         }
         refresh()
+    }
+
+    @MainActor
+    func confirmCategory(_ message: EmailMessage) {
+        let svc = syncService
+        Task { await svc.confirmCategory(message: message) }
+        refresh()
+    }
+
+    // MARK: - Batch Confirmation
+
+    /// Categories eligible for batch confirmation. Phishing is excluded (too destructive).
+    static let batchEligibleCategories: Set<GusEmailCategory> = [.junk, .newsletters, .orders, .offers]
+
+    /// Group unconfirmed messages in a category by sender domain.
+    func senderGroups(for category: GusEmailCategory) -> [SenderGroup] {
+        let categoryRaw = category.rawValue
+        let desc = FetchDescriptor<EmailMessage>(
+            predicate: #Predicate<EmailMessage> {
+                $0.gusCategoryRaw == categoryRaw && $0.userConfirmedCategory == false
+            },
+            sortBy: [SortDescriptor(\.fromAddress)]
+        )
+        guard let messages = try? modelContext.fetch(desc) else { return [] }
+
+        var grouped: [String: (addresses: Set<String>, messages: [EmailMessage])] = [:]
+        for msg in messages {
+            let domain = msg.fromAddress.lowercased().components(separatedBy: "@").last ?? ""
+            if var existing = grouped[domain] {
+                existing.addresses.insert(msg.fromAddress.lowercased())
+                existing.messages.append(msg)
+                grouped[domain] = existing
+            } else {
+                grouped[domain] = (addresses: [msg.fromAddress.lowercased()], messages: [msg])
+            }
+        }
+
+        return grouped.map { domain, value in
+            SenderGroup(
+                id: domain,
+                domain: domain,
+                senderAddresses: Array(value.addresses).sorted(),
+                messages: value.messages
+            )
+        }.sorted { $0.count > $1.count }
+    }
+
+    /// Confirm all messages in a sender group.
+    @MainActor
+    func confirmSenderGroup(group: SenderGroup, category: GusEmailCategory) {
+        let svc = syncService
+        for message in group.messages {
+            if category == .junk {
+                Task { await svc.confirmJunk(message: message) }
+            } else {
+                Task { await svc.confirmCategory(message: message) }
+            }
+        }
+        refresh()
+    }
+
+    /// Confirm all unconfirmed messages in a folder (batch).
+    @MainActor
+    func confirmAllInFolder(category: GusEmailCategory) {
+        guard Self.batchEligibleCategories.contains(category) else { return }
+        let groups = senderGroups(for: category)
+        for group in groups {
+            confirmSenderGroup(group: group, category: category)
+        }
     }
 
     func unreadCountFor(filter: EmailInboxFilter) -> Int {
