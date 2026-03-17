@@ -25,6 +25,8 @@ final class AgentScheduler: @unchecked Sendable {
     var personalityRegistry: PersonalityRegistry?
     var personalityDiscovery: PersonalityDiscovery?
     var calibrationEngine: PersonalityCalibrationEngine?
+    /// Role recruitment service — staffs tasks with best-fit roles per phase.
+    var roleRecruitmentService: RoleRecruitmentService?
     var blastRadiusGuard: BlastRadiusGuard?
     var tokenBudgetMonitor: TokenBudgetMonitor?
     var budgetEnforcementService: BudgetEnforcementService?
@@ -1360,6 +1362,7 @@ final class AgentScheduler: @unchecked Sendable {
         pipeline.budgetEnforcementService = budgetEnforcementService
         pipeline.auditLedger = auditLedger
         pipeline.roleModelContext = modelContext
+        pipeline.roleRecruitmentService = roleRecruitmentService
 
         // Assign personality from most recent council decision for this task
         if let council = councilOrchestrator, let registry = personalityRegistry {
@@ -1410,6 +1413,7 @@ final class AgentScheduler: @unchecked Sendable {
         pipeline.budgetEnforcementService = budgetEnforcementService
         pipeline.auditLedger = auditLedger
         pipeline.roleModelContext = modelContext
+        pipeline.roleRecruitmentService = roleRecruitmentService
         activePipelines[taskID] = pipeline
 
         Task {

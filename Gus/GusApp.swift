@@ -32,6 +32,7 @@ struct GusApp: App {
     private var dmsTimer: Timer?
     private var budgetEnforcementService: BudgetEnforcementService?
     private var auditLedger: AuditLedgerService?
+    private var roleRecruitmentService: RoleRecruitmentService?
 
     private static let schema = Schema([
         Project.self, ProjectRules.self, Week.self,
@@ -176,6 +177,15 @@ struct GusApp: App {
         council.fallbackExecutor = councilRouter.fallbackExecutor
         discovery.fallbackExecutor = councilRouter.fallbackExecutor
 
+        // Role Recruitment Service — must be after councilRouter so fallbackExecutor is available
+        let recruitmentContext = ModelContext(container)
+        let recruitment = RoleRecruitmentService(
+            modelContext: recruitmentContext,
+            fallbackExecutor: councilRouter.fallbackExecutor
+        )
+        self.roleRecruitmentService = recruitment
+        vm.agentScheduler.roleRecruitmentService = recruitment
+
         // Wire threat filter pipeline for email security scoring
         if let executor = councilRouter.fallbackExecutor {
             let threatPipeline = ThreatFilterPipeline(fallbackExecutor: executor)
@@ -231,11 +241,12 @@ struct GusApp: App {
 
         // Dead man's switch check every 30 minutes
         let scheduler = vm.agentScheduler
-        self.dmsTimer = Timer.scheduledTimer(withTimeInterval: 1800, repeats: true) { [weak dms, weak budgetService, weak auditLedger, weak scheduler] _ in
+        self.dmsTimer = Timer.scheduledTimer(withTimeInterval: 1800, repeats: true) { [weak dms, weak budgetService, weak auditLedger, weak scheduler, weak recruitment] _ in
             dms?.checkAndTrip()
             budgetService?.resetIfNewMonth()
             auditLedger?.archiveIfNeeded()
             scheduler?.checkScheduleUnblocks()
+            recruitment?.archiveUnusedRoles()
         }
 
         // Start the local API server for agent integration
