@@ -33,12 +33,14 @@ Tracks how often a user confirms GUS's classification for a given sender pattern
 
 **Key methods:**
 - `recordConfirmation(aiConfidence: Double)` — increments count, adds `1 × aiConfidence` to weightedScore, updates lastConfirmedAt
-- `undoConfirmation(aiConfidence: Double)` — decrements count, subtracts confidence from weightedScore
+- `undoConfirmation(aiConfidence: Double)` — decrements count, subtracts confidence from weightedScore, floors at 0.0 (never goes negative)
 
 **Computed property:**
 - `autonomyTier: AutonomyTier` — `.suggest` if weightedScore < 3.0, `.autoAct` if >= 3.0
 
 **Uniqueness:** One pattern per `(accountID, senderAddress, gusCategory)` triple.
+
+**Note:** `senderAddress` maps to `EmailMessage.fromAddress` (lowercased). `senderDomain` is extracted as everything after `@`.
 
 ### EmailAutoRule (SwiftData @Model)
 
@@ -67,15 +69,19 @@ Tracks auto-acted messages for the daily Morning Review digest.
 | `id` | `UUID` | `UUID()` | Primary key |
 | `accountID` | `UUID` | `UUID()` | Email account scope |
 | `messageID` | `UUID` | `UUID()` | Reference to EmailMessage |
-| `senderAddress` | `String` | `""` | For grouping |
+| `providerMessageID` | `String` | `""` | Server-side message ID (for undo moves) |
+| `senderAddress` | `String` | `""` | For grouping + display |
 | `senderDomain` | `String` | `""` | For grouping |
+| `subject` | `String` | `""` | For display when message is deleted |
 | `gusCategoryRaw` | `String` | `""` | What GUS categorized it as |
 | `aiConfidence` | `Double` | `0.0` | Confidence at time of action (for undo score adjustment) |
 | `actedAt` | `Date` | `Date()` | When auto-acted |
 | `isReviewed` | `Bool` | `false` | Marked true when user sees digest |
 | `isUndone` | `Bool` | `false` | User reversed this action |
 
-### AutonomyTier Enum (in Enums.swift)
+**Self-sufficient rendering:** Stores enough info (sender, domain, subject, category) to render in the digest even if the referenced EmailMessage is deleted.
+
+### AutonomyTier Enum (in ThreatEnums.swift)
 
 ```swift
 enum AutonomyTier: String, Codable, Sendable {
@@ -95,8 +101,13 @@ Core service managing pattern tracking, autonomy decisions, and rule suggestions
 
 ### Methods
 
-**`recordConfirmation(message: EmailMessage)`**
-Called after each confirmation action. Extracts sender address + domain, looks up or creates the `ConfirmationPattern` for `(accountID, senderAddress, gusCategory)`, calls `recordConfirmation(aiConfidence:)` using `message.threatConfidence` (falls back to 0.5 if no threat assessment).
+**`recordConfirmation(accountID: UUID, fromAddress: String, category: GusEmailCategory, aiConfidence: Double)`**
+Called after each confirmation action. Takes extracted values (not the message object) because `confirmPhishing`/`blockSender` may delete the message. Extracts domain from `fromAddress`, looks up or creates the `ConfirmationPattern` for `(accountID, senderAddress, gusCategory)`, calls `recordConfirmation(aiConfidence:)`. If `aiConfidence` is 0, falls back to 0.5.
+
+**Important:** Must be called BEFORE any `modelContext.delete(message)` in `confirmPhishing`/`blockSender`.
+
+**`recordRejection(accountID: UUID, fromAddress: String, originalCategory: GusEmailCategory, aiConfidence: Double)`**
+Called by `confirmNotJunk` only. Decrements the pattern for the ORIGINAL category (the one GUS got wrong), not `.inbox`. Looks up the `ConfirmationPattern` for `(accountID, senderAddress, originalCategory)` and calls `undoConfirmation(aiConfidence:)`. This teaches GUS that its classification was wrong for this sender.
 
 **`autonomyTier(for senderAddress: String, category: GusEmailCategory, accountID: UUID) → AutonomyTier`**
 Priority order:
@@ -104,8 +115,10 @@ Priority order:
 2. Check `ConfirmationPattern` — if `weightedScore >= 3.0`, return `.autoAct`
 3. Default: `.suggest`
 
+**Note on EmailAutoRule value:** At `.autoAct` tier, an `EmailAutoRule` behaves like a `ConfirmationPattern` at `.autoAct` for tier purposes. The key difference is that an `EmailAutoRule` also **overrides the AI category assignment** (Section 5) — the rule's category is used instead of AI classification. This is the primary value: deterministic category assignment vs. probabilistic AI.
+
 **`pendingRuleSuggestions(accountID: UUID) → [(domain: String, category: GusEmailCategory, score: Double)]`**
-Fetches patterns where `weightedScore >= 5.0` OR `confirmationCount >= 6`, grouped by domain, that don't already have a matching `EmailAutoRule` and haven't been dismissed (`suggestionDismissedAt == nil`).
+Aggregates all `ConfirmationPattern` entries for a domain+category, summing their `weightedScore`. Suggests a rule when the **aggregated domain score** >= 5.0 OR **aggregated confirmationCount** >= 6, AND no matching `EmailAutoRule` exists, AND no pattern for that domain+category has `suggestionDismissedAt` set. This means `noreply@store.com` (score 3.0) + `promotions@store.com` (score 2.5) = domain score 5.5, which triggers a suggestion for `store.com`.
 
 **`acceptRuleSuggestion(accountID: UUID, domain: String, category: GusEmailCategory)`**
 Creates an `EmailAutoRule` with `matchType: "domain"`, `isFullyAutonomous: false`.
@@ -120,10 +133,26 @@ Sets `isFullyAutonomous = true`, `promotedAt = Date()`. Messages matching this r
 
 ## 3. Batch Confirmation
 
+### New Lightweight Confirmation Method
+
+The existing codebase has `confirmJunk`, `confirmPhishing`, `confirmNotJunk`, and `blockSender` — all with heavy side effects. For non-threat categories (newsletters, orders, offers), add a generic method:
+
+**`confirmCategory(message: EmailMessage)` in EmailSyncService:**
+- Sets `message.userConfirmedCategory = true`
+- Calls `confirmationPatternService.recordConfirmation(...)` with extracted values
+- No server-side move (message is already in the correct GUS folder)
+- No sender trust changes
+
+### Batch-Eligible Categories
+
+Batch confirmation is available for: **junk, newsletters, orders, offers**.
+
+**Phishing is excluded from batch operations.** Confirming phishing permanently deletes messages and blacklists senders — too destructive for a single click. Phishing must be confirmed one message at a time via the existing `confirmPhishing` method.
+
 ### EmailInboxViewModel Additions
 
 **Per-folder bulk confirm:**
-- `confirmAllInFolder(category: GusEmailCategory)` — fetches all unconfirmed messages in the current GUS folder, calls the appropriate confirmation method for each, feeds all into `ConfirmationPatternService.recordConfirmation()`.
+- `confirmAllInFolder(category: GusEmailCategory)` — fetches all unconfirmed messages in the current GUS folder. For `.junk`, calls `confirmJunk` per message. For `.newsletters`/`.orders`/`.offers`, calls `confirmCategory` per message.
 
 **Smart grouping:**
 - `senderGroups(for category: GusEmailCategory) → [SenderGroup]` — groups unconfirmed messages by sender domain.
@@ -142,7 +171,7 @@ struct SenderGroup: Identifiable {
 
 ### UI Surface
 
-GUS folder views (junk, newsletters, orders, offers, phishing) get a "Confirm All" button in the toolbar. Below the message list, a grouped view shows sender domains with counts:
+GUS folder views (junk, newsletters, orders, offers) get a "Confirm All" button in the toolbar. **Phishing folder does NOT get batch confirm.** Below the message list, a grouped view shows sender domains with counts:
 
 ```
 ┌─────────────────────────────────────────┐
@@ -214,7 +243,8 @@ Each group row is expandable to see individual messages. No selective exclude wi
 New inbox message arrives
   → Threat pipeline assesses + assignGusCategory()
   → Check trusted sender override (existing) → force to .inbox if trusted
-  → Check EmailAutoRule match → if hit, use rule's category (override AI)
+    (Trusted sender ALWAYS wins — overrides both AI and EmailAutoRule)
+  → If not trusted, check EmailAutoRule match → if hit, use rule's category (override AI)
   → Determine autonomyTier via ConfirmationPatternService
 
   If .suggest (default):
@@ -233,9 +263,11 @@ New inbox message arrives
 
 The server-side move is identical in all three tiers. The difference is purely in tracking/visibility. Zero new API calls — just local bookkeeping.
 
+**Phishing auto-act behavior:** Auto-act for `.phishing` moves to the "GUS - Phishing" folder (NOT permanent delete). Only explicit user confirmation via `confirmPhishing` triggers permanent delete + blacklist. This is critical — auto-deletion of messages is too destructive for pattern-based autonomy.
+
 ### EmailAutoRule Override
 
-Before AI classification determines category, check `EmailAutoRule` matches:
+After the trusted sender check (which always wins), check `EmailAutoRule` matches:
 1. Exact sender match (`matchType == "sender"`)
 2. Domain match (`matchType == "domain"`)
 
@@ -243,13 +275,44 @@ If a rule matches, set `msg.gusCategory` to the rule's category. The threat pipe
 
 ### Confirmation Method Wiring
 
-Each of the 4 existing confirmation methods in `EmailSyncService` (`confirmJunk`, `confirmPhishing`, `confirmNotJunk`, `blockSender`) gets one additional call at the end:
-
+**`confirmJunk`:** Before return, call:
 ```swift
-confirmationPatternService?.recordConfirmation(message: message)
+confirmationPatternService?.recordConfirmation(
+    accountID: message.accountID, fromAddress: message.fromAddress,
+    category: .junk, aiConfidence: message.threatConfidence
+)
 ```
 
-The service extracts sender, domain, category, and confidence from the message. No changes to existing confirmation logic.
+**`confirmPhishing` and `blockSender`:** Extract values BEFORE `modelContext.delete(message)`:
+```swift
+let addr = message.fromAddress
+let confidence = message.threatConfidence
+let acctID = message.accountID
+// ... existing delete logic ...
+confirmationPatternService?.recordConfirmation(
+    accountID: acctID, fromAddress: addr,
+    category: .phishing, aiConfidence: confidence
+)
+```
+
+**`confirmNotJunk`:** Calls `recordRejection` instead, passing the ORIGINAL category:
+```swift
+let originalCategory = message.gusCategory ?? .junk  // what GUS originally assigned
+confirmationPatternService?.recordRejection(
+    accountID: message.accountID, fromAddress: message.fromAddress,
+    originalCategory: originalCategory, aiConfidence: message.threatConfidence
+)
+```
+
+**`confirmCategory` (new):** For newsletters/orders/offers:
+```swift
+confirmationPatternService?.recordConfirmation(
+    accountID: message.accountID, fromAddress: message.fromAddress,
+    category: message.gusCategory ?? .inbox, aiConfidence: message.threatConfidence
+)
+```
+
+No changes to existing confirmation logic beyond these additions.
 
 ---
 
@@ -260,7 +323,7 @@ The service extracts sender, domain, category, and confidence from the message. 
 | `Gus/Models/ConfirmationPattern.swift` | New model |
 | `Gus/Models/EmailAutoRule.swift` | New model |
 | `Gus/Models/AutoActDigestEntry.swift` | New model |
-| `Gus/Models/Enums.swift` | Add `AutonomyTier` enum |
+| `Gus/Models/ThreatEnums.swift` | Add `AutonomyTier` enum (email-specific, alongside `GusEmailCategory`) |
 | `Gus/Services/Email/ConfirmationPatternService.swift` | New service |
 | `Gus/Services/EmailSyncService.swift` | Wire confirmationPatternService, add tier check in auto-move, add digest entry creation |
 | `Gus/ViewModels/EmailInboxViewModel.swift` | Add batch confirm, sender grouping, SenderGroup struct |
@@ -273,11 +336,11 @@ The service extracts sender, domain, category, and confidence from the message. 
 
 | Test File | Coverage |
 |-----------|----------|
-| `ConfirmationPatternTests.swift` | recordConfirmation scoring, undoConfirmation, autonomyTier thresholds |
+| `ConfirmationPatternTests.swift` | recordConfirmation scoring, undoConfirmation (floors at 0), autonomyTier thresholds |
 | `EmailAutoRuleTests.swift` | Rule matching (sender vs domain), priority over patterns, enable/disable |
-| `ConfirmationPatternServiceTests.swift` | Tier decisions, rule suggestions, accept/dismiss, promote |
+| `ConfirmationPatternServiceTests.swift` | Tier decisions, rule suggestions (domain aggregation), accept/dismiss, promote, recordRejection decrements original category |
 | `AutoMoveIntegrationTests.swift` | Tier branching in auto-move, digest entry creation, fully autonomous skips digest |
-| `BatchConfirmTests.swift` | Sender grouping, group confirm feeds pattern tracker, confirm all |
+| `BatchConfirmTests.swift` | Sender grouping, group confirm feeds pattern tracker, confirm all, phishing excluded from batch |
 | `DigestUndoTests.swift` | Undo reverses move, decrements score, tier reversion |
 
 ---
