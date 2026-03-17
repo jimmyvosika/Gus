@@ -18,6 +18,8 @@ final class AgentPipeline: @unchecked Sendable {
     var blastRadiusGuard: BlastRadiusGuard?
     /// Token budget monitor for estimate-based budget tracking
     var tokenBudgetMonitor: TokenBudgetMonitor?
+    /// Budget enforcement for per-personality monthly budget caps
+    var budgetEnforcementService: BudgetEnforcementService?
     /// Credential vault — allows pipeline steps to retrieve stored credentials for automation tasks.
     var credentialVault: CredentialVault?
     /// Smart model router — classifies steps and assigns best provider/model.
@@ -732,6 +734,21 @@ final class AgentPipeline: @unchecked Sendable {
                 return
             }
 
+            // a1b. Check personality budget
+            if let budgetService = budgetEnforcementService,
+               let personalityID = activePersonality?.id {
+                switch budgetService.canExecute(personalityID: personalityID) {
+                case .paused:
+                    isPaused = true
+                    postMessage(content: "Budget exceeded for \(activePersonality?.name ?? personalityID) — pipeline paused", type: .status)
+                    return
+                case .warning(let percent):
+                    postMessage(content: "Budget warning: \(activePersonality?.name ?? personalityID) at \(percent)% of monthly limit", type: .status)
+                case .allowed:
+                    break
+                }
+            }
+
             // a2. Check token budget
             if let monitor = tokenBudgetMonitor {
                 let taskDesc = FetchDescriptor<ProjectTask>(predicate: #Predicate { $0.id == taskID })
@@ -1071,6 +1088,10 @@ final class AgentPipeline: @unchecked Sendable {
                     circuitBreaker.recordSuccess()
                     costGuard.recordCost(taskID: taskID, cents: costCents)
                     recordTokenUsage(provider: currentProvider, usage: callResult.usage, label: "step-\(step.stepNumber)")
+                    if let budgetService = budgetEnforcementService,
+                       let personalityID = activePersonality?.id {
+                        budgetService.recordSpend(personalityID: personalityID, cents: costCents)
+                    }
 
                     // Check token budget warning
                     if let monitor = tokenBudgetMonitor,
@@ -1244,6 +1265,10 @@ final class AgentPipeline: @unchecked Sendable {
                                 circuitBreaker.recordSuccess()
                                 costGuard.recordCost(taskID: taskID, cents: costCents)
                                 recordTokenUsage(provider: currentProvider, usage: result.usage, label: "step-\(step.stepNumber)")
+                                if let budgetService = budgetEnforcementService,
+                                   let personalityID = activePersonality?.id {
+                                    budgetService.recordSpend(personalityID: personalityID, cents: costCents)
+                                }
 
                                 // Check token budget warning
                                 if let monitor = tokenBudgetMonitor,
