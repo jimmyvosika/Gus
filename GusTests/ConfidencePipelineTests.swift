@@ -60,4 +60,48 @@ struct ConfidencePipelineTests {
             Issue.record("Expected stepCompleted")
         }
     }
+
+    // MARK: - PolicyEngine confidence integration
+
+    @Test func confidenceAboveThresholdDoesNotOverride() {
+        // High confidence should not change an existing approve decision
+        let decision = PolicyDecision(decision: "approve", reason: "Test", riskLevel: "low", ruleID: nil, projectID: nil)
+        let adjusted = PolicyEngine.adjustForConfidence(decision: decision, effectiveConfidence: 0.9, threshold: 0.7)
+        #expect(adjusted.decision == "approve")
+    }
+
+    @Test func confidenceBelowThresholdEscalatesToAsk() {
+        // Low confidence on a medium-risk approve should escalate to ask
+        let decision = PolicyDecision(decision: "approve", reason: "Trust pattern", riskLevel: "medium", ruleID: nil, projectID: nil)
+        let adjusted = PolicyEngine.adjustForConfidence(decision: decision, effectiveConfidence: 0.4, threshold: 0.7)
+        #expect(adjusted.decision == "ask")
+        #expect(adjusted.reason?.contains("confidence") == true)
+    }
+
+    @Test func confidenceBelowThresholdDoesNotEscalateLowRisk() {
+        // Low confidence on low-risk approve should NOT escalate (low risk is safe)
+        let decision = PolicyDecision(decision: "approve", reason: "Low risk default", riskLevel: "low", ruleID: nil, projectID: nil)
+        let adjusted = PolicyEngine.adjustForConfidence(decision: decision, effectiveConfidence: 0.3, threshold: 0.7)
+        #expect(adjusted.decision == "approve")
+    }
+
+    @Test func confidenceDoesNotChangeDeny() {
+        // Deny decisions should never be downgraded regardless of confidence
+        let decision = PolicyDecision(decision: "deny", reason: "Critical risk", riskLevel: "critical", ruleID: nil, projectID: nil)
+        let adjusted = PolicyEngine.adjustForConfidence(decision: decision, effectiveConfidence: 0.99, threshold: 0.7)
+        #expect(adjusted.decision == "deny")
+    }
+
+    @Test func confidenceDoesNotChangeAsk() {
+        // Ask decisions should stay as ask regardless of confidence
+        let decision = PolicyDecision(decision: "ask", reason: "Rule match", riskLevel: "medium", ruleID: nil, projectID: nil)
+        let adjusted = PolicyEngine.adjustForConfidence(decision: decision, effectiveConfidence: 0.95, threshold: 0.7)
+        #expect(adjusted.decision == "ask")
+    }
+
+    @Test func zeroConfidenceEscalatesMediumRisk() {
+        let decision = PolicyDecision(decision: "approve", reason: "Trust", riskLevel: "medium", ruleID: nil, projectID: nil)
+        let adjusted = PolicyEngine.adjustForConfidence(decision: decision, effectiveConfidence: 0.0, threshold: 0.7)
+        #expect(adjusted.decision == "ask")
+    }
 }

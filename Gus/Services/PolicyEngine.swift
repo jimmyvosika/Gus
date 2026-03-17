@@ -500,6 +500,39 @@ final class PolicyEngine {
         try? modelContext.save()
     }
 
+    // MARK: - Confidence-Aware Adjustment
+
+    /// Configurable confidence threshold. Below this, medium+ risk approvals escalate to ask.
+    static let confidenceThreshold: Double = 0.7
+
+    /// Adjust a policy decision based on LLM confidence.
+    /// Only escalates "approve" → "ask" for medium/high risk when confidence is below threshold.
+    /// Never downgrades deny or ask decisions. Never escalates low-risk approvals.
+    static func adjustForConfidence(
+        decision: PolicyDecision,
+        effectiveConfidence: Double,
+        threshold: Double = PolicyEngine.confidenceThreshold
+    ) -> PolicyDecision {
+        // Only adjust approved decisions
+        guard decision.decision == "approve" else { return decision }
+
+        // Low risk is safe regardless of confidence
+        guard decision.riskLevel != "low" else { return decision }
+
+        // If confidence is below threshold, escalate to ask
+        if effectiveConfidence < threshold {
+            return PolicyDecision(
+                decision: "ask",
+                reason: "Low confidence (\(String(format: "%.0f%%", effectiveConfidence * 100))) on \(decision.riskLevel ?? "unknown")-risk action — \(decision.reason ?? "no reason")",
+                riskLevel: decision.riskLevel,
+                ruleID: decision.ruleID,
+                projectID: decision.projectID
+            )
+        }
+
+        return decision
+    }
+
     // MARK: - Rule Management
 
     func allRules() -> [PolicyRule] {
