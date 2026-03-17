@@ -1,0 +1,61 @@
+import Foundation
+
+enum AuditEventKind: Codable, Sendable, Equatable {
+    // Task lifecycle
+    case taskCreated(projectID: UUID?, source: String)
+    case taskCompleted(stepCount: Int, totalCostCents: Int, durationSeconds: Double)
+    case taskFailed(reason: String)
+
+    // Step execution (full lifecycle)
+    case stepStarted(stepID: UUID, estimatedCostCents: Int)
+    case stepCompleted(stepID: UUID, inputTokens: Int, outputTokens: Int, costCents: Int, durationSeconds: Double)
+    case stepFailed(stepID: UUID, error: String, attemptNumber: Int)
+    case stepPaused(stepID: UUID, reason: String)
+    case stepResumed(stepID: UUID)
+    case stepRetrying(stepID: UUID, attemptNumber: Int, previousError: String)
+    case modelFallback(stepID: UUID, fromModel: String, toModel: String, reason: String)
+
+    // Policy decisions
+    case policyDecision(action: String, riskLevel: String, approved: Bool, ruleID: String?)
+
+    // Budget events
+    case budgetWarning(utilization: Int)
+    case budgetPaused(spentCents: Int, limitCents: Int)
+    case budgetResumed
+    case budgetReset(previousSpendCents: Int)
+
+    // Council events
+    case councilStarted(sessionID: UUID, personalityIDs: [String])
+    case councilVoteCompleted(sessionID: UUID, winnerPersonalityID: String, agreementScore: Double)
+    case councilCompleted(sessionID: UUID, costCents: Int, rounds: Int)
+
+    // System events
+    case circuitBreakerTripped(reason: String)
+    case archivalCompleted(archivedCount: Int, remainingCount: Int)
+
+    /// Stable string discriminator for SwiftData predicate filtering.
+    var discriminator: String {
+        switch self {
+        case .taskCreated: "taskCreated"
+        case .taskCompleted: "taskCompleted"
+        case .taskFailed: "taskFailed"
+        case .stepStarted: "stepStarted"
+        case .stepCompleted: "stepCompleted"
+        case .stepFailed: "stepFailed"
+        case .stepPaused: "stepPaused"
+        case .stepResumed: "stepResumed"
+        case .stepRetrying: "stepRetrying"
+        case .modelFallback: "modelFallback"
+        case .policyDecision: "policyDecision"
+        case .budgetWarning: "budgetWarning"
+        case .budgetPaused: "budgetPaused"
+        case .budgetResumed: "budgetResumed"
+        case .budgetReset: "budgetReset"
+        case .councilStarted: "councilStarted"
+        case .councilVoteCompleted: "councilVoteCompleted"
+        case .councilCompleted: "councilCompleted"
+        case .circuitBreakerTripped: "circuitBreakerTripped"
+        case .archivalCompleted: "archivalCompleted"
+        }
+    }
+}
