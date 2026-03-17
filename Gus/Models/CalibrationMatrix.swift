@@ -37,7 +37,7 @@ final class CalibrationMatrix {
 
     // Staleness discount: 1% per day, floor at 0.7
     var stalenessDiscount: Double {
-        let days = Calendar.current.dateComponents([.day], from: lastCalibrated, to: Date()).day ?? 0
+        let days = Int(Date().timeIntervalSince(lastCalibrated) / 86400)
         return max(0.7, 1.0 - Double(days) * 0.01)
     }
 
