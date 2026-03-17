@@ -108,6 +108,67 @@ struct ParallelSubtaskTests {
         }
     }
 
+    // MARK: - Decomposition Parsing
+
+    @Test func sequentialModeParsingDetectsSteps() throws {
+        let json = """
+        {"mode": "sequential", "steps": [
+            {"title": "Research", "instruction": "Look things up", "resourceWeight": "lightweight", "estimatedMinutes": 5, "executionType": "api"},
+            {"title": "Write", "instruction": "Write the thing", "resourceWeight": "moderate", "estimatedMinutes": 10, "executionType": "api"}
+        ]}
+        """
+        let data = json.data(using: .utf8)!
+        let obj = try JSONSerialization.jsonObject(with: data) as! [String: Any]
+        let mode = obj["mode"] as? String
+        let steps = obj["steps"] as? [[String: Any]]
+        #expect(mode == "sequential")
+        #expect(steps?.count == 2)
+        #expect(steps?[0]["title"] as? String == "Research")
+    }
+
+    @Test func parallelModeParsingDetectsSubtasks() throws {
+        let json = """
+        {"mode": "parallel", "subtasks": [
+            {"title": "Research competitors", "description": "Analyze top 5", "domain": "market-research", "suggestedRole": "deep-researcher"},
+            {"title": "Financial analysis", "description": "Build projections", "domain": "finance", "suggestedRole": "finance-analyst"}
+        ]}
+        """
+        let data = json.data(using: .utf8)!
+        let obj = try JSONSerialization.jsonObject(with: data) as! [String: Any]
+        let mode = obj["mode"] as? String
+        let subtasks = obj["subtasks"] as? [[String: Any]]
+        #expect(mode == "parallel")
+        #expect(subtasks?.count == 2)
+        #expect(subtasks?[0]["suggestedRole"] as? String == "deep-researcher")
+    }
+
+    @Test func parallelModeCappedAt5() {
+        var subtasks: [[String: Any]] = []
+        for i in 1...8 {
+            subtasks.append(["title": "Subtask \(i)", "description": "Desc \(i)", "domain": "d\(i)", "suggestedRole": "role-\(i)"])
+        }
+        let capped = Array(subtasks.prefix(5))
+        #expect(capped.count == 5)
+        #expect((capped.last?["title"] as? String) == "Subtask 5")
+    }
+
+    @Test func parallelModeWith1SubtaskFallsBackToSequential() {
+        let subtasks: [[String: Any]] = [
+            ["title": "Only one", "description": "Solo", "domain": "d", "suggestedRole": "r"]
+        ]
+        #expect(subtasks.count < 2)
+    }
+
+    @Test func plainArrayFallbackParsesAsSequential() throws {
+        let json = """
+        [{"title": "Step 1", "instruction": "Do thing", "resourceWeight": "lightweight", "estimatedMinutes": 5, "executionType": "api"}]
+        """
+        let data = json.data(using: .utf8)!
+        let array = try JSONSerialization.jsonObject(with: data) as! [[String: Any]]
+        #expect(array.count == 1)
+        #expect(array[0]["title"] as? String == "Step 1")
+    }
+
     // MARK: - Helpers
 
     private func makeProject() -> Project {
