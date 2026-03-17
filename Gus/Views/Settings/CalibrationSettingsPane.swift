@@ -10,7 +10,12 @@ struct CalibrationSettingsPane: View {
     @State private var selectedMode: CalibrationMode = .standard
     @State private var isRunning: Bool = false
     @State private var runProgress: Double = 0
-    @State private var selectedCell: CalibrationMatrix? = nil
+    @State private var selectedCellID: PersistentIdentifier? = nil
+
+    private var selectedCell: CalibrationMatrix? {
+        guard let id = selectedCellID else { return nil }
+        return matrixEntries.first { $0.persistentModelID == id }
+    }
 
     var body: some View {
         ScrollView {
@@ -119,7 +124,7 @@ struct CalibrationSettingsPane: View {
         let color: Color = score >= 70 ? .green : score >= 40 ? .yellow : .red
 
         return Button {
-            selectedCell = (selectedCell?.id == entry.id) ? nil : entry
+            selectedCellID = (selectedCellID == entry.persistentModelID) ? nil : entry.persistentModelID
         } label: {
             VStack(spacing: 2) {
                 Text("\(Int(score))")
