@@ -197,6 +197,7 @@
 		95A4813DE5D654A1639778E1 /* AutopilotView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 96A6AE84022C3FB8C49BF2DE /* AutopilotView.swift */; };
 		96C96D099025816087D7B9AC /* EmailModelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D4E99BF54B9D3C73A7CA35A4 /* EmailModelTests.swift */; };
 		97B4DF337350F6D7B1BD403C /* EmailUnsubscribeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 851ACFA5CC66A6ABFFB907F3 /* EmailUnsubscribeView.swift */; };
+		97C4671181E5B93CE0FC6BDA /* StaffingTypes.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1ABD8F8378772F924FA2390 /* StaffingTypes.swift */; };
 		9856905B7DCC66A5BBB93182 /* TodayView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B91E6B7764DE2FFD40D85068 /* TodayView.swift */; };
 		986E3E7FFF4BFAA49BFF06C3 /* PolicyMetricsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D9E77D8549B782CAB663CBD6 /* PolicyMetricsTests.swift */; };
 		9B64A8758D867E67382EB11E /* LocalModelsViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0482AE72521FB4025E60E78 /* LocalModelsViewModel.swift */; };
@@ -681,6 +682,7 @@
 		EFE775B54A7B492C7CFC9DBE /* DashboardViewModelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DashboardViewModelTests.swift; sourceTree = "<group>"; };
 		F0193CF10336DE1D54E8FE5D /* PersonalityBadgeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PersonalityBadgeView.swift; sourceTree = "<group>"; };
 		F18DA18857033DAC0FE747D0 /* EmailClassifier.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EmailClassifier.swift; sourceTree = "<group>"; };
+		F1ABD8F8378772F924FA2390 /* StaffingTypes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StaffingTypes.swift; sourceTree = "<group>"; };
 		F258EDC4B80A82A11AB7AA63 /* MessageParserTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MessageParserTests.swift; sourceTree = "<group>"; };
 		F28970E4D4BB6730574A52FF /* CouncilVotingEngineTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CouncilVotingEngineTests.swift; sourceTree = "<group>"; };
 		F37276FA5E22538D7D7D40C7 /* WaitingStateDetector.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WaitingStateDetector.swift; sourceTree = "<group>"; };
@@ -984,6 +986,7 @@
 				BD03B0B4F0B15A22F1A4700F /* SecretEntry.swift */,
 				386AA1ADE34F498054C20A1B /* Session.swift */,
 				ACF92F7DBCB0296D6872D10F /* SimulatorTask.swift */,
+				F1ABD8F8378772F924FA2390 /* StaffingTypes.swift */,
 				DBD552CDBB623CB0AAAD2073 /* StepEvidence.swift */,
 				ED1C3C1A868FE5B8402AE938 /* TaskMessage.swift */,
 				823789807E9FAA61DBD2DE70 /* TaskSpec.swift */,
@@ -1576,6 +1579,7 @@
 				C1738C81C934C1B9386BE9AB /* SimulatorManager.swift in Sources */,
 				AB141BE09DC43BB4B209DA70 /* SimulatorTask.swift in Sources */,
 				D2AD366793CBFEB374D50A25 /* SimulatorTasksView.swift in Sources */,
+				97C4671181E5B93CE0FC6BDA /* StaffingTypes.swift in Sources */,
 				D3C72EC8692E533D71B12B80 /* StepEvidence.swift in Sources */,
 				EEE6C436E5EE162421989F9D /* StepVerifier.swift in Sources */,
 				5AC5A9C7CADC85F2482D5E2E /* TaskChatHeaderView.swift in Sources */,

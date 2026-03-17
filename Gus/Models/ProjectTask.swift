@@ -113,6 +113,22 @@ final class ProjectTask {
         }
     }
 
+    var staffingPlan: StaffingPlan? {
+        get {
+            guard !staffingPlanData.isEmpty,
+                  let data = staffingPlanData.data(using: .utf8) else { return nil }
+            return try? JSONDecoder().decode(StaffingPlan.self, from: data)
+        }
+        set {
+            if let value = newValue, let data = try? JSONEncoder().encode(value),
+               let str = String(data: data, encoding: .utf8) {
+                staffingPlanData = str
+            } else {
+                staffingPlanData = ""
+            }
+        }
+    }
+
     init(
         title: String,
         project: Project,
