@@ -380,4 +380,54 @@ struct StepEvidenceTests {
 
         try? FileManager.default.removeItem(at: tmpDir)
     }
+
+    // MARK: - StepVerifier Evidence Support
+
+    @Test func verifierAcceptsEvidenceParameter() async {
+        let verifier = StepVerifier(ollamaService: nil)
+        let evidence = [
+            EvidenceEntry(evidence: .commandOutput(command: "swift build", exitCode: 0, summary: "ok"), collectedAt: Date()),
+            EvidenceEntry(evidence: .filesCreated(["file.swift"]), collectedAt: Date())
+        ]
+        // Verify the new signature compiles and works with no Ollama (structural-only path)
+        let result = await verifier.verify(
+            stepInstruction: "Build the project",
+            stepOutput: "Build complete",
+            artifactPaths: [],
+            commandResults: [],
+            evidence: evidence
+        )
+        // With no command failures and no Ollama, should pass
+        #expect(result.verdict == .pass)
+    }
+
+    @Test func verifierFailsOnFailedCommandEvidence() async {
+        let verifier = StepVerifier(ollamaService: nil)
+        let evidence = [
+            EvidenceEntry(evidence: .commandOutput(command: "swift build", exitCode: 1, summary: "error"), collectedAt: Date())
+        ]
+        let result = await verifier.verify(
+            stepInstruction: "Build the project",
+            stepOutput: "",
+            artifactPaths: [],
+            commandResults: [],
+            evidence: evidence
+        )
+        #expect(result.verdict == .fail)
+    }
+
+    @Test func verifierFailsOnFailedTests() async {
+        let verifier = StepVerifier(ollamaService: nil)
+        let evidence = [
+            EvidenceEntry(evidence: .testResults(passed: 10, failed: 2, skipped: 0), collectedAt: Date())
+        ]
+        let result = await verifier.verify(
+            stepInstruction: "Run tests",
+            stepOutput: "",
+            artifactPaths: [],
+            commandResults: [],
+            evidence: evidence
+        )
+        #expect(result.verdict == .fail)
+    }
 }

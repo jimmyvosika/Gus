@@ -19,32 +19,54 @@ final class StepVerifier: @unchecked Sendable {
         self.ollamaService = ollamaService
     }
 
-    /// Run structural + content verification on a completed step.
+    /// Run evidence-based verification on a completed step.
+    /// Evidence replaces the old Phase A structural checks.
+    /// Phase B (LLM content verification) receives structured evidence summary.
     func verify(
         stepInstruction: String,
         stepOutput: String,
         artifactPaths: [String],
-        commandResults: [AgentPipeline.CommandResult]
+        commandResults: [AgentPipeline.CommandResult],
+        evidence: [EvidenceEntry] = []
     ) async -> VerificationResult {
         var issues: [String] = []
 
-        // Phase A: Structural checks (no LLM)
-        let structuralIssues = runStructuralChecks(artifactPaths: artifactPaths, commandResults: commandResults)
+        // Step 1: Quick structural verdict from evidence
+        let structuralIssues = checkEvidenceForIssues(evidence)
         issues.append(contentsOf: structuralIssues)
 
-        // If structural checks found hard failures, skip LLM verification
-        let hasHardFail = commandResults.contains { !$0.succeeded }
-        if hasHardFail {
-            return VerificationResult(verdict: .fail, issues: issues, verifierModel: "structural-check")
+        // If evidence shows hard failures (exit != 0 or tests failed), fail immediately
+        let hasHardFail = evidence.contains { entry in
+            switch entry.evidence {
+            case .commandOutput(_, let exitCode, _): return exitCode != 0
+            case .testResults(_, let failed, _): return failed > 0
+            default: return false
+            }
+        }
+        // Also check commandResults directly for backwards compatibility (when evidence is empty)
+        let hasLegacyFail = commandResults.contains { !$0.succeeded }
+
+        if hasHardFail || hasLegacyFail {
+            // If no evidence-based issues were found but commandResults failed, add legacy issues
+            if structuralIssues.isEmpty && hasLegacyFail {
+                for cmd in commandResults where !cmd.succeeded {
+                    issues.append("Command failed (exit \(cmd.exitCode)): \(cmd.command)")
+                }
+            }
+            return VerificationResult(verdict: .fail, issues: issues, verifierModel: "evidence-check")
         }
 
-        // Phase B: Content verification via local Ollama (if available)
+        // Step 2: Phase B — Content verification via local Ollama (if available)
         if let ollama = ollamaService, ollama.isRunning {
+            let evidenceSummary = evidence.isEmpty
+                ? "No structured evidence available."
+                : EvidenceCollector.formatSummary(entries: evidence)
+
             let contentResult = await runContentVerification(
                 stepInstruction: stepInstruction,
+                evidenceSummary: evidenceSummary,
                 stepOutput: stepOutput,
-                artifactPaths: artifactPaths,
-                structuralIssues: structuralIssues
+                artifactPaths: artifactPaths
             )
             issues.append(contentsOf: contentResult.issues)
 
@@ -57,7 +79,7 @@ final class StepVerifier: @unchecked Sendable {
 
             return VerificationResult(verdict: verdict, issues: issues, verifierModel: contentResult.verifierModel)
         } else {
-            // No Ollama — structural checks only
+            // No Ollama — evidence-based structural checks only
             let verdict: VerificationResult.Verdict
             if !structuralIssues.isEmpty {
                 verdict = .fail
@@ -66,59 +88,26 @@ final class StepVerifier: @unchecked Sendable {
             } else {
                 verdict = .pass
             }
-            return VerificationResult(verdict: verdict, issues: issues, verifierModel: "structural-only")
+            return VerificationResult(verdict: verdict, issues: issues, verifierModel: "evidence-only")
         }
     }
 
-    // MARK: - Phase A: Structural Checks
+    // MARK: - Evidence Issue Extraction
 
-    private func runStructuralChecks(artifactPaths: [String], commandResults: [AgentPipeline.CommandResult]) -> [String] {
+    private func checkEvidenceForIssues(_ evidence: [EvidenceEntry]) -> [String] {
         var issues: [String] = []
-
-        // Check command exit codes
-        for cmd in commandResults where !cmd.succeeded {
-            issues.append("Command failed (exit \(cmd.exitCode)): \(cmd.command)")
-        }
-
-        // Check artifact files
-        for path in artifactPaths {
-            let url = URL(fileURLWithPath: path)
-            guard FileManager.default.fileExists(atPath: path) else {
-                issues.append("File missing: \(url.lastPathComponent)")
-                continue
-            }
-            guard let attrs = try? FileManager.default.attributesOfItem(atPath: path),
-                  let size = attrs[.size] as? UInt64, size > 0 else {
-                issues.append("File is empty: \(url.lastPathComponent)")
-                continue
-            }
-
-            // Magic byte validation for images
-            let ext = url.pathExtension.lowercased()
-            if ["jpg", "jpeg", "png", "gif", "webp", "pdf"].contains(ext) {
-                if let data = FileManager.default.contents(atPath: path), data.count >= 4 {
-                    let bytes = [UInt8](data.prefix(min(data.count, 12)))
-                    let valid: Bool
-                    switch ext {
-                    case "jpg", "jpeg": valid = bytes[0] == 0xFF && bytes[1] == 0xD8
-                    case "png": valid = bytes[0] == 0x89 && bytes[1] == 0x50 && bytes[2] == 0x4E && bytes[3] == 0x47
-                    case "gif": valid = bytes.count >= 4 && bytes[0] == 0x47 && bytes[1] == 0x49 && bytes[2] == 0x46 && bytes[3] == 0x38 // GIF8
-                    case "webp": valid = bytes.count >= 12 && bytes[0] == 0x52 && bytes[1] == 0x49 && bytes[2] == 0x46 && bytes[3] == 0x46 && bytes[8] == 0x57 && bytes[9] == 0x45 && bytes[10] == 0x42 && bytes[11] == 0x50 // RIFF....WEBP
-                    case "pdf": valid = bytes[0] == 0x25 && bytes[1] == 0x50 && bytes[2] == 0x44 && bytes[3] == 0x46
-                    default: valid = true
-                    }
-                    if !valid {
-                        issues.append("File has invalid magic bytes for .\(ext): \(url.lastPathComponent) (likely corrupt or wrong format)")
-                    }
-                    // Check if it's actually HTML (common download failure)
-                    if data.count < 1000, let text = String(data: data.prefix(200), encoding: .utf8),
-                       text.lowercased().contains("<html") || text.lowercased().contains("<!doctype") {
-                        issues.append("File appears to be HTML, not .\(ext): \(url.lastPathComponent) (download likely failed)")
-                    }
-                }
+        for entry in evidence {
+            switch entry.evidence {
+            case .commandOutput(let cmd, let exitCode, _) where exitCode != 0:
+                issues.append("Command failed (exit \(exitCode)): \(cmd)")
+            case .testResults(_, let failed, _) where failed > 0:
+                issues.append("Tests failed: \(failed) failure(s)")
+            case .textSnippet(let label, let content) where label == "invalid-file" || label == "missing-file" || label == "empty-file":
+                issues.append(content)
+            default:
+                break
             }
         }
-
         return issues
     }
 
@@ -126,75 +115,33 @@ final class StepVerifier: @unchecked Sendable {
 
     private func runContentVerification(
         stepInstruction: String,
+        evidenceSummary: String,
         stepOutput: String,
-        artifactPaths: [String],
-        structuralIssues: [String]
+        artifactPaths: [String]
     ) async -> VerificationResult {
-        // Get smallest available model for cheap/fast verification
         try? await ollamaService?.refreshInstalledModels()
         guard let verifierModel = ollamaService?.installedModels.min(by: { $0.sizeGB < $1.sizeGB }) else {
             logger.info("No Ollama models available for verification — skipping content check")
-            if structuralIssues.isEmpty {
-                return VerificationResult(verdict: .pass, issues: [], verifierModel: "none")
-            } else {
-                return VerificationResult(verdict: .warn, issues: structuralIssues, verifierModel: "structural-check")
-            }
+            return VerificationResult(verdict: .pass, issues: [], verifierModel: "none")
         }
-
-        // Gather artifact metadata
-        var artifactInfo = ""
-        for path in artifactPaths {
-            let url = URL(fileURLWithPath: path)
-            let name = url.lastPathComponent
-            if let attrs = try? FileManager.default.attributesOfItem(atPath: path),
-               let size = attrs[.size] as? UInt64 {
-                artifactInfo += "- \(name): \(size) bytes"
-                let ext = url.pathExtension.lowercased()
-                if ["jpg", "jpeg", "png", "gif", "webp"].contains(ext) {
-                    // Get image dimensions via sips
-                    let proc = Process()
-                    proc.executableURL = URL(fileURLWithPath: "/usr/bin/sips")
-                    proc.arguments = ["-g", "pixelWidth", "-g", "pixelHeight", path]
-                    let pipe = Pipe()
-                    proc.standardOutput = pipe
-                    proc.standardError = Pipe()
-                    try? proc.run()
-                    proc.waitUntilExit() // Sync call is acceptable here — sips is sub-second for metadata
-                    if let output = String(data: pipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) {
-                        let dims = output.components(separatedBy: .newlines)
-                            .filter { $0.contains("pixel") }
-                            .map { $0.trimmingCharacters(in: .whitespaces) }
-                            .joined(separator: ", ")
-                        if !dims.isEmpty { artifactInfo += " (\(dims))" }
-                    }
-                }
-                artifactInfo += "\n"
-            }
-        }
-
-        let structuralNote = structuralIssues.isEmpty
-            ? "No structural issues found."
-            : "Structural issues found:\n" + structuralIssues.map { "- \($0)" }.joined(separator: "\n")
 
         let prompt = """
         You are a quality verification agent. Check whether this task step's output satisfies its requirements.
 
-        TASK INSTRUCTION:
+        EVIDENCE COLLECTED:
+        \(evidenceSummary)
+
+        STEP INSTRUCTION:
         \(stepInstruction)
 
-        STEP OUTPUT:
+        STEP OUTPUT (first 2000 chars):
         \(stepOutput.prefix(2000))
-
-        ARTIFACTS PRODUCED:
-        \(artifactInfo.isEmpty ? "None" : artifactInfo)
-
-        \(structuralNote)
 
         Respond with ONLY a JSON object (no markdown, no explanation):
         {"verdict": "pass" or "warn" or "fail", "issues": ["issue 1", "issue 2"]}
 
         Rules:
-        - "fail" = output does NOT satisfy the instruction requirements, or files are corrupt/missing
+        - "fail" = output does NOT satisfy the instruction requirements, or evidence shows failures
         - "warn" = output mostly satisfies requirements but has minor concerns
         - "pass" = output fully satisfies requirements
         - Empty issues array for "pass"
@@ -206,15 +153,13 @@ final class StepVerifier: @unchecked Sendable {
             system: "You are a strict quality checker. Output only valid JSON."
         ) else {
             logger.warning("Ollama generation failed for verification")
-            return VerificationResult(verdict: .warn, issues: structuralIssues.isEmpty ? ["Ollama verification unavailable"] : structuralIssues, verifierModel: verifierModel.name)
+            return VerificationResult(verdict: .warn, issues: ["Ollama verification unavailable"], verifierModel: verifierModel.name)
         }
 
-        // Parse JSON response
         return parseVerificationResponse(generateResult.response, verifierModel: verifierModel.name)
     }
 
     private func parseVerificationResponse(_ response: String, verifierModel: String) -> VerificationResult {
-        // Try to extract JSON from response
         let cleaned = response
             .replacingOccurrences(of: "```json", with: "")
             .replacingOccurrences(of: "```", with: "")
