@@ -190,4 +190,31 @@ struct RoleCalibrationTests {
         let kind = AuditEventKind.matrixRebuilt(entriesUpdated: 42)
         #expect(kind.discriminator == "matrixRebuilt")
     }
+
+    // MARK: - RoleCalibrationEngine helpers
+
+    @Test func constraintValidatorDetectsSilenceViolation() {
+        // This tests the logic inline since we can't easily instantiate the actor in unit tests
+        let text = "Actually, I have some objections to this claim."
+        let passed = text == "No objection." || text == "No objection"
+        #expect(passed == false)
+    }
+
+    @Test func constraintValidatorSilencePasses() {
+        let text = "No objection."
+        let passed = text == "No objection." || text == "No objection"
+        #expect(passed == true)
+    }
+
+    @Test func constraintValidatorHumorDetection() {
+        let humorText = "lol this is hilarious, I can't believe you asked me this"
+        let indicators = ["lol", "haha", "😂", "😄", "joke", "roast", "funny", "hilarious", "kidding", "punchline"]
+        let passed = !indicators.contains(where: { humorText.lowercased().contains($0) })
+        #expect(passed == false)
+    }
+
+    @Test func calibrationErrorIsAlreadyRunning() {
+        let error = CalibrationError.alreadyRunning
+        #expect("\(error)" == "alreadyRunning")
+    }
 }

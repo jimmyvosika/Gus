@@ -2,6 +2,16 @@ import Foundation
 import SwiftData
 import os
 
+/// Sendable snapshot of a CalibrationTestPrompt for safe cross-actor transfer.
+struct CalibrationPromptSnapshot: Sendable {
+    let id: UUID
+    let domain: String
+    let promptText: String
+    let targetRoleSlugs: [String]
+    let projectScope: String?
+    let expectedBehavior: String?
+}
+
 /// Seeds the static test battery on first launch and provides prompt retrieval.
 /// Project-specific prompt generation is triggered separately for `projectScoped` runs.
 actor CalibrationTestBattery {
@@ -49,6 +59,21 @@ actor CalibrationTestBattery {
             break  // all prompts
         }
         return prompts
+    }
+
+    /// Returns Sendable snapshots safe for cross-actor transfer.
+    func fetchPromptSnapshots(mode: CalibrationMode, projectScope: String?) async throws -> [CalibrationPromptSnapshot] {
+        let prompts = try await fetchPrompts(mode: mode, projectScope: projectScope)
+        return prompts.map { p in
+            CalibrationPromptSnapshot(
+                id: p.id,
+                domain: p.domain,
+                promptText: p.promptText,
+                targetRoleSlugs: p.targetRoleSlugs,
+                projectScope: p.projectScope,
+                expectedBehavior: p.expectedBehavior
+            )
+        }
     }
 
     // MARK: - Static Battery

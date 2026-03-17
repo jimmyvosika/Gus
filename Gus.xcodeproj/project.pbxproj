@@ -58,6 +58,7 @@
 		24BD53CBB8A670BA02BDC626 /* CalibrationRun.swift in Sources */ = {isa = PBXBuildFile; fileRef = CFAB1A41A3CABE5A349F37E9 /* CalibrationRun.swift */; };
 		24C8F6BA9E80DAE5850A64C0 /* CostSummaryWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9C3CD4F5D8447B5E4F22C907 /* CostSummaryWidget.swift */; };
 		24E4F148B1EEA6E08DA73515 /* IdleDetectionService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1CB5C41552D8F561B5693372 /* IdleDetectionService.swift */; };
+		2533DD4DC133E9358FF109D9 /* RoleCalibrationEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 59824929F892C9EEB1B4CA59 /* RoleCalibrationEngine.swift */; };
 		256D7F7BCD98A3C79BD7E890 /* MCPConfigLoaderTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 492830431A8822AA7EB6FFC7 /* MCPConfigLoaderTests.swift */; };
 		258BDA9A3EA29DEFA3C9528D /* PolicyRule.swift in Sources */ = {isa = PBXBuildFile; fileRef = 11E35F52C058BB893802C876 /* PolicyRule.swift */; };
 		25DF49EA4A524A10E8938207 /* TaskChatViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = B0AE8A7ABB5E80280312A6B3 /* TaskChatViewModel.swift */; };
@@ -499,6 +500,7 @@
 		56D4DB2A62DE00CCFA7963D8 /* AgentRoleSeeder+GUS.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AgentRoleSeeder+GUS.swift"; sourceTree = "<group>"; };
 		583A2AE1861C5843C0AEF4B7 /* EmailFilterEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EmailFilterEngine.swift; sourceTree = "<group>"; };
 		594D9B3BC17F6D2939AB78BB /* TokenBudgetMonitor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TokenBudgetMonitor.swift; sourceTree = "<group>"; };
+		59824929F892C9EEB1B4CA59 /* RoleCalibrationEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RoleCalibrationEngine.swift; sourceTree = "<group>"; };
 		59D8D42F2D33FB0BFBA62A9E /* FallbackChainExecutor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FallbackChainExecutor.swift; sourceTree = "<group>"; };
 		5B25B0649BFF45C0D3E0D15C /* CouncilChannelView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CouncilChannelView.swift; sourceTree = "<group>"; };
 		5C9593D25C0146A37F9D7B84 /* PersonalityRegistryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PersonalityRegistryTests.swift; sourceTree = "<group>"; };
@@ -1222,6 +1224,7 @@
 				D0E49D6A8EBA7C543B107E2E /* QuestionRouter.swift */,
 				D7489A0388D43B174D9C2631 /* RefinementEvaluator.swift */,
 				35758CC47EAAA7AE147BD1CD /* ReminderService.swift */,
+				59824929F892C9EEB1B4CA59 /* RoleCalibrationEngine.swift */,
 				E073AEB0BCFA985D7B37AB2B /* RoleRecruitmentService.swift */,
 				D19A3406E17C39F7E1694CC2 /* RuleTemplateProvider.swift */,
 				88D338F5B96996D9B6D9AB2A /* RunnerService.swift */,
@@ -1686,6 +1689,7 @@
 				62586AAAEC8BC2B25D152816 /* RefinementEvaluator.swift in Sources */,
 				D43E366090A956B8BA4B2F0A /* ReminderService.swift in Sources */,
 				AEB55F025935396400444C55 /* ReplyPreviewView.swift in Sources */,
+				2533DD4DC133E9358FF109D9 /* RoleCalibrationEngine.swift in Sources */,
 				9F28AE45460C9155C911B1B3 /* RoleRecruitmentService.swift in Sources */,
 				13CF8C7511670C774DF00598 /* RuleTemplateProvider.swift in Sources */,
 				32FC8E9D3C0A87B5590EAA5F /* RuleTemplateSheet.swift in Sources */,
