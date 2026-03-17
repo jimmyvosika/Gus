@@ -2023,6 +2023,7 @@ final class AgentPipeline: @unchecked Sendable {
                 taskID: taskID, personalityID: activePersonality?.id, modelID: nil
             )
         } else {
+            phase = .completed
             parentTask.progress = .awaitingReview
             postMessage(content: "Synthesized results from \(completedCount)/\(childIDs.count) subtasks.", type: .status, timelineEvent: .phaseTransition)
         }

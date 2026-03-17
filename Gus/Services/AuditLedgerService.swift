@@ -86,22 +86,30 @@ final class AuditLedgerService: @unchecked Sendable {
         return (try? modelContext.fetchCount(desc)) ?? 0
     }
 
-    /// Total cost in cents for a task and all its subtasks.
+    /// Total cost in cents for a task and all its subtasks (depth-1 only).
+    /// Queries by root taskID plus each child's taskID (since child pipeline
+    /// events are recorded with taskID = childID, not parentTaskID = rootID).
     func totalCost(forTaskTree rootTaskID: UUID) -> Int {
-        let rootEvents = events(taskID: rootTaskID)
+        // Gather all task IDs in the tree: root + direct children
+        var allTaskIDs: [UUID] = [rootTaskID]
 
-        let childDescriptor = FetchDescriptor<AuditEvent>(
-            predicate: #Predicate<AuditEvent> { $0.parentTaskID == rootTaskID }
+        let taskDescriptor = FetchDescriptor<ProjectTask>(
+            predicate: #Predicate<ProjectTask> { $0.id == rootTaskID }
         )
-        let childEvents = (try? modelContext.fetch(childDescriptor)) ?? []
+        if let rootTask = try? modelContext.fetch(taskDescriptor).first {
+            allTaskIDs.append(contentsOf: rootTask.childTaskIDs)
+        }
 
-        let allEvents = rootEvents + childEvents
+        // Fetch events for all task IDs in the tree
         var totalCents = 0
-        for event in allEvents {
-            guard let payload = event.payloadData,
-                  let kind = try? JSONDecoder().decode(AuditEventKind.self, from: payload) else { continue }
-            if case .stepCompleted(_, _, _, let costCents, _, _) = kind {
-                totalCents += costCents
+        for taskID in allTaskIDs {
+            let taskEvents = events(taskID: taskID)
+            for event in taskEvents {
+                guard let payload = event.payloadData,
+                      let kind = try? JSONDecoder().decode(AuditEventKind.self, from: payload) else { continue }
+                if case .stepCompleted(_, _, _, let costCents, _, _) = kind {
+                    totalCents += costCents
+                }
             }
         }
         return totalCents

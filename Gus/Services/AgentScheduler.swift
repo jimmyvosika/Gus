@@ -1403,6 +1403,10 @@ final class AgentScheduler: @unchecked Sendable {
     }
 
     func startAgentPipeline(for taskID: UUID) {
+        guard activePipelines[taskID] == nil else {
+            logger.info("Pipeline already active for task \(taskID) — skipping duplicate start")
+            return
+        }
         guard let router = questionRouter else {
             logger.warning("Cannot start pipeline — questionRouter not set")
             return
@@ -1514,6 +1518,25 @@ final class AgentScheduler: @unchecked Sendable {
         let toRemove = activePipelines.filter { terminalPhases.contains($0.value.phase) }
         for key in toRemove.keys {
             activePipelines.removeValue(forKey: key)
+        }
+
+        // Recovery check: detect stranded waitingOnSubtasks pipelines whose children are all terminal
+        let waitingPipelines = activePipelines.filter { $0.value.phase == .waitingOnSubtasks }
+        for (taskID, _) in waitingPipelines {
+            let descriptor = FetchDescriptor<ProjectTask>(predicate: #Predicate { $0.id == taskID })
+            guard let parentTask = try? modelContext.fetch(descriptor).first else { continue }
+            let childIDs = parentTask.childTaskIDs
+            guard !childIDs.isEmpty else { continue }
+
+            let allTerminal = childIDs.allSatisfy { childID in
+                let childDesc = FetchDescriptor<ProjectTask>(predicate: #Predicate { $0.id == childID })
+                guard let child = try? modelContext.fetch(childDesc).first else { return true }
+                return child.progress == .done || child.progress == .awaitingReview || child.progressRaw == "failed"
+            }
+            if allTerminal {
+                logger.warning("Stranded waitingOnSubtasks pipeline detected for task \(taskID) — resuming synthesis")
+                resumeParentForSynthesis(parentID: taskID)
+            }
         }
     }
 

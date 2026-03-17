@@ -47,30 +47,38 @@ struct ParallelSubtaskTests {
 
     @Test func totalCostForTaskTreeSumsParentAndChildCosts() throws {
         let config = ModelConfiguration(isStoredInMemoryOnly: true)
-        let container = try ModelContainer(for: AuditEvent.self, configurations: config)
+        let container = try ModelContainer(for: AuditEvent.self, ProjectTask.self, Project.self, configurations: config)
         let context = ModelContext(container)
         let ledger = AuditLedgerService(modelContext: context)
 
-        let parentID = UUID()
-        let childID = UUID()
+        // Create parent + child ProjectTasks so totalCost can look up childTaskIDs
+        let project = Project(name: "Test", colorHex: "#000000", weeklyGoalMinutes: 60)
+        context.insert(project)
+        let parent = ProjectTask(title: "Parent", project: project)
+        context.insert(parent)
+        let child = ProjectTask(title: "Child", project: project)
+        child.parentTaskID = parent.id
+        context.insert(child)
+        parent.childTaskIDs = [child.id]
+        try context.save()
 
         ledger.record(
             .stepCompleted(stepID: UUID(), inputTokens: 100, outputTokens: 50, costCents: 10, durationSeconds: 1.0),
-            taskID: parentID, personalityID: nil, modelID: nil
+            taskID: parent.id, personalityID: nil, modelID: nil
         )
+        // Child pipeline events have taskID = childID (no parentTaskID on event)
         ledger.record(
             .stepCompleted(stepID: UUID(), inputTokens: 200, outputTokens: 100, costCents: 25, durationSeconds: 2.0),
-            taskID: childID, personalityID: nil, modelID: nil,
-            parentTaskID: parentID
+            taskID: child.id, personalityID: nil, modelID: nil
         )
 
-        let total = ledger.totalCost(forTaskTree: parentID)
+        let total = ledger.totalCost(forTaskTree: parent.id)
         #expect(total == 35)
     }
 
     @Test func totalCostForTaskTreeReturnsZeroForEmptyTree() throws {
         let config = ModelConfiguration(isStoredInMemoryOnly: true)
-        let container = try ModelContainer(for: AuditEvent.self, configurations: config)
+        let container = try ModelContainer(for: AuditEvent.self, ProjectTask.self, Project.self, configurations: config)
         let context = ModelContext(container)
         let ledger = AuditLedgerService(modelContext: context)
 
