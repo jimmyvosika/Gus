@@ -112,12 +112,12 @@ struct AgentRoleTests {
     // MARK: - Seeder
 
     @Test func seederDefinesTenRoles() {
-        let definitions = AgentRoleSeeder.seedDefinitions
+        let definitions = AgentRoleSeeder.allDefinitions
         #expect(definitions.count == 10)
     }
 
     @Test func seederSlugsMatchSpec() {
-        let slugs = AgentRoleSeeder.seedDefinitions.map(\.slug)
+        let slugs = AgentRoleSeeder.allDefinitions.map(\.slug)
         let expected = [
             "code-surgeon", "skeptical-reviewer", "deep-researcher",
             "task-decomposer", "systems-architect", "security-auditor",
@@ -128,7 +128,7 @@ struct AgentRoleTests {
     }
 
     @Test func seederAllRolesHaveNonEmptyPrompts() {
-        for def in AgentRoleSeeder.seedDefinitions {
+        for def in AgentRoleSeeder.allDefinitions {
             #expect(!def.systemPrompt.isEmpty, "Missing system prompt for \(def.slug)")
             #expect(!def.summary.isEmpty, "Missing summary for \(def.slug)")
             #expect(!def.name.isEmpty, "Missing name for \(def.slug)")
@@ -137,25 +137,25 @@ struct AgentRoleTests {
     }
 
     @Test func seederAllRolesHavePipelinePhases() {
-        for def in AgentRoleSeeder.seedDefinitions {
+        for def in AgentRoleSeeder.allDefinitions {
             #expect(!def.pipelinePhases.isEmpty, "Missing pipeline phases for \(def.slug)")
         }
     }
 
     @Test func seederRoleCategoriesAreValid() {
-        for def in AgentRoleSeeder.seedDefinitions {
+        for def in AgentRoleSeeder.allDefinitions {
             #expect(RoleCategory(rawValue: def.category) != nil, "Invalid category for \(def.slug): \(def.category)")
         }
     }
 
     @Test func seederTemperaturesInRange() {
-        for def in AgentRoleSeeder.seedDefinitions {
+        for def in AgentRoleSeeder.allDefinitions {
             #expect(def.temperature >= 0.0 && def.temperature <= 2.0, "Temperature out of range for \(def.slug)")
         }
     }
 
     @Test func seederPromptHashesAreComputed() {
-        for def in AgentRoleSeeder.seedDefinitions {
+        for def in AgentRoleSeeder.allDefinitions {
             let expectedHash = AgentRole.computePromptHash(for: def.systemPrompt)
             #expect(def.promptHash == expectedHash, "Prompt hash mismatch for \(def.slug)")
         }
@@ -221,7 +221,7 @@ struct AgentRoleTests {
 
     @Test func allPipelinePhasesHaveAtLeastOneRole() {
         let phases = ["intelligence", "plan", "implement", "verify", "handoff"]
-        let defs = AgentRoleSeeder.seedDefinitions
+        let defs = AgentRoleSeeder.allDefinitions
 
         for phase in phases {
             let matching = defs.filter { $0.pipelinePhases.contains(phase) }
