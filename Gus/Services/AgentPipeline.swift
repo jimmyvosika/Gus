@@ -66,6 +66,14 @@ final class AgentPipeline: @unchecked Sendable {
     /// Max chars for a single chat message
     private static let maxMessageChars = 3000
 
+    /// Prompt addition for AI-detected waiting states (suggest-and-confirm).
+    private static let waitingDetectionPrompt = """
+
+    If you determine this task cannot proceed because it requires input, approval, \
+    or action from someone else, or must wait until a future date, include in your \
+    response: [WAITING: type=human|external|schedule, name="the person or date", reason="why we're blocked"]
+    """
+
     /// Truncate text with a marker if over limit.
     private static func truncate(_ text: String, limit: Int) -> String {
         guard text.count > limit else { return text }
@@ -970,6 +978,7 @@ final class AgentPipeline: @unchecked Sendable {
                 If this step only involves analysis with no output, return: {"commands": [], "files": [], "summary": "your analysis here"}
                 """
             }
+            enrichedPromptBase += AgentPipeline.waitingDetectionPrompt
 
             if let executor = fallbackExecutor {
                 // Smart fallback path — executor handles provider selection, health tracking, quality gating
@@ -1030,6 +1039,27 @@ final class AgentPipeline: @unchecked Sendable {
 
                     let currentProvider = callResult.provider
                     let effectiveModel = callResult.model
+
+                    // Check for waiting state suggestion in LLM output
+                    let waitingDetector = WaitingStateDetector()
+                    if let detection = waitingDetector.detect(in: callResult.output) {
+                        if let suggested = waitingDetector.buildWaitingState(from: detection) {
+                            // Post suggestion as a question in task chat
+                            let suggestionMsg = "I think this task is blocked — \(suggested.displayDescription). Should I mark it as waiting?"
+                            postMessage(content: suggestionMsg, type: .question)
+
+                            // Pause for human confirmation
+                            let waitingTid = taskID
+                            let taskDesc = FetchDescriptor<ProjectTask>(predicate: #Predicate { $0.id == waitingTid })
+                            if let task = try? modelContext.fetch(taskDesc).first {
+                                phase = .awaitingHuman
+                                task.progress = .awaitingHuman
+                                task.agentNotes = "Suggested waiting state: \(detection.type) - \(detection.name) - \(detection.reason)"
+                                try? modelContext.save()
+                                return
+                            }
+                        }
+                    }
 
                     // Success — update step with results
                     step.status = .completed
