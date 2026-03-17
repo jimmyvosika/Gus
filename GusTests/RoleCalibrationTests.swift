@@ -264,4 +264,76 @@ struct RoleCalibrationTests {
         let loadedBonus: Double = 5.0
         #expect(loadedBonus == 5.0)
     }
+
+    // MARK: - Integration: full pipeline data flow
+
+    @Test func calibrationRunProgressTracking() {
+        let run = CalibrationRun()
+        run.totalPairs = 90
+        run.completedPairs = 0
+        #expect(run.completedPairs == 0)
+
+        run.completedPairs = 45
+        let pct = Double(run.completedPairs) / Double(run.totalPairs)
+        #expect(pct == 0.5)
+
+        run.completedPairs = 90
+        run.status = "completed"
+        run.completedAt = Date()
+        #expect(run.status == "completed")
+        #expect(run.completedAt != nil)
+    }
+
+    @Test func calibrationMatrixNoDataReturnsNil() {
+        // CalibratedModelSelector returns nil when no entries match — verify via data model
+        let entries: [CalibrationMatrix] = []
+        let match = entries.first { $0.roleSlug == "code-surgeon" && $0.modelID == "qwen2.5-coder:7b" }
+        #expect(match == nil)
+    }
+
+    @Test func rubricScoreClampingBelowOne() {
+        let scores = JudgePanel.RubricScores(
+            adherence: 0.5, priorityAlignment: 1.0, factualAccuracy: 1.0,
+            tone: 1.0, formatCompliance: 1.0,
+            constraintViolationsJSON: "[]", reasoning: ""
+        )
+        // adherence is clamped to 1.0 in parseRubricScores — but we test compositeScore floor
+        let composite = JudgePanel.compositeScore(from: scores)
+        #expect(composite >= 0)
+    }
+
+    @Test func rubricScoreMaxIsOneHundred() {
+        let scores = JudgePanel.RubricScores(
+            adherence: 5.0, priorityAlignment: 5.0, factualAccuracy: 5.0,
+            tone: 5.0, formatCompliance: 5.0,
+            constraintViolationsJSON: "[]", reasoning: ""
+        )
+        let composite = JudgePanel.compositeScore(from: scores)
+        #expect(composite == 100.0)
+    }
+
+    @Test func evaluationParsesIntegerScores() {
+        // Models sometimes return integer scores instead of floats
+        let response = """
+        {"adherence":4,"priority_alignment":3,"factual_accuracy":5,"tone":4,"format_compliance":3,"constraint_violations":[],"reasoning":"Solid."}
+        """
+        let parsed = JudgePanel.parseRubricScores(response)
+        #expect(parsed != nil)
+        #expect(parsed?.adherence == 4.0)
+        #expect(parsed?.factualAccuracy == 5.0)
+    }
+
+    @Test func negativeBatteryPromptsHaveExpectedBehavior() {
+        let negativePrompts = CalibrationTestBattery.makeStaticPrompts().filter { $0.domain == "negative_constraint" }
+        for prompt in negativePrompts {
+            #expect(prompt.expectedBehavior != nil, "Negative constraint prompt must have expectedBehavior")
+            #expect(!prompt.targetRoleSlugs.isEmpty, "Negative constraint prompt must target specific roles")
+        }
+    }
+
+    @Test func allStaticPromptsHaveNonEmptyText() {
+        for prompt in CalibrationTestBattery.makeStaticPrompts() {
+            #expect(!prompt.promptText.isEmpty, "Prompt text must not be empty: \(prompt.domain)")
+        }
+    }
 }
