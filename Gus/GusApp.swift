@@ -24,6 +24,12 @@ struct GusApp: App {
     private var councilOrchestrator: CouncilOrchestrator?
     private var personalityDiscovery: PersonalityDiscovery?
     private var calibrationEngine: PersonalityCalibrationEngine?
+    private var blastRadiusGuard: BlastRadiusGuard?
+    private var tokenBudgetMonitor: TokenBudgetMonitor?
+    private var costTrendingService: CostTrendingService?
+    private var interactionTracker: InteractionTracker?
+    private var deadManSwitch: DeadManSwitch?
+    private var dmsTimer: Timer?
 
     private static let schema = Schema([
         Project.self, ProjectRules.self, Week.self,
@@ -181,6 +187,33 @@ struct GusApp: App {
         vm.agentScheduler.calibrationEngine = calibration
         self.calibrationEngine = calibration
 
+        // Enhanced Circuit Breakers
+        let circuitBreakerContext = ModelContext(container)
+        let brGuard = BlastRadiusGuard()
+        self.blastRadiusGuard = brGuard
+
+        let budgetMonitor = TokenBudgetMonitor(modelContext: circuitBreakerContext)
+        self.tokenBudgetMonitor = budgetMonitor
+
+        let costService = CostTrendingService(modelContext: circuitBreakerContext)
+        self.costTrendingService = costService
+
+        let tracker = InteractionTracker()
+        self.interactionTracker = tracker
+
+        let dms = DeadManSwitch(interactionTracker: tracker, agentScheduler: vm.agentScheduler)
+        dms.configure(whatsAppService: vm.whatsAppService, modelContext: circuitBreakerContext)
+        self.deadManSwitch = dms
+
+        // Wire circuit breaker services into AgentScheduler
+        vm.agentScheduler.blastRadiusGuard = brGuard
+        vm.agentScheduler.tokenBudgetMonitor = budgetMonitor
+
+        // Dead man's switch check every 30 minutes
+        self.dmsTimer = Timer.scheduledTimer(withTimeInterval: 1800, repeats: true) { [weak dms] _ in
+            dms?.checkAndTrip()
+        }
+
         // Start the local API server for agent integration
         let server = APIServer(container: container)
         server.workbenchManager = wb
@@ -294,7 +327,9 @@ struct GusApp: App {
                 bitNetService: bitNetService,
                 sanityChecker: sanityChecker,
                 personalityRegistry: personalityRegistry,
-                calibrationEngine: calibrationEngine
+                calibrationEngine: calibrationEngine,
+                deadManSwitch: deadManSwitch,
+                tokenBudgetMonitor: tokenBudgetMonitor
             )
             .modelContainer(container)
         }

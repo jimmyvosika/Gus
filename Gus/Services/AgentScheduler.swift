@@ -25,6 +25,8 @@ final class AgentScheduler: @unchecked Sendable {
     var personalityRegistry: PersonalityRegistry?
     var personalityDiscovery: PersonalityDiscovery?
     var calibrationEngine: PersonalityCalibrationEngine?
+    var blastRadiusGuard: BlastRadiusGuard?
+    var tokenBudgetMonitor: TokenBudgetMonitor?
     private(set) var powerScheduler = PowerScheduler()
     private(set) var activePipelines: [UUID: AgentPipeline] = [:]
     private let logger = Logger(subsystem: "com.gus", category: "AgentScheduler")
@@ -1324,6 +1326,8 @@ final class AgentScheduler: @unchecked Sendable {
         pipeline.calibrationEngine = calibrationEngine
         // Always create verifier — structural checks work without Ollama
         pipeline.stepVerifier = StepVerifier(ollamaService: ollamaService)
+        pipeline.blastRadiusGuard = blastRadiusGuard
+        pipeline.tokenBudgetMonitor = tokenBudgetMonitor
 
         // Assign personality from most recent council decision for this task
         if let council = councilOrchestrator, let registry = personalityRegistry {
@@ -1369,6 +1373,8 @@ final class AgentScheduler: @unchecked Sendable {
         pipeline.calibrationEngine = calibrationEngine
         // Always create verifier — structural checks work without Ollama
         pipeline.stepVerifier = StepVerifier(ollamaService: ollamaService)
+        pipeline.blastRadiusGuard = blastRadiusGuard
+        pipeline.tokenBudgetMonitor = tokenBudgetMonitor
         activePipelines[taskID] = pipeline
 
         Task {
