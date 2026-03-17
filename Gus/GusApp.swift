@@ -30,6 +30,7 @@ struct GusApp: App {
     private var interactionTracker: InteractionTracker?
     private var deadManSwitch: DeadManSwitch?
     private var dmsTimer: Timer?
+    private var budgetEnforcementService: BudgetEnforcementService?
 
     private static let schema = Schema([
         Project.self, ProjectRules.self, Week.self,
@@ -210,9 +211,16 @@ struct GusApp: App {
         vm.agentScheduler.blastRadiusGuard = brGuard
         vm.agentScheduler.tokenBudgetMonitor = budgetMonitor
 
+        // Budget Enforcement
+        let budgetService = BudgetEnforcementService(modelContext: circuitBreakerContext)
+        budgetService.resetIfNewMonth()
+        self.budgetEnforcementService = budgetService
+        vm.agentScheduler.budgetEnforcementService = budgetService
+
         // Dead man's switch check every 30 minutes
-        self.dmsTimer = Timer.scheduledTimer(withTimeInterval: 1800, repeats: true) { [weak dms] _ in
+        self.dmsTimer = Timer.scheduledTimer(withTimeInterval: 1800, repeats: true) { [weak dms, weak budgetService] _ in
             dms?.checkAndTrip()
+            budgetService?.resetIfNewMonth()
         }
 
         // Start the local API server for agent integration
@@ -330,7 +338,8 @@ struct GusApp: App {
                 personalityRegistry: personalityRegistry,
                 calibrationEngine: calibrationEngine,
                 deadManSwitch: deadManSwitch,
-                tokenBudgetMonitor: tokenBudgetMonitor
+                tokenBudgetMonitor: tokenBudgetMonitor,
+                budgetEnforcementService: budgetEnforcementService
             )
             .modelContainer(container)
         }
