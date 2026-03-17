@@ -33,6 +33,9 @@ enum AuditEventKind: Codable, Sendable, Equatable {
     case circuitBreakerTripped(reason: String)
     case archivalCompleted(archivedCount: Int, remainingCount: Int)
 
+    // Waiting state events
+    case taskUnblocked(previousState: String, waitedSeconds: Double)
+
     /// Stable string discriminator for SwiftData predicate filtering.
     var discriminator: String {
         switch self {
@@ -56,6 +59,7 @@ enum AuditEventKind: Codable, Sendable, Equatable {
         case .councilCompleted: "councilCompleted"
         case .circuitBreakerTripped: "circuitBreakerTripped"
         case .archivalCompleted: "archivalCompleted"
+        case .taskUnblocked: "taskUnblocked"
         }
     }
 }

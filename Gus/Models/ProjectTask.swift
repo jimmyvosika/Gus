@@ -13,6 +13,12 @@ final class ProjectTask {
     var isRecurring: Bool = false
     var snoozedUntil: Date? = nil
     var waitingOnName: String? = nil
+    /// JSON-encoded WaitingState? for structured waiting
+    var waitingStateData: Data = Data()
+    /// When the waiting state was set
+    var waitingStateSince: Date? = nil
+    /// When auto-unblock fired (for "Unblocked Today" queries)
+    var unblockedAt: Date? = nil
     var reminderDate: Date? = nil
     var estimatedMinutes: Int = 0
     var estimatedTotalTokens: Int = 0
@@ -40,8 +46,23 @@ final class ProjectTask {
     }
 
     var isWaitingOn: Bool {
+        if waitingState != nil { return true }
         guard let name = waitingOnName else { return false }
         return !name.isEmpty
+    }
+
+    var waitingState: WaitingState? {
+        get {
+            guard !waitingStateData.isEmpty else { return nil }
+            return try? JSONDecoder().decode(WaitingState.self, from: waitingStateData)
+        }
+        set {
+            if let value = newValue {
+                waitingStateData = (try? JSONEncoder().encode(value)) ?? Data()
+            } else {
+                waitingStateData = Data()
+            }
+        }
     }
 
     var hasReminder: Bool {
