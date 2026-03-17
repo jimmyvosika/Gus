@@ -161,4 +161,161 @@ final class AuditLedgerTests: XCTestCase {
         XCTAssertEqual(AuditEventKind.taskCompleted(stepCount: 0, totalCostCents: 0, durationSeconds: 0).discriminator, "taskCompleted")
         XCTAssertEqual(AuditEventKind.taskFailed(reason: "").discriminator, "taskFailed")
     }
+
+    // MARK: - AuditLedgerService
+
+    func testRecordCreatesEvent() throws {
+        let context = try makeContext()
+        let service = AuditLedgerService(modelContext: context)
+        let taskID = UUID()
+
+        service.record(.taskCreated(projectID: nil, source: "manual"), taskID: taskID, personalityID: nil, modelID: nil)
+
+        let events = service.events()
+        XCTAssertEqual(events.count, 1)
+        XCTAssertEqual(events.first?.kindRaw, "taskCreated")
+        XCTAssertEqual(events.first?.taskID, taskID)
+    }
+
+    func testRecordStepEnforcesRequiredFields() throws {
+        let context = try makeContext()
+        let service = AuditLedgerService(modelContext: context)
+        let taskID = UUID()
+        let stepID = UUID()
+
+        service.recordStep(.stepStarted(stepID: stepID, estimatedCostCents: 50), taskID: taskID, personalityID: "systems-architect", modelID: "ollama:qwen2.5")
+
+        let events = service.events()
+        XCTAssertEqual(events.count, 1)
+        XCTAssertEqual(events.first?.personalityID, "systems-architect")
+        XCTAssertEqual(events.first?.modelID, "ollama:qwen2.5")
+        XCTAssertEqual(events.first?.taskID, taskID)
+    }
+
+    func testQueryFilterByType() throws {
+        let context = try makeContext()
+        let service = AuditLedgerService(modelContext: context)
+        let taskID = UUID()
+        let stepID = UUID()
+
+        service.record(.taskCreated(projectID: nil, source: "manual"), taskID: taskID, personalityID: nil, modelID: nil)
+        service.recordStep(.stepStarted(stepID: stepID, estimatedCostCents: 50), taskID: taskID, personalityID: "code-reviewer", modelID: "anthropic:claude-3.5-sonnet")
+
+        let stepEvents = service.events(ofType: "stepStarted")
+        XCTAssertEqual(stepEvents.count, 1)
+        XCTAssertEqual(stepEvents.first?.kindRaw, "stepStarted")
+    }
+
+    func testQueryFilterByPersonality() throws {
+        let context = try makeContext()
+        let service = AuditLedgerService(modelContext: context)
+        let stepID1 = UUID()
+        let stepID2 = UUID()
+        let taskID = UUID()
+
+        service.recordStep(.stepStarted(stepID: stepID1, estimatedCostCents: 50), taskID: taskID, personalityID: "systems-architect", modelID: "ollama:qwen2.5")
+        service.recordStep(.stepStarted(stepID: stepID2, estimatedCostCents: 30), taskID: taskID, personalityID: "code-reviewer", modelID: "ollama:qwen2.5")
+
+        let architectEvents = service.events(personalityID: "systems-architect")
+        XCTAssertEqual(architectEvents.count, 1)
+    }
+
+    func testQueryFilterByModel() throws {
+        let context = try makeContext()
+        let service = AuditLedgerService(modelContext: context)
+        let taskID = UUID()
+
+        service.recordStep(.stepStarted(stepID: UUID(), estimatedCostCents: 50), taskID: taskID, personalityID: "systems-architect", modelID: "ollama:qwen2.5")
+        service.recordStep(.stepStarted(stepID: UUID(), estimatedCostCents: 30), taskID: taskID, personalityID: "code-reviewer", modelID: "anthropic:claude-3.5-sonnet")
+
+        let ollamaEvents = service.events(modelID: "ollama:qwen2.5")
+        XCTAssertEqual(ollamaEvents.count, 1)
+    }
+
+    func testQueryFilterByTaskID() throws {
+        let context = try makeContext()
+        let service = AuditLedgerService(modelContext: context)
+        let task1 = UUID()
+        let task2 = UUID()
+
+        service.record(.taskCreated(projectID: nil, source: "manual"), taskID: task1, personalityID: nil, modelID: nil)
+        service.record(.taskCreated(projectID: nil, source: "overnight"), taskID: task2, personalityID: nil, modelID: nil)
+
+        let task1Events = service.events(taskID: task1)
+        XCTAssertEqual(task1Events.count, 1)
+    }
+
+    func testQueryWithLimit() throws {
+        let context = try makeContext()
+        let service = AuditLedgerService(modelContext: context)
+
+        for i in 0..<10 {
+            service.record(.taskCreated(projectID: nil, source: "test-\(i)"), taskID: UUID(), personalityID: nil, modelID: nil)
+        }
+
+        let limited = service.events(limit: 3)
+        XCTAssertEqual(limited.count, 3)
+    }
+
+    func testEventCount() throws {
+        let context = try makeContext()
+        let service = AuditLedgerService(modelContext: context)
+
+        XCTAssertEqual(service.eventCount(), 0)
+
+        service.record(.taskCreated(projectID: nil, source: "manual"), taskID: UUID(), personalityID: nil, modelID: nil)
+        service.record(.taskCreated(projectID: nil, source: "manual"), taskID: UUID(), personalityID: nil, modelID: nil)
+
+        XCTAssertEqual(service.eventCount(), 2)
+    }
+
+    func testRecordPolicyConvenience() throws {
+        let context = try makeContext()
+        let service = AuditLedgerService(modelContext: context)
+        let taskID = UUID()
+
+        service.recordPolicy(.policyDecision(action: "file_write", riskLevel: "high", approved: true, ruleID: "rule-1"), taskID: taskID)
+
+        let events = service.events()
+        XCTAssertEqual(events.count, 1)
+        XCTAssertEqual(events.first?.taskID, taskID)
+        XCTAssertEqual(events.first?.kindRaw, "policyDecision")
+    }
+
+    func testRecordBudgetConvenience() throws {
+        let context = try makeContext()
+        let service = AuditLedgerService(modelContext: context)
+
+        service.recordBudget(.budgetWarning(utilization: 85), personalityID: "systems-architect")
+
+        let events = service.events()
+        XCTAssertEqual(events.count, 1)
+        XCTAssertEqual(events.first?.personalityID, "systems-architect")
+        XCTAssertEqual(events.first?.kindRaw, "budgetWarning")
+    }
+
+    func testArchiveIfNeededBelowThreshold() throws {
+        let context = try makeContext()
+        let service = AuditLedgerService(modelContext: context)
+
+        for _ in 0..<5 {
+            service.record(.taskCreated(projectID: nil, source: "test"), taskID: UUID(), personalityID: nil, modelID: nil)
+        }
+
+        service.archiveIfNeeded()
+        XCTAssertEqual(service.eventCount(), 5)
+    }
+
+    func testQueryCombinedFilters() throws {
+        let context = try makeContext()
+        let service = AuditLedgerService(modelContext: context)
+        let taskID = UUID()
+
+        service.recordStep(.stepStarted(stepID: UUID(), estimatedCostCents: 50), taskID: taskID, personalityID: "systems-architect", modelID: "ollama:qwen2.5")
+        service.recordStep(.stepStarted(stepID: UUID(), estimatedCostCents: 30), taskID: taskID, personalityID: "code-reviewer", modelID: "ollama:qwen2.5")
+        service.record(.taskCreated(projectID: nil, source: "manual"), taskID: taskID, personalityID: nil, modelID: nil)
+
+        let filtered = service.events(ofType: "stepStarted", personalityID: "systems-architect")
+        XCTAssertEqual(filtered.count, 1)
+    }
 }
