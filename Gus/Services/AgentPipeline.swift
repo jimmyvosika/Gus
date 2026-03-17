@@ -1278,9 +1278,16 @@ final class AgentPipeline: @unchecked Sendable {
                 step.attemptCount += 1
                 try? modelContext.save()
 
+                refinementLoop: while true {
                 do {
+                    // Build prompt with optional refinement correction
+                    var smartPrompt = enrichedPromptBase
+                    if let correction = verificationCorrection {
+                        smartPrompt += "\n\nCORRECTION NEEDED: " + correction
+                    }
+
                     let callResult = try await executor.execute(
-                        prompt: enrichedPromptBase,
+                        prompt: smartPrompt,
                         stepType: classifiedType,
                         preferred: preferred,
                         label: "step-\(step.stepNumber)-\(tid.uuidString.prefix(8))",
@@ -1496,15 +1503,36 @@ final class AgentPipeline: @unchecked Sendable {
 
                         switch vResult.verdict {
                         case .pass:
-                            postMessage(content: "Step \(step.stepNumber) completed: \(step.title)", type: .status, timelineEvent: .stepComplete, provider: currentProvider, model: effectiveModel, stepNumber: step.stepNumber)
-                            modelRouter?.recordOutcome(stepProvider: currentProvider, stepModel: effectiveModel, taskType: "general", succeeded: true)
-                            succeeded = true
+                            // Run refinement evaluation before marking step done
+                            let refinementPassed = await runRefinementLoop(step: step, producerModelID: "\(currentProvider.label):\(effectiveModel)")
+                            if refinementPassed || step.refinementAttempts >= step.maxRefinementIterations {
+                                postMessage(content: "Step \(step.stepNumber) completed: \(step.title)", type: .status, timelineEvent: .stepComplete, provider: currentProvider, model: effectiveModel, stepNumber: step.stepNumber)
+                                modelRouter?.recordOutcome(stepProvider: currentProvider, stepModel: effectiveModel, taskType: "general", succeeded: true)
+                                succeeded = true
+                                break refinementLoop
+                            } else {
+                                // Refinement failed — re-execute with feedback
+                                verificationCorrection = "REFINEMENT FEEDBACK: " + step.errorMessage
+                                step.status = .running
+                                step.completedAt = nil
+                                logger.info("Step \(step.stepNumber) refinement failed — re-executing with feedback")
+                                continue refinementLoop
+                            }
 
                         case .warn:
                             step.errorMessage = "Verification warning: " + vResult.issues.joined(separator: "; ")
-                            postMessage(content: "Step \(step.stepNumber) completed (with warnings): \(step.title)", type: .status, timelineEvent: .stepComplete, provider: currentProvider, model: effectiveModel, stepNumber: step.stepNumber)
-                            modelRouter?.recordOutcome(stepProvider: currentProvider, stepModel: effectiveModel, taskType: "general", succeeded: true)
-                            succeeded = true
+                            let refinementPassed = await runRefinementLoop(step: step, producerModelID: "\(currentProvider.label):\(effectiveModel)")
+                            if refinementPassed || step.refinementAttempts >= step.maxRefinementIterations {
+                                postMessage(content: "Step \(step.stepNumber) completed (with warnings): \(step.title)", type: .status, timelineEvent: .stepComplete, provider: currentProvider, model: effectiveModel, stepNumber: step.stepNumber)
+                                modelRouter?.recordOutcome(stepProvider: currentProvider, stepModel: effectiveModel, taskType: "general", succeeded: true)
+                                succeeded = true
+                                break refinementLoop
+                            } else {
+                                verificationCorrection = "REFINEMENT FEEDBACK: " + step.errorMessage
+                                step.status = .running
+                                step.completedAt = nil
+                                continue refinementLoop
+                            }
 
                         case .fail:
                             // No retry loop in smart path — executor already retried internally
@@ -1513,12 +1541,22 @@ final class AgentPipeline: @unchecked Sendable {
                             step.errorMessage = "Verification failed: " + vResult.issues.joined(separator: "; ")
                             try? modelContext.save()
                             modelRouter?.recordOutcome(stepProvider: currentProvider, stepModel: effectiveModel, taskType: "general", succeeded: false)
+                            break refinementLoop
                         }
                     } else {
-                        // No verifier — mark succeeded
-                        postMessage(content: "Step \(step.stepNumber) completed: \(step.title)", type: .status, timelineEvent: .stepComplete, provider: currentProvider, model: effectiveModel, stepNumber: step.stepNumber)
-                        modelRouter?.recordOutcome(stepProvider: currentProvider, stepModel: effectiveModel, taskType: "general", succeeded: true)
-                        succeeded = true
+                        // No verifier — run refinement directly
+                        let refinementPassed = await runRefinementLoop(step: step, producerModelID: "\(currentProvider.label):\(callResult.provider.label)_\(callResult.model)")
+                        if refinementPassed || step.refinementAttempts >= step.maxRefinementIterations {
+                            postMessage(content: "Step \(step.stepNumber) completed: \(step.title)", type: .status, timelineEvent: .stepComplete, provider: currentProvider, model: effectiveModel, stepNumber: step.stepNumber)
+                            modelRouter?.recordOutcome(stepProvider: currentProvider, stepModel: effectiveModel, taskType: "general", succeeded: true)
+                            succeeded = true
+                            break refinementLoop
+                        } else {
+                            verificationCorrection = "REFINEMENT FEEDBACK: " + step.errorMessage
+                            step.status = .running
+                            step.completedAt = nil
+                            continue refinementLoop
+                        }
                     }
                 } catch {
                     step.status = .failed
@@ -1528,7 +1566,9 @@ final class AgentPipeline: @unchecked Sendable {
                     circuitBreaker.recordFailure(highRisk: stepIsHighRisk)
                     observer?.pipelineDidFailStep(step.title, index: step.stepNumber - 1, error: error.localizedDescription, attempt: step.attemptCount, maxAttempts: maxRetries, taskID: taskID)
                     postMessage(content: "Step \(step.stepNumber) failed: \(error.localizedDescription)", type: .error, timelineEvent: .stepFailed)
+                    break refinementLoop
                 }
+                } // end refinementLoop
             } else {
                 // Legacy provider loop
                 providerLoop: for (providerIndex, entry) in availableProviders.enumerated() {
@@ -1689,17 +1729,34 @@ final class AgentPipeline: @unchecked Sendable {
 
                                     switch vResult.verdict {
                                     case .pass:
-                                        postMessage(content: "Step \(step.stepNumber) completed: \(step.title)", type: .status, timelineEvent: .stepComplete, provider: currentProvider, model: effectiveModel, stepNumber: step.stepNumber)
-                                        modelRouter?.recordOutcome(stepProvider: currentProvider, stepModel: effectiveModel, taskType: "general", succeeded: true)
-                                        succeeded = true
-                                        break providerLoop
+                                        // Run refinement evaluation before marking step done
+                                        let refinementPassed = await runRefinementLoop(step: step, producerModelID: "\(currentProvider.label):\(effectiveModel)")
+                                        if refinementPassed || step.refinementAttempts >= step.maxRefinementIterations {
+                                            postMessage(content: "Step \(step.stepNumber) completed: \(step.title)", type: .status, timelineEvent: .stepComplete, provider: currentProvider, model: effectiveModel, stepNumber: step.stepNumber)
+                                            modelRouter?.recordOutcome(stepProvider: currentProvider, stepModel: effectiveModel, taskType: "general", succeeded: true)
+                                            succeeded = true
+                                            break providerLoop
+                                        } else {
+                                            verificationCorrection = "REFINEMENT FEEDBACK: " + step.errorMessage
+                                            step.status = .running
+                                            step.completedAt = nil
+                                            continue // retry inner while loop
+                                        }
 
                                     case .warn:
                                         step.errorMessage = "Verification warning: " + vResult.issues.joined(separator: "; ")
-                                        postMessage(content: "Step \(step.stepNumber) completed (with warnings): \(step.title)", type: .status, timelineEvent: .stepComplete, provider: currentProvider, model: effectiveModel, stepNumber: step.stepNumber)
-                                        modelRouter?.recordOutcome(stepProvider: currentProvider, stepModel: effectiveModel, taskType: "general", succeeded: true)
-                                        succeeded = true
-                                        break providerLoop
+                                        let refinementPassed = await runRefinementLoop(step: step, producerModelID: "\(currentProvider.label):\(effectiveModel)")
+                                        if refinementPassed || step.refinementAttempts >= step.maxRefinementIterations {
+                                            postMessage(content: "Step \(step.stepNumber) completed (with warnings): \(step.title)", type: .status, timelineEvent: .stepComplete, provider: currentProvider, model: effectiveModel, stepNumber: step.stepNumber)
+                                            modelRouter?.recordOutcome(stepProvider: currentProvider, stepModel: effectiveModel, taskType: "general", succeeded: true)
+                                            succeeded = true
+                                            break providerLoop
+                                        } else {
+                                            verificationCorrection = "REFINEMENT FEEDBACK: " + step.errorMessage
+                                            step.status = .running
+                                            step.completedAt = nil
+                                            continue
+                                        }
 
                                     case .fail:
                                         if providerAttempts < maxRetries {
@@ -2030,6 +2087,85 @@ final class AgentPipeline: @unchecked Sendable {
         try? modelContext.save()
 
         NotificationCenter.default.post(name: .taskDidComplete, object: nil, userInfo: ["taskID": taskID])
+    }
+
+    // MARK: - Refinement Loop
+
+    /// Runs the refinement evaluation loop on a completed step.
+    /// Uses a different model + verify-role system prompt to score the output.
+    /// Returns true if the step passed (or refinement was skipped), false if it needs re-execution.
+    /// When false, the step's errorMessage contains the evaluator's feedback for re-execution.
+    private func runRefinementLoop(
+        step: AgentStep,
+        producerModelID: String
+    ) async -> Bool {
+        // Skip if no verify role available (no role-aware evaluation possible)
+        guard let verifyRole = roleForPhase("verify") else {
+            logger.info("No verify role assigned — skipping refinement for step \(step.stepNumber)")
+            return true
+        }
+
+        // Skip if already exhausted refinement iterations
+        guard step.refinementAttempts < step.maxRefinementIterations else {
+            logger.info("Step \(step.stepNumber) exhausted refinement iterations (\(step.refinementAttempts)/\(step.maxRefinementIterations))")
+            return true
+        }
+
+        let evaluator = RefinementEvaluator(
+            roleSystemPrompt: verifyRole.systemPrompt,
+            roleName: verifyRole.name,
+            threshold: 0.7
+        )
+
+        let evaluation = await evaluator.evaluate(
+            stepInstruction: step.instruction,
+            stepOutput: step.output,
+            producerModelID: producerModelID,
+            ollamaService: fallbackExecutor?.ollamaService,
+            fallbackExecutor: fallbackExecutor
+        )
+
+        step.refinementAttempts += 1
+        step.refinementScore = evaluation.score
+        step.evaluatorModelID = evaluation.evaluatorModel
+
+        // Record audit event
+        auditLedger?.recordStep(
+            .refinementEvaluated(
+                stepID: step.id,
+                attempt: step.refinementAttempts,
+                evaluatorModelID: evaluation.evaluatorModel,
+                score: evaluation.score,
+                passed: evaluation.passed,
+                producerModelID: producerModelID
+            ),
+            taskID: taskID,
+            personalityID: activePersonality?.id ?? "unknown",
+            modelID: evaluation.evaluatorModel
+        )
+
+        if evaluation.passed {
+            // Set rawConfidence to evaluator's score
+            step.rawConfidence = evaluation.score
+            postMessage(
+                content: "✅ Refinement eval by \(evaluation.evaluatorModel): \(String(format: "%.0f%%", evaluation.score * 100)) — passed",
+                type: .verification,
+                stepNumber: step.stepNumber
+            )
+            try? modelContext.save()
+            return true
+        } else {
+            // Below threshold — set up for re-execution
+            step.rawConfidence = evaluation.score
+            step.errorMessage = "Refinement feedback (\(evaluation.evaluatorModel), \(String(format: "%.0f%%", evaluation.score * 100))): \(evaluation.feedback)"
+            postMessage(
+                content: "🔄 Refinement eval by \(evaluation.evaluatorModel): \(String(format: "%.0f%%", evaluation.score * 100)) — refining (attempt \(step.refinementAttempts)/\(step.maxRefinementIterations))",
+                type: .verification,
+                stepNumber: step.stepNumber
+            )
+            try? modelContext.save()
+            return false
+        }
     }
 
     // MARK: - Agent Role Lookup
