@@ -10,6 +10,21 @@ struct AgentRoleGalleryView: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            // Scope filter
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    scopeButton(label: "All", scope: nil)
+                    scopeButton(label: "General", scope: "__general__")
+                    ForEach(viewModel.availableScopes, id: \.self) { scope in
+                        scopeButton(label: scope.capitalized, scope: scope)
+                    }
+                }
+                .padding(.horizontal)
+                .padding(.vertical, 6)
+            }
+
+            Divider()
+
             // Category filter tabs
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
@@ -103,6 +118,21 @@ struct AgentRoleGalleryView: View {
                 .padding(.horizontal, 12)
                 .padding(.vertical, 6)
                 .background(viewModel.selectedCategory == category ? Color.accentColor.opacity(0.2) : Color.clear)
+                .clipShape(Capsule())
+        }
+        .buttonStyle(.plain)
+    }
+
+    @ViewBuilder
+    private func scopeButton(label: String, scope: String?) -> some View {
+        Button {
+            viewModel.selectedScope = scope
+        } label: {
+            Text(label)
+                .font(.caption)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 4)
+                .background(viewModel.selectedScope == scope ? Color.accentColor.opacity(0.2) : Color.secondary.opacity(0.1))
                 .clipShape(Capsule())
         }
         .buttonStyle(.plain)

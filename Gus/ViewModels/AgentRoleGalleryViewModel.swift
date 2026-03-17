@@ -10,9 +10,32 @@ final class AgentRoleGalleryViewModel: @unchecked Sendable {
     var roles: [AgentRole] = []
     var selectedCategory: RoleCategory?
     var searchText: String = ""
+    var selectedScope: String? = nil  // nil = "All Roles"
+
+    /// All distinct project scopes that have at least one active role.
+    var availableScopes: [String] {
+        let scopes = Set(roles.compactMap(\.projectScope))
+        return scopes.sorted()
+    }
+
+    /// Roles grouped by domain within the current filter.
+    var groupedByDomain: [(domain: String, roles: [AgentRole])] {
+        let grouped = Dictionary(grouping: filteredRoles) { $0.domain ?? "General" }
+        return grouped.sorted { $0.key < $1.key }.map { (domain: $0.key, roles: $0.value) }
+    }
 
     var filteredRoles: [AgentRole] {
         var result = roles.filter { $0.isActive }
+
+        // Scope filter
+        if let scope = selectedScope {
+            if scope == "__general__" {
+                result = result.filter { $0.projectScope == nil }
+            } else {
+                result = result.filter { $0.projectScope == scope }
+            }
+        }
+
         if let cat = selectedCategory {
             let rawValue = cat.rawValue
             result = result.filter { $0.category == rawValue }
@@ -22,7 +45,8 @@ final class AgentRoleGalleryViewModel: @unchecked Sendable {
             result = result.filter {
                 $0.name.lowercased().contains(query) ||
                 $0.summary.lowercased().contains(query) ||
-                $0.slug.lowercased().contains(query)
+                $0.slug.lowercased().contains(query) ||
+                ($0.domain ?? "").lowercased().contains(query)
             }
         }
         return result.sorted { $0.name < $1.name }
