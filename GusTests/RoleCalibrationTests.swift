@@ -89,6 +89,28 @@ struct RoleCalibrationTests {
         #expect(effective > 71.9 && effective < 73.0)
     }
 
+    // MARK: - CalibrationTestBattery
+
+    @Test func staticBatteryHasExpectedCounts() {
+        let prompts = CalibrationTestBattery.makeStaticPrompts()
+        #expect(prompts.count >= 30)
+
+        let general = prompts.filter { $0.domain == "general" }
+        #expect(general.count == 8)
+
+        let negativeConstraint = prompts.filter { $0.domain == "negative_constraint" }
+        #expect(negativeConstraint.count >= 8)
+
+        let engineering = prompts.filter { $0.domain == "engineering" }
+        #expect(engineering.count >= 4)
+    }
+
+    @Test func calibrationModeRunsPerPair() {
+        #expect(CalibrationMode.quick.runsPerPair == 1)
+        #expect(CalibrationMode.standard.runsPerPair == 3)
+        #expect(CalibrationMode.full.runsPerPair == 5)
+    }
+
     // MARK: - AuditEventKind calibration cases
 
     @Test func calibrationStartedDiscriminator() {
