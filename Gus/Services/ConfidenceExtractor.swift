@@ -6,6 +6,12 @@ enum ConfidenceExtractor {
     /// Default confidence when the LLM doesn't report one.
     static let defaultConfidence: Double = 0.5
 
+    /// Pre-compiled regex for confidence extraction (avoids recompilation per call).
+    private static let confidenceRegex = try? NSRegularExpression(
+        pattern: #""?confidence"?\s*:\s*(\d+\.?\d*)"#,
+        options: .caseInsensitive
+    )
+
     /// Extract confidence from LLM output text.
     /// 1. Try JSON parse for "confidence" key
     /// 2. Fall back to regex pattern matching
@@ -25,10 +31,7 @@ enum ConfidenceExtractor {
         }
 
         // Regex fallback: look for "confidence": 0.85 or confidence: 0.85
-        if let match = try? NSRegularExpression(
-            pattern: #""?confidence"?\s*:\s*(\d+\.?\d*)"#,
-            options: .caseInsensitive
-        ).firstMatch(in: output, range: NSRange(output.startIndex..., in: output)),
+        if let match = confidenceRegex?.firstMatch(in: output, range: NSRange(output.startIndex..., in: output)),
            let range = Range(match.range(at: 1), in: output),
            let value = Double(output[range]) {
             return clamp(value)

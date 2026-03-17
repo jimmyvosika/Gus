@@ -516,14 +516,14 @@ final class PolicyEngine {
         // Only adjust approved decisions
         guard decision.decision == "approve" else { return decision }
 
-        // Low risk is safe regardless of confidence
-        guard decision.riskLevel != "low" else { return decision }
+        // Low risk (or unset risk) is safe regardless of confidence
+        guard let riskLevel = decision.riskLevel, riskLevel != "low" else { return decision }
 
         // If confidence is below threshold, escalate to ask
         if effectiveConfidence < threshold {
             return PolicyDecision(
                 decision: "ask",
-                reason: "Low confidence (\(String(format: "%.0f%%", effectiveConfidence * 100))) on \(decision.riskLevel ?? "unknown")-risk action — \(decision.reason ?? "no reason")",
+                reason: "Low confidence (\(String(format: "%.0f%%", effectiveConfidence * 100))) on \(riskLevel)-risk action — \(decision.reason ?? "no reason")",
                 riskLevel: decision.riskLevel,
                 ruleID: decision.ruleID,
                 projectID: decision.projectID
