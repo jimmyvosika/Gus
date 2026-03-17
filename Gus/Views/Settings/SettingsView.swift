@@ -9,6 +9,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
     case email = "Email"
     case credentials = "Credentials"
     case secrets = "Secrets"
+    case costDashboard = "Cost Dashboard"
 
     var id: String { rawValue }
 
@@ -22,6 +23,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
         case .email: "envelope.fill"
         case .credentials: "person.badge.key"
         case .secrets: "key.fill"
+        case .costDashboard: "chart.line.uptrend.xyaxis"
         }
     }
 }
@@ -87,6 +89,8 @@ struct SettingsView: View {
                     CredentialManagerPane(vault: CredentialVault())
                 case .secrets:
                     SecretsSettingsPane()
+                case .costDashboard:
+                    CostDashboardPane()
                 }
             }
             .navigationSplitViewColumnWidth(min: 420, ideal: 450, max: 500)
