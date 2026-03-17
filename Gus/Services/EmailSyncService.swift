@@ -27,6 +27,9 @@ final class EmailSyncService: @unchecked Sendable {
     /// Folder service for syncing server folders
     var folderService: EmailFolderService?
 
+    /// Confirmation pattern service for progressive autonomy
+    var confirmationPatternService: ConfirmationPatternService?
+
     /// Queue of failed server actions awaiting retry
     private var pendingActions: [PendingEmailAction] = []
     /// Provider message IDs of messages GUS just moved — suppress @removed events for these
@@ -701,6 +704,12 @@ final class EmailSyncService: @unchecked Sendable {
             return
         }
         await pushMove(message: message, destinationFolderID: junkFolderID)
+        confirmationPatternService?.recordConfirmation(
+            accountID: message.accountID,
+            fromAddress: message.fromAddress,
+            category: .junk,
+            aiConfidence: message.threatConfidence
+        )
     }
 
     /// Confirm a message as phishing: permanent delete + blacklist sender.
@@ -728,6 +737,17 @@ final class EmailSyncService: @unchecked Sendable {
         }
         try? modelContext.save()
 
+        // Record confirmation BEFORE delete — message may be removed from context
+        let phishAddr = message.fromAddress
+        let phishConfidence = message.threatConfidence
+        let phishAccountID = message.accountID
+        confirmationPatternService?.recordConfirmation(
+            accountID: phishAccountID,
+            fromAddress: phishAddr,
+            category: .phishing,
+            aiConfidence: phishConfidence
+        )
+
         // Permanent delete
         guard let account = accountFor(message),
               let token = accessToken(for: account) else { return }
@@ -745,6 +765,8 @@ final class EmailSyncService: @unchecked Sendable {
     /// Confirm a message is NOT junk (GUS was wrong): move to Inbox + whitelist sender.
     @MainActor
     func confirmNotJunk(message: EmailMessage) async {
+        // Capture original category BEFORE overwriting to .inbox
+        let originalCategory = message.gusCategory ?? .junk
         message.userConfirmedCategory = true
         message.gusCategory = .inbox
         message.isSpam = false
@@ -774,6 +796,12 @@ final class EmailSyncService: @unchecked Sendable {
             return
         }
         await pushMove(message: message, destinationFolderID: inboxFolderID)
+        confirmationPatternService?.recordRejection(
+            accountID: message.accountID,
+            fromAddress: message.fromAddress,
+            originalCategory: originalCategory,
+            aiConfidence: message.threatConfidence
+        )
     }
 
     /// Block a sender: permanent delete + blacklist + flag all their messages.
@@ -797,6 +825,17 @@ final class EmailSyncService: @unchecked Sendable {
             modelContext.insert(contact)
         }
 
+        // Record confirmation BEFORE delete
+        let blockAddr = message.fromAddress
+        let blockConfidence = message.threatConfidence
+        let blockAccountID = message.accountID
+        confirmationPatternService?.recordConfirmation(
+            accountID: blockAccountID,
+            fromAddress: blockAddr,
+            category: .phishing,
+            aiConfidence: blockConfidence
+        )
+
         // Flag all existing messages from this sender
         let senderDesc = FetchDescriptor<EmailMessage>(
             predicate: #Predicate { $0.fromAddress == addr }
@@ -805,6 +844,12 @@ final class EmailSyncService: @unchecked Sendable {
             for msg in senderMessages {
                 msg.gusCategory = .phishing
                 msg.userConfirmedCategory = true
+                confirmationPatternService?.recordConfirmation(
+                    accountID: blockAccountID,
+                    fromAddress: blockAddr,
+                    category: .phishing,
+                    aiConfidence: msg.threatConfidence
+                )
             }
         }
         try? modelContext.save()
@@ -821,6 +866,33 @@ final class EmailSyncService: @unchecked Sendable {
             logger.warning("Failed to permanently delete blocked sender message: \(error.localizedDescription)")
             await pushDelete(message: message)
         }
+    }
+
+    /// Confirm a non-threat category (newsletters, orders, offers).
+    /// No server-side move needed — message is already in the correct GUS folder.
+    @MainActor
+    func confirmCategory(message: EmailMessage) async {
+        message.userConfirmedCategory = true
+        try? modelContext.save()
+
+        confirmationPatternService?.recordConfirmation(
+            accountID: message.accountID,
+            fromAddress: message.fromAddress,
+            category: message.gusCategory ?? .inbox,
+            aiConfidence: message.threatConfidence
+        )
+    }
+
+    /// Move a message back to Inbox on the server. Used by digest undo.
+    /// Does NOT whitelist the sender or change trust levels (undo ≠ endorsement).
+    @MainActor
+    func pushMoveToInbox(message: EmailMessage) async {
+        guard let folderSvc = folderService,
+              let inboxFolderID = folderSvc.wellKnownFolderID(accountID: message.accountID, wellKnownName: "inbox") else {
+            logger.warning("Could not find Inbox folder for pushMoveToInbox")
+            return
+        }
+        await pushMove(message: message, destinationFolderID: inboxFolderID)
     }
 
     // MARK: - Private Push Helpers
