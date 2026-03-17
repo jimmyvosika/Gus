@@ -65,9 +65,9 @@ final class AgentRoleGalleryViewModel: @unchecked Sendable {
         newRole.usageCount = 0
 
         modelContext.insert(newRole)
-        pruneOldVersions(slug: role.slug)
         try? modelContext.save()
         loadRoles()
+        pruneOldVersions(slug: role.slug)
         logger.info("Created \(newRole.slug) \(newRole.versionTag)")
     }
 

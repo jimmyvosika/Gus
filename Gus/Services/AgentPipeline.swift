@@ -1599,10 +1599,12 @@ final class AgentPipeline: @unchecked Sendable {
     func roleForPhase(_ phase: String) -> AgentRole? {
         guard let ctx = roleModelContext else { return nil }
         let descriptor = FetchDescriptor<AgentRole>(
-            predicate: #Predicate<AgentRole> { $0.isActive == true }
+            predicate: #Predicate<AgentRole> { $0.isActive == true },
+            sortBy: [SortDescriptor(\.slug)]
         )
         guard let roles = try? ctx.fetch(descriptor) else { return nil }
         // Filter by phase in-memory (pipelinePhasesData is JSON, can't query with predicate)
+        // Deterministic: sorted by slug, so same role wins on repeated runs
         return roles.first { $0.pipelinePhases.contains(phase) }
     }
 
