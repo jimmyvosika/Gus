@@ -45,6 +45,7 @@
 		2341C1812211668BB26AEF57 /* ProjectTask.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8E327FD84BDEC02FA1CC2F6A /* ProjectTask.swift */; };
 		23753F73FB59B2F53B3B1743 /* ChatMessageView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BEC495DEA018E804C3DE9A53 /* ChatMessageView.swift */; };
 		24B53CC58D2B1CDC56A0E10B /* ThreatDecisionEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 51BC1D7A4A69E5C452A24715 /* ThreatDecisionEngine.swift */; };
+		24C8F6BA9E80DAE5850A64C0 /* CostSummaryWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9C3CD4F5D8447B5E4F22C907 /* CostSummaryWidget.swift */; };
 		24E4F148B1EEA6E08DA73515 /* IdleDetectionService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1CB5C41552D8F561B5693372 /* IdleDetectionService.swift */; };
 		258BDA9A3EA29DEFA3C9528D /* PolicyRule.swift in Sources */ = {isa = PBXBuildFile; fileRef = 11E35F52C058BB893802C876 /* PolicyRule.swift */; };
 		25DF49EA4A524A10E8938207 /* TaskChatViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = B0AE8A7ABB5E80280312A6B3 /* TaskChatViewModel.swift */; };
@@ -500,6 +501,7 @@
 		982F1A7C9E27936BD9A88764 /* TaskIntakeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TaskIntakeView.swift; sourceTree = "<group>"; };
 		99FAF6F2BB4DD6A2FF93170D /* ModelsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModelsTests.swift; sourceTree = "<group>"; };
 		9A088A66C3912A13E00AED95 /* CredentialVault.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CredentialVault.swift; sourceTree = "<group>"; };
+		9C3CD4F5D8447B5E4F22C907 /* CostSummaryWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CostSummaryWidget.swift; sourceTree = "<group>"; };
 		9CBEE73BF9696CE4543820F2 /* LocalModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalModel.swift; sourceTree = "<group>"; };
 		9D4315A003E3962FC8AC5134 /* TrustPattern.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TrustPattern.swift; sourceTree = "<group>"; };
 		9DCF87A069E6741A1C661E24 /* EmailContact.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EmailContact.swift; sourceTree = "<group>"; };
@@ -831,6 +833,7 @@
 		9895774BAF90ABB1E7415A8F /* MorningReview */ = {
 			isa = PBXGroup;
 			children = (
+				9C3CD4F5D8447B5E4F22C907 /* CostSummaryWidget.swift */,
 				1E006129C648018181E1059C /* GusEmailDigestView.swift */,
 			);
 			path = MorningReview;
@@ -1282,6 +1285,7 @@
 				3D853D1AE51D32421D032873 /* ConfirmationPattern.swift in Sources */,
 				073134C46B96B35F6E496550 /* ConfirmationPatternService.swift in Sources */,
 				C51C4FB818E0F1B7BE2DCF3B /* CostDashboardPane.swift in Sources */,
+				24C8F6BA9E80DAE5850A64C0 /* CostSummaryWidget.swift in Sources */,
 				8A70F5E460F8847631EEC6A9 /* CostTrendingService.swift in Sources */,
 				BFB6625AAECAC017ED949F32 /* CouncilBlockView.swift in Sources */,
 				9F55794C09EF9A8387820627 /* CouncilChannelView.swift in Sources */,

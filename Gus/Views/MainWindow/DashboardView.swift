@@ -13,6 +13,7 @@ struct DashboardView: View {
     var calendarService: CalendarService?
     var healthTracker: ProviderHealthTracker?
     var councilOrchestrator: CouncilOrchestrator?
+    var costTrendingService: CostTrendingService?
 
     @State private var showingEditor = false
     @State private var batchCollapsed = false
@@ -27,6 +28,8 @@ struct DashboardView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
+                CostSummaryWidget(costTrendingService: costTrendingService).padding(.horizontal, 16)
+
                 // Calendar strip
                 if let cal = calendarService, cal.isEnabled, !cal.todayEvents.isEmpty {
                     CalendarStripView(
