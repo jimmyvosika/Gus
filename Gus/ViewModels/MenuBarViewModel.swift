@@ -43,6 +43,9 @@ final class MenuBarViewModel {
     private var taskTimerObserver: Any?
     private var ollamaHealthTask: Task<Void, Never>?
 
+    // Unblocked today count for badge
+    var unblockedTodayCount: Int = 0
+
     // Task timing icon fields (carried via notification)
     private(set) var taskTimingIconType: String = "circle"
     private(set) var taskTimingIconEmoji: String = ""
@@ -109,6 +112,7 @@ final class MenuBarViewModel {
             queue: .main
         ) { [weak self] _ in
             self?.taskDataVersion += 1
+            self?.refreshUnblockedCount()
         }
 
         taskTimerObserver = NotificationCenter.default.addObserver(
@@ -502,6 +506,11 @@ final class MenuBarViewModel {
 
     func refreshSuggestions() {
         planner.refresh()
+    }
+
+    func refreshUnblockedCount() {
+        let startOfDay = Calendar.current.startOfDay(for: Date())
+        unblockedTodayCount = agentScheduler.recentlyUnblockedTasks(since: startOfDay).count
     }
 
     // MARK: - Notifications

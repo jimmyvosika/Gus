@@ -43,6 +43,7 @@ final class DashboardViewModel {
     var triageItems: [TriageItem] = []
     var completedOvernight: [ProjectTask] = []
     var morningReviewCount: Int = 0
+    var unblockedToday: [ProjectTask] = []
     @ObservationIgnored var batchCollapsed: Bool {
         get { UserDefaults.standard.bool(forKey: "dashboard.batchCollapsed") }
         set { UserDefaults.standard.set(newValue, forKey: "dashboard.batchCollapsed") }
@@ -60,6 +61,7 @@ final class DashboardViewModel {
         loadTriageItems()
         loadCompletedOvernight()
         morningReviewCount = triageItems.count
+        loadUnblockedToday()
     }
 
     // MARK: - Triage Queries
@@ -136,6 +138,15 @@ final class DashboardViewModel {
         }
 
         triageItems = items.sorted { $0.sortKey < $1.sortKey }
+    }
+
+    private func loadUnblockedToday() {
+        guard let scheduler = agentScheduler else {
+            unblockedToday = []
+            return
+        }
+        let startOfDay = Calendar.current.startOfDay(for: Date())
+        unblockedToday = scheduler.recentlyUnblockedTasks(since: startOfDay)
     }
 
     private func loadCompletedOvernight() {

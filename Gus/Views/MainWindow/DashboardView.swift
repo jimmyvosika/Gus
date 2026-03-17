@@ -132,6 +132,46 @@ struct DashboardView: View {
                     )
                 }
 
+                // Unblocked Today
+                if let vm = dashboardVM, !vm.unblockedToday.isEmpty {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Label("Unblocked Today", systemImage: "lock.open.fill")
+                            .font(.headline)
+                            .padding(.horizontal, 16)
+
+                        ForEach(vm.unblockedToday, id: \.id) { task in
+                            HStack {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(task.title)
+                                        .font(.subheadline)
+                                        .fontWeight(.medium)
+                                    if let since = task.waitingStateSince, let unblocked = task.unblockedAt {
+                                        let duration = unblocked.timeIntervalSince(since)
+                                        let days = Int(duration / 86400)
+                                        Text("Blocked for \(days) day\(days == 1 ? "" : "s")")
+                                            .font(.caption2)
+                                            .foregroundStyle(.tertiary)
+                                    }
+                                }
+                                Spacer()
+                                Image(systemName: "chevron.right")
+                                    .foregroundStyle(.tertiary)
+                            }
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 6)
+                            .contentShape(Rectangle())
+                            .onTapGesture {
+                                NotificationCenter.default.post(
+                                    name: .openTaskChat,
+                                    object: nil,
+                                    userInfo: ["taskID": task.id]
+                                )
+                            }
+                        }
+                    }
+                    .padding(.vertical, 8)
+                }
+
                 // Divider between new sections and existing content
                 if dashboardVM != nil {
                     Divider()
