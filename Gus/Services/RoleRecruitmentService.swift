@@ -22,7 +22,7 @@ final class RoleRecruitmentService {
         guard let task = try? modelContext.fetch(descriptor).first else { return 0 }
         let plan = try await staffTask(task, projectSlug: projectSlug)
         task.staffingPlan = plan
-        try? modelContext.save()
+        try modelContext.save()
         return plan.assignments.count
     }
 
@@ -237,7 +237,7 @@ final class RoleRecruitmentService {
         role.parentSlug = parentSlug
 
         modelContext.insert(role)
-        try? modelContext.save()
+        try modelContext.save()
         logger.info("Auto-created role: \(role.slug) for domain: \(need.domain)")
 
         return role

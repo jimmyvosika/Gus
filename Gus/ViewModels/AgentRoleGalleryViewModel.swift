@@ -18,12 +18,6 @@ final class AgentRoleGalleryViewModel: @unchecked Sendable {
         return scopes.sorted()
     }
 
-    /// Roles grouped by domain within the current filter.
-    var groupedByDomain: [(domain: String, roles: [AgentRole])] {
-        let grouped = Dictionary(grouping: filteredRoles) { $0.domain ?? "General" }
-        return grouped.sorted { $0.key < $1.key }.map { (domain: $0.key, roles: $0.value) }
-    }
-
     var filteredRoles: [AgentRole] {
         var result = roles.filter { $0.isActive }
 
