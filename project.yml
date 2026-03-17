@@ -15,6 +15,10 @@ targets:
     platform: macOS
     sources:
       - Gus
+    resources:
+      - path: Gus/Resources
+        excludes:
+          - "**/*.swift"
     settings:
       base:
         INFOPLIST_FILE: Gus/Info.plist

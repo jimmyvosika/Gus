@@ -1,0 +1,14 @@
+[
+  {"pattern": "rm\\s+-rf\\s+/", "matchTarget": "command", "score": 5, "reason": "Recursive delete from root"},
+  {"pattern": "drop\\s+database", "matchTarget": "command", "score": 5, "reason": "Database destruction"},
+  {"pattern": "push.*--force.*(main|master)", "matchTarget": "command", "score": 5, "reason": "Force push to main"},
+  {"pattern": "rm\\s+-rf", "matchTarget": "command", "score": 4, "reason": "Recursive delete"},
+  {"pattern": "deploy|publish", "matchTarget": "command", "score": 4, "reason": "Production deployment"},
+  {"pattern": "\\.env|credentials|secrets", "matchTarget": "filePath", "score": 4, "reason": "Sensitive file access"},
+  {"pattern": "send|email|notify.*production", "matchTarget": "command", "score": 4, "reason": "Production notifications"},
+  {"pattern": "git\\s+push", "matchTarget": "command", "score": 3, "reason": "Push to remote"},
+  {"pattern": "drop|truncate|delete\\s+from", "matchTarget": "command", "score": 3, "reason": "Data mutation"},
+  {"pattern": "/usr/|/etc/|/System/", "matchTarget": "filePath", "score": 3, "reason": "System directory access"},
+  {"pattern": "chmod|chown", "matchTarget": "command", "score": 2, "reason": "Permission changes"},
+  {"pattern": "npm\\s+publish|cargo\\s+publish", "matchTarget": "command", "score": 2, "reason": "Package publishing"}
+]
