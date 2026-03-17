@@ -2709,7 +2709,3 @@ final class AgentPipeline: @unchecked Sendable {
     }
 }
 
-// Temporary — will be moved to shared Notification.Name extension in Task 9
-extension Notification.Name {
-    static let subtasksDidSpawn = Notification.Name("SubtasksDidSpawn")
-}

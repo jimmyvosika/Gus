@@ -73,6 +73,7 @@ final class AgentScheduler: @unchecked Sendable {
     private var resumePipelineObserver: Any?
     private var taskCompletionObserver: Any?
     private var emailSyncObserver: Any?
+    private var subtaskSpawnObserver: NSObjectProtocol?
 
     // MARK: - Init
 
@@ -149,6 +150,16 @@ final class AgentScheduler: @unchecked Sendable {
             self?.checkEmailUnblocks()
         }
 
+        // Observe subtask spawning — start child pipelines
+        subtaskSpawnObserver = NotificationCenter.default.addObserver(
+            forName: .subtasksDidSpawn,
+            object: nil,
+            queue: .main
+        ) { [weak self] notification in
+            guard let parentTaskID = notification.userInfo?["parentTaskID"] as? UUID else { return }
+            self?.startChildPipelines(forParentTaskID: parentTaskID)
+        }
+
         // Set up power scheduler for wake-from-sleep support
         powerScheduler.startObservingWake { [weak self] in
             self?.tick()
@@ -179,6 +190,7 @@ final class AgentScheduler: @unchecked Sendable {
         if let observer = emailSyncObserver {
             NotificationCenter.default.removeObserver(observer)
         }
+        if let obs = subtaskSpawnObserver { NotificationCenter.default.removeObserver(obs) }
     }
 
     // MARK: - Time Window
@@ -1760,4 +1772,6 @@ extension Notification.Name {
     static let trustPatternDidGraduate = Notification.Name("TrustPatternDidGraduate")
     /// Posted when a ProjectTask transitions to .completed. userInfo: ["taskID": UUID]
     static let taskDidComplete = Notification.Name("TaskDidComplete")
+    /// Posted when a parent pipeline has created subtasks and needs the scheduler to spawn child pipelines.
+    static let subtasksDidSpawn = Notification.Name("SubtasksDidSpawn")
 }
