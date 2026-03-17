@@ -52,6 +52,8 @@ final class AgentPipeline: @unchecked Sendable {
     var roleModelContext: ModelContext?
     /// Role recruitment service — staffs tasks with best-fit roles per phase.
     var roleRecruitmentService: RoleRecruitmentService?
+    /// Calibrated model selector — recommends best local model per role when calibration data exists.
+    var calibratedModelSelector: CalibratedModelSelector?
     /// Parent task ID — set when this pipeline is running a subtask.
     var parentTaskID: UUID? = nil
     /// Set to true by decompose() when parallel subtasks are created instead of steps.
@@ -2155,6 +2157,19 @@ final class AgentPipeline: @unchecked Sendable {
         if evaluation.passed {
             // Set rawConfidence to evaluator's score
             step.rawConfidence = evaluation.score
+            // Fill calibratedConfidence from matrix data if available
+            if let selector = calibratedModelSelector,
+               let verifyRole = roleForPhase("implement"),
+               let projectSlug = fetchProjectSlug() {
+                let calibrated = await selector.calibratedConfidence(
+                    modelID: producerModelID,
+                    roleSlug: verifyRole.slug,
+                    projectScope: projectSlug
+                )
+                if let c = calibrated {
+                    step.calibratedConfidence = c
+                }
+            }
             postMessage(
                 content: "✅ Refinement eval by \(evaluation.evaluatorModel): \(String(format: "%.0f%%", evaluation.score * 100)) — passed",
                 type: .verification,
@@ -2165,6 +2180,19 @@ final class AgentPipeline: @unchecked Sendable {
         } else {
             // Below threshold — set up for re-execution
             step.rawConfidence = evaluation.score
+            // Fill calibratedConfidence from matrix data if available
+            if let selector = calibratedModelSelector,
+               let verifyRole = roleForPhase("implement"),
+               let projectSlug = fetchProjectSlug() {
+                let calibrated = await selector.calibratedConfidence(
+                    modelID: producerModelID,
+                    roleSlug: verifyRole.slug,
+                    projectScope: projectSlug
+                )
+                if let c = calibrated {
+                    step.calibratedConfidence = c
+                }
+            }
             step.errorMessage = "Refinement feedback (\(evaluation.evaluatorModel), \(String(format: "%.0f%%", evaluation.score * 100))): \(evaluation.feedback)"
             postMessage(
                 content: "🔄 Refinement eval by \(evaluation.evaluatorModel): \(String(format: "%.0f%%", evaluation.score * 100)) — refining (attempt \(step.refinementAttempts)/\(step.maxRefinementIterations))",
@@ -2205,6 +2233,17 @@ final class AgentPipeline: @unchecked Sendable {
         )
         guard let roles = try? ctx.fetch(descriptor) else { return nil }
         return roles.first { $0.pipelinePhases.contains(phase) }
+    }
+
+    /// Fetch the project slug for the current task, for calibration scoping.
+    private func fetchProjectSlug() -> String? {
+        let tid = taskID
+        let descriptor = FetchDescriptor<ProjectTask>(
+            predicate: #Predicate<ProjectTask> { $0.id == tid }
+        )
+        let task = (try? modelContext.fetch(descriptor))?.first
+        // Project has no slug field — derive it from name (matches AgentPipeline pattern)
+        return task?.project?.name.lowercased().replacingOccurrences(of: " ", with: "")
     }
 
     // MARK: - Per-Step Personality Assignment
