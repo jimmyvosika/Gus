@@ -1545,7 +1545,7 @@ final class AgentPipeline: @unchecked Sendable {
                         }
                     } else {
                         // No verifier — run refinement directly
-                        let refinementPassed = await runRefinementLoop(step: step, producerModelID: "\(currentProvider.label):\(callResult.provider.label)_\(callResult.model)")
+                        let refinementPassed = await runRefinementLoop(step: step, producerModelID: "\(currentProvider.label):\(effectiveModel)")
                         if refinementPassed || step.refinementAttempts >= step.maxRefinementIterations {
                             postMessage(content: "Step \(step.stepNumber) completed: \(step.title)", type: .status, timelineEvent: .stepComplete, provider: currentProvider, model: effectiveModel, stepNumber: step.stepNumber)
                             modelRouter?.recordOutcome(stepProvider: currentProvider, stepModel: effectiveModel, taskType: "general", succeeded: true)

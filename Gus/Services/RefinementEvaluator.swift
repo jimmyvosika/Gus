@@ -41,7 +41,7 @@ struct RefinementEvaluator: Sendable {
             let candidates = ollama.installedModels.filter { installed in
                 // Exclude the producer model
                 installed.name != producerModelName &&
-                !installed.name.hasPrefix(producerModelName.split(separator: ":").first.map(String.init) ?? "")
+                !installed.name.hasPrefix(producerModelName.split(separator: "-").first.map(String.init) ?? "")
             }
             // Prefer different model family; fall back to any non-producer model
             let evaluatorModel = candidates.first ?? ollama.installedModels.first(where: { $0.name != producerModelName })
