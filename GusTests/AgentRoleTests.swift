@@ -53,8 +53,8 @@ struct AgentRoleTests {
 
     @Test func pipelinePhasesRoundTrip() {
         let role = AgentRole()
-        role.pipelinePhases = ["investigating", "decomposing"]
-        #expect(role.pipelinePhases == ["investigating", "decomposing"])
+        role.pipelinePhases = ["intelligence", "plan"]
+        #expect(role.pipelinePhases == ["intelligence", "plan"])
     }
 
     @Test func roleCategoryComputedProperty() {
@@ -191,19 +191,19 @@ struct AgentRoleTests {
     @Test func roleMatchesPipelinePhase() {
         let role = AgentRole()
         role.slug = "test-role"
-        role.pipelinePhases = ["investigating", "decomposing"]
+        role.pipelinePhases = ["intelligence", "plan"]
         role.isActive = true
 
         let phases = role.pipelinePhases
-        #expect(phases.contains("investigating"))
-        #expect(phases.contains("decomposing"))
-        #expect(!phases.contains("executing"))
+        #expect(phases.contains("intelligence"))
+        #expect(phases.contains("plan"))
+        #expect(!phases.contains("implement"))
     }
 
     @Test func inactiveRoleExcludedFromPhaseMatch() {
         let role = AgentRole()
         role.slug = "test-role"
-        role.pipelinePhases = ["investigating"]
+        role.pipelinePhases = ["intelligence"]
         role.isActive = false
 
         // An inactive role should not be selected even if it matches the phase
@@ -220,7 +220,7 @@ struct AgentRoleTests {
     // MARK: - Seed Role Pipeline Phase Coverage
 
     @Test func allPipelinePhasesHaveAtLeastOneRole() {
-        let phases = ["investigating", "decomposing", "executing", "delivering"]
+        let phases = ["intelligence", "plan", "implement", "verify", "handoff"]
         let defs = AgentRoleSeeder.seedDefinitions
 
         for phase in phases {

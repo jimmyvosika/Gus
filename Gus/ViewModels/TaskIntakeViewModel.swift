@@ -800,11 +800,13 @@ extension TaskIntakeViewModel: PipelineObserver {
     func pipelineDidChangePhase(_ phase: AgentPipeline.Phase, taskID: UUID) {
         currentPhase = phase
         let friendlyName: String = switch phase {
+        case .recruitment: "Staffing roles..."
         case .intake: "Preparing..."
-        case .investigating: "Researching your task..."
-        case .decomposing: "Planning execution steps..."
-        case .executing: "Building..."
-        case .delivering: "Finishing up..."
+        case .intelligence: "Researching your task..."
+        case .plan: "Planning execution steps..."
+        case .implement: "Building..."
+        case .verify: "Reviewing results..."
+        case .handoff: "Finishing up..."
         case .completed: "Done!"
         case .paused: "Paused"
         case .failed: "Failed"

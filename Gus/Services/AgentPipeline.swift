@@ -9,7 +9,7 @@ final class AgentPipeline: @unchecked Sendable {
     private let questionRouter: QuestionRouter
     private let logger = Logger(subsystem: "com.gus", category: "AgentPipeline")
 
-    private(set) var phase: Phase = .investigating
+    private(set) var phase: Phase = .intelligence
     var isPaused: Bool = false
     var costGuard: CostGuard = CostGuard()
     var circuitBreaker: CircuitBreaker = CircuitBreaker()
@@ -54,11 +54,13 @@ final class AgentPipeline: @unchecked Sendable {
     // MARK: - Types
 
     enum Phase: String, Sendable {
+        case recruitment    // NEW — role staffing
         case intake
-        case investigating
-        case decomposing
-        case executing
-        case delivering
+        case intelligence   // was: investigating
+        case plan           // was: decomposing
+        case implement      // was: executing
+        case verify         // was: delivering (review subset)
+        case handoff        // was: delivering (communication subset)
         case completed
         case paused
         case failed
@@ -183,14 +185,14 @@ final class AgentPipeline: @unchecked Sendable {
     // MARK: - Run
 
     func run() async {
-        phase = .investigating
-        observer?.pipelineDidChangePhase(.investigating, taskID: taskID)
+        phase = .intelligence
+        observer?.pipelineDidChangePhase(.intelligence, taskID: taskID)
         auditLedger?.record(.taskCreated(projectID: nil, source: "pipeline"), taskID: taskID, personalityID: activePersonality?.id, modelID: nil)
         await investigate()
         guard !isPaused && phase != .failed && phase != .awaitingHuman else { return }
 
-        phase = .decomposing
-        observer?.pipelineDidChangePhase(.decomposing, taskID: taskID)
+        phase = .plan
+        observer?.pipelineDidChangePhase(.plan, taskID: taskID)
         await decompose()
         guard !isPaused && phase != .failed else { return }
 
@@ -265,15 +267,19 @@ final class AgentPipeline: @unchecked Sendable {
             postMessage(content: planContent, type: .plan)
         }
 
-        phase = .executing
-        observer?.pipelineDidChangePhase(.executing, taskID: taskID)
+        phase = .implement
+        observer?.pipelineDidChangePhase(.implement, taskID: taskID)
         await executeSteps()
         guard !isPaused && phase != .failed else { return }
 
-        phase = .delivering
-        observer?.pipelineDidChangePhase(.delivering, taskID: taskID)
+        phase = .verify
+        observer?.pipelineDidChangePhase(.verify, taskID: taskID)
         auditLedger?.record(.taskCompleted(stepCount: 0, totalCostCents: costGuard.taskCosts[taskID] ?? 0, durationSeconds: 0), taskID: taskID, personalityID: activePersonality?.id, modelID: nil)
         await deliver()
+
+        phase = .handoff
+        observer?.pipelineDidChangePhase(.handoff, taskID: taskID)
+
         phase = .completed
         observer?.pipelineDidChangePhase(.completed, taskID: taskID)
     }
@@ -285,7 +291,7 @@ final class AgentPipeline: @unchecked Sendable {
 
         // If we were awaiting human input during investigation, re-investigate would
         // just find the same summary. Skip to decompose.
-        if phase == .awaitingHuman || phase == .investigating {
+        if phase == .awaitingHuman || phase == .intelligence {
             // Check if we already have steps — if so, skip straight to execution
             let tid = taskID
             let stepDescriptor = FetchDescriptor<AgentStep>(
@@ -295,42 +301,46 @@ final class AgentPipeline: @unchecked Sendable {
 
             if !existingSteps.isEmpty {
                 // Steps exist — resume execution
-                phase = .executing
-                observer?.pipelineDidChangePhase(.executing, taskID: taskID)
+                phase = .implement
+                observer?.pipelineDidChangePhase(.implement, taskID: taskID)
                 await executeSteps()
                 guard !isPaused && phase != .failed else { return }
             } else {
                 // No steps yet — decompose then execute
-                phase = .decomposing
-                observer?.pipelineDidChangePhase(.decomposing, taskID: taskID)
+                phase = .plan
+                observer?.pipelineDidChangePhase(.plan, taskID: taskID)
                 await decompose()
                 guard !isPaused && phase != .failed else { return }
 
-                phase = .executing
-                observer?.pipelineDidChangePhase(.executing, taskID: taskID)
+                phase = .implement
+                observer?.pipelineDidChangePhase(.implement, taskID: taskID)
                 await executeSteps()
                 guard !isPaused && phase != .failed else { return }
             }
-        } else if phase == .decomposing {
+        } else if phase == .plan {
             await decompose()
             guard !isPaused && phase != .failed else { return }
 
-            phase = .executing
-            observer?.pipelineDidChangePhase(.executing, taskID: taskID)
+            phase = .implement
+            observer?.pipelineDidChangePhase(.implement, taskID: taskID)
             await executeSteps()
             guard !isPaused && phase != .failed else { return }
-        } else if phase == .executing || phase == .paused {
-            phase = .executing
-            observer?.pipelineDidChangePhase(.executing, taskID: taskID)
+        } else if phase == .implement || phase == .paused {
+            phase = .implement
+            observer?.pipelineDidChangePhase(.implement, taskID: taskID)
             await executeSteps()
             guard !isPaused && phase != .failed else { return }
         } else {
-            return // Already completed or delivering
+            return // Already completed or in verify/handoff
         }
 
-        phase = .delivering
-        observer?.pipelineDidChangePhase(.delivering, taskID: taskID)
+        phase = .verify
+        observer?.pipelineDidChangePhase(.verify, taskID: taskID)
         await deliver()
+
+        phase = .handoff
+        observer?.pipelineDidChangePhase(.handoff, taskID: taskID)
+
         phase = .completed
         observer?.pipelineDidChangePhase(.completed, taskID: taskID)
     }

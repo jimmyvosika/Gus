@@ -4,10 +4,11 @@ import SwiftData
 
 final class AgentPipelineTests: XCTestCase {
     func testPipelineStateTransitions() {
-        XCTAssertEqual(AgentPipeline.Phase.investigating.rawValue, "investigating")
-        XCTAssertEqual(AgentPipeline.Phase.decomposing.rawValue, "decomposing")
-        XCTAssertEqual(AgentPipeline.Phase.executing.rawValue, "executing")
-        XCTAssertEqual(AgentPipeline.Phase.delivering.rawValue, "delivering")
+        XCTAssertEqual(AgentPipeline.Phase.intelligence.rawValue, "intelligence")
+        XCTAssertEqual(AgentPipeline.Phase.plan.rawValue, "plan")
+        XCTAssertEqual(AgentPipeline.Phase.implement.rawValue, "implement")
+        XCTAssertEqual(AgentPipeline.Phase.verify.rawValue, "verify")
+        XCTAssertEqual(AgentPipeline.Phase.handoff.rawValue, "handoff")
         XCTAssertEqual(AgentPipeline.Phase.completed.rawValue, "completed")
         XCTAssertEqual(AgentPipeline.Phase.paused.rawValue, "paused")
         XCTAssertEqual(AgentPipeline.Phase.failed.rawValue, "failed")

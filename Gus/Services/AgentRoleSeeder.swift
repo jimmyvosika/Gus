@@ -46,7 +46,7 @@ enum AgentRoleSeeder {
                 outputFormat: "Diff with reasoning",
                 temperature: 0.3,
                 negativeConstraints: ["No drive-by refactoring", "No speculative changes", "No style-only changes unless requested"],
-                pipelinePhases: ["executing"]
+                pipelinePhases: ["implement"]
             ),
             (
                 slug: "skeptical-reviewer",
@@ -73,7 +73,7 @@ enum AgentRoleSeeder {
                 outputFormat: "Structured review",
                 temperature: 0.4,
                 negativeConstraints: ["No rubber-stamping", "No fabricated issues to meet the 3-weakness minimum", "No vague concerns without specifics"],
-                pipelinePhases: ["delivering"]
+                pipelinePhases: ["verify"]
             ),
             (
                 slug: "deep-researcher",
@@ -99,7 +99,7 @@ enum AgentRoleSeeder {
                 outputFormat: "Research report with citations",
                 temperature: 0.5,
                 negativeConstraints: ["No unsourced claims", "No guessing presented as fact", "No surface-level summaries"],
-                pipelinePhases: ["investigating"]
+                pipelinePhases: ["intelligence"]
             ),
             (
                 slug: "task-decomposer",
@@ -126,7 +126,7 @@ enum AgentRoleSeeder {
                 outputFormat: "Ordered subtask list",
                 temperature: 0.5,
                 negativeConstraints: ["No subtasks without clear deliverables", "No circular dependencies", "No L-sized tasks that should be broken further"],
-                pipelinePhases: ["decomposing"]
+                pipelinePhases: ["plan"]
             ),
             (
                 slug: "systems-architect",
@@ -153,7 +153,7 @@ enum AgentRoleSeeder {
                 outputFormat: "Design document",
                 temperature: 0.6,
                 negativeConstraints: ["No single-option proposals", "No over-engineering", "No ignoring existing codebase patterns"],
-                pipelinePhases: ["investigating", "decomposing"]
+                pipelinePhases: ["intelligence", "plan"]
             ),
             (
                 slug: "security-auditor",
@@ -179,7 +179,7 @@ enum AgentRoleSeeder {
                 outputFormat: "Security audit report",
                 temperature: 0.3,
                 negativeConstraints: ["No non-security work", "No theoretical-only findings without context", "No security theater (recommendations that add complexity without real protection)"],
-                pipelinePhases: ["delivering"]
+                pipelinePhases: ["verify"]
             ),
             (
                 slug: "documentation-writer",
@@ -205,7 +205,7 @@ enum AgentRoleSeeder {
                 outputFormat: "Documentation",
                 temperature: 0.6,
                 negativeConstraints: ["No jargon in user-facing docs", "No obvious comments that restate the code", "No walls of text without structure"],
-                pipelinePhases: ["delivering"]
+                pipelinePhases: ["handoff"]
             ),
             (
                 slug: "stakeholder-translator",
@@ -231,7 +231,7 @@ enum AgentRoleSeeder {
                 outputFormat: "Channel-appropriate message",
                 temperature: 0.7,
                 negativeConstraints: ["No technical jargon for non-technical audiences", "No long messages on WhatsApp", "No missing status/next-steps"],
-                pipelinePhases: ["delivering"]
+                pipelinePhases: ["handoff"]
             ),
             (
                 slug: "test-strategist",
@@ -258,7 +258,7 @@ enum AgentRoleSeeder {
                 outputFormat: "Test plan",
                 temperature: 0.4,
                 negativeConstraints: ["No testing framework internals", "No test names with 'and'", "No tests that break on refactoring"],
-                pipelinePhases: ["decomposing", "delivering"]
+                pipelinePhases: ["plan", "verify"]
             ),
             (
                 slug: "cost-optimizer",
@@ -284,7 +284,7 @@ enum AgentRoleSeeder {
                 outputFormat: "Cost analysis",
                 temperature: 0.4,
                 negativeConstraints: ["No always-choose-cheapest regardless of quality", "No ignoring quality for cost savings", "No cost analysis without actionable recommendations"],
-                pipelinePhases: ["decomposing", "executing"]
+                pipelinePhases: ["plan", "implement"]
             )
         ]
 
@@ -308,6 +308,8 @@ enum AgentRoleSeeder {
     }()
 
     static func seedIfNeeded(context: ModelContext) {
+        migratePhaseNames(context: context)
+
         let descriptor = FetchDescriptor<AgentRole>(predicate: #Predicate { $0.isBuiltin == true })
         let count = (try? context.fetchCount(descriptor)) ?? 0
         guard count == 0 else { return }
@@ -334,5 +336,32 @@ enum AgentRoleSeeder {
         }
 
         try? context.save()
+    }
+
+    private static func migratePhaseNames(context: ModelContext) {
+        let descriptor = FetchDescriptor<AgentRole>()
+        guard let roles = try? context.fetch(descriptor) else { return }
+        let mapping = [
+            "investigating": "intelligence",
+            "decomposing": "plan",
+            "executing": "implement",
+            "delivering": "verify"
+        ]
+        var changed = false
+        for role in roles {
+            let oldPhases = role.pipelinePhases
+            var newPhases = oldPhases.map { mapping[$0] ?? $0 }
+            if oldPhases.contains("delivering") {
+                let commCategories = [RoleCategory.communication.rawValue]
+                if commCategories.contains(role.category) {
+                    newPhases = newPhases.map { $0 == "verify" ? "handoff" : $0 }
+                }
+            }
+            if newPhases != oldPhases {
+                role.pipelinePhases = newPhases
+                changed = true
+            }
+        }
+        if changed { try? context.save() }
     }
 }
