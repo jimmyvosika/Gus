@@ -16,6 +16,7 @@ actor RoleCalibrationEngine {
     private let logger = Logger(subsystem: "com.gus", category: "RoleCalibrationEngine")
 
     private(set) var isRunning: Bool = false
+    private(set) var lastCalibrationCompletedAt: Date? = nil
 
     struct CalibrationProgress: Sendable {
         let runID: UUID
@@ -156,6 +157,7 @@ actor RoleCalibrationEngine {
         auditLedger?.record(.calibrationCompleted(runID: run.id, pairsCompleted: run.completedPairs),
                             taskID: nil, personalityID: nil, modelID: nil)
 
+        lastCalibrationCompletedAt = Date()
         logger.info("Calibration run \(run.id) completed: \(run.completedPairs) pairs")
         return run
     }

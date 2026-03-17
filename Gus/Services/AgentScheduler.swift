@@ -28,6 +28,7 @@ final class AgentScheduler: @unchecked Sendable {
     /// Role recruitment service — staffs tasks with best-fit roles per phase.
     var roleRecruitmentService: RoleRecruitmentService?
     var roleCalibrationEngine: RoleCalibrationEngine?
+    private var calibrationTask: Task<Void, Never>?
     var blastRadiusGuard: BlastRadiusGuard?
     var tokenBudgetMonitor: TokenBudgetMonitor?
     var budgetEnforcementService: BudgetEnforcementService?
@@ -284,38 +285,42 @@ final class AgentScheduler: @unchecked Sendable {
         // Don't run calibration while tasks are executing (GPU contention)
         guard activePipelines.isEmpty else { return }
 
+        // Early exit if not overnight — no Task needed
+        guard isWithinOvernightWindow() else { return }
+
+        // Only one calibration task at a time
+        guard calibrationTask == nil || calibrationTask?.isCancelled == true else { return }
+
         let calendar = Calendar.current
         let now = Date()
         let isSunday = calendar.component(.weekday, from: now) == 1
-        let isOvernightHour = isWithinOvernightWindow()
 
-        Task {
-            // Weekly full run on Sunday nights
-            if isSunday && isOvernightHour {
-                let alreadyRunToday = await checkCalibrationRanToday(mode: .standard)
-                if !alreadyRunToday {
-                    logger.info("Triggering weekly calibration (standard mode)")
+        calibrationTask = Task { [weak self] in
+            if isSunday {
+                guard let self else { return }
+                let alreadyRan = await self.checkCalibrationRanToday(engine: engine)
+                if !alreadyRan {
+                    self.logger.info("Triggering weekly calibration (standard mode)")
                     await engine.runCalibrationIfIdle(mode: .standard)
                 }
-            }
-            // Incremental: if roles or models changed since last run
-            else if isOvernightHour {
+            } else {
                 let changed = await engine.hasChangedSinceLastRun()
                 if changed {
-                    let alreadyRunToday = await checkCalibrationRanToday(mode: .quick)
-                    if !alreadyRunToday {
-                        logger.info("Triggering incremental calibration (quick mode)")
+                    guard let self else { return }
+                    let alreadyRan = await self.checkCalibrationRanToday(engine: engine)
+                    if !alreadyRan {
+                        self.logger.info("Triggering incremental calibration (quick mode)")
                         await engine.runCalibrationIfIdle(mode: .quick)
                     }
                 }
             }
+            await MainActor.run { [weak self] in self?.calibrationTask = nil }
         }
     }
 
-    private func checkCalibrationRanToday(mode: CalibrationMode) async -> Bool {
-        // Simple heuristic: check if engine is already running
-        guard let engine = roleCalibrationEngine else { return true }
-        return await engine.isRunning
+    private func checkCalibrationRanToday(engine: RoleCalibrationEngine) async -> Bool {
+        guard let lastRan = await engine.lastCalibrationCompletedAt else { return false }
+        return Calendar.current.isDateInToday(lastRan)
     }
 
     // MARK: - Resource Budget
