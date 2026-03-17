@@ -62,7 +62,8 @@ struct GusApp: App {
         AgentChannel.self,
         CouncilSession.self,
         BudgetAlertRecord.self,
-        EmergencyContact.self
+        EmergencyContact.self,
+        PersonalityBudget.self
     ])
 
     // MARK: - Migration from ShyftBlox
