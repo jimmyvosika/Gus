@@ -111,6 +111,66 @@ struct RoleCalibrationTests {
         #expect(CalibrationMode.full.runsPerPair == 5)
     }
 
+    // MARK: - JudgePanel
+
+    @Test func modelFamilyExtraction() {
+        #expect(JudgePanel.modelFamily("qwen2.5-coder:7b") == "qwen2.5")
+        #expect(JudgePanel.modelFamily("llama3.2:3b") == "llama3.2")
+        #expect(JudgePanel.modelFamily("gemma2:9b") == "gemma2")
+        #expect(JudgePanel.modelFamily("ollama:qwen2.5-coder:7b") == "qwen2.5")
+        #expect(JudgePanel.modelFamily("deepseek-coder:6.7b") == "deepseek")
+    }
+
+    @Test func rubricScoreParsingFromValidJSON() {
+        let response = """
+        {"adherence":4,"priority_alignment":3,"factual_accuracy":5,"tone":4,"format_compliance":3,"constraint_violations":[],"reasoning":"Good role adherence."}
+        """
+        let parsed = JudgePanel.parseRubricScores(response)
+        #expect(parsed != nil)
+        #expect(parsed!.adherence == 4.0)
+        #expect(parsed!.factualAccuracy == 5.0)
+        #expect(parsed!.reasoning == "Good role adherence.")
+    }
+
+    @Test func rubricScoreParsingFromMarkdownCodeFence() {
+        let response = """
+        ```json
+        {"adherence":3,"priority_alignment":3,"factual_accuracy":3,"tone":3,"format_compliance":3,"constraint_violations":[],"reasoning":"Average."}
+        ```
+        """
+        let parsed = JudgePanel.parseRubricScores(response)
+        #expect(parsed != nil)
+        #expect(parsed!.adherence == 3.0)
+    }
+
+    @Test func rubricScoreParsingReturnsNilOnGarbage() {
+        let parsed = JudgePanel.parseRubricScores("I don't know how to rate this")
+        #expect(parsed == nil)
+    }
+
+    @Test func compositeScoreCalculation() {
+        let scores = JudgePanel.RubricScores(
+            adherence: 4.0, priorityAlignment: 4.0, factualAccuracy: 4.0,
+            tone: 4.0, formatCompliance: 4.0,
+            constraintViolationsJSON: "[]", reasoning: ""
+        )
+        let composite = JudgePanel.compositeScore(from: scores)
+        // 4.0 × 20 = 80.0
+        #expect(composite == 80.0)
+    }
+
+    @Test func compositeScoreWeightingFavorsAdherence() {
+        // adherence=5, all others=1 → (5×0.35 + 1×0.25 + 1×0.20 + 1×0.10 + 1×0.10) × 20
+        // = (1.75 + 0.25 + 0.20 + 0.10 + 0.10) × 20 = 2.40 × 20 = 48.0
+        let scores = JudgePanel.RubricScores(
+            adherence: 5.0, priorityAlignment: 1.0, factualAccuracy: 1.0,
+            tone: 1.0, formatCompliance: 1.0,
+            constraintViolationsJSON: "[]", reasoning: ""
+        )
+        let composite = JudgePanel.compositeScore(from: scores)
+        #expect(abs(composite - 48.0) < 0.0001)
+    }
+
     // MARK: - AuditEventKind calibration cases
 
     @Test func calibrationStartedDiscriminator() {
