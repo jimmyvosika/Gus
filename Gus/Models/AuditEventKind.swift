@@ -48,6 +48,13 @@ enum AuditEventKind: Codable, Sendable, Equatable {
     // Refinement loop events
     case refinementEvaluated(stepID: UUID, attempt: Int, evaluatorModelID: String, score: Double, passed: Bool, producerModelID: String)
 
+    // Role calibration events
+    case calibrationStarted(runID: UUID, mode: String, totalPairs: Int)
+    case calibrationPairCompleted(runID: UUID, modelID: String, roleSlug: String, compositeScore: Double)
+    case calibrationCompleted(runID: UUID, pairsCompleted: Int)
+    case calibrationFailed(runID: UUID, error: String)
+    case matrixRebuilt(entriesUpdated: Int)
+
     /// Stable string discriminator for SwiftData predicate filtering.
     var discriminator: String {
         switch self {
@@ -78,6 +85,11 @@ enum AuditEventKind: Codable, Sendable, Equatable {
         case .subtaskCompleted: "subtaskCompleted"
         case .synthesisCompleted: "synthesisCompleted"
         case .refinementEvaluated: "refinementEvaluated"
+        case .calibrationStarted: "calibrationStarted"
+        case .calibrationPairCompleted: "calibrationPairCompleted"
+        case .calibrationCompleted: "calibrationCompleted"
+        case .calibrationFailed: "calibrationFailed"
+        case .matrixRebuilt: "matrixRebuilt"
         }
     }
 }

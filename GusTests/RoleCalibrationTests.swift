@@ -88,4 +88,24 @@ struct RoleCalibrationTests {
         let effective = matrix.effectiveScore
         #expect(effective > 71.9 && effective < 73.0)
     }
+
+    // MARK: - AuditEventKind calibration cases
+
+    @Test func calibrationStartedDiscriminator() {
+        let kind = AuditEventKind.calibrationStarted(runID: UUID(), mode: "standard", totalPairs: 120)
+        #expect(kind.discriminator == "calibrationStarted")
+    }
+
+    @Test func calibrationCompletedCodableRoundTrip() throws {
+        let runID = UUID()
+        let kind = AuditEventKind.calibrationCompleted(runID: runID, pairsCompleted: 118)
+        let data = try JSONEncoder().encode(kind)
+        let decoded = try JSONDecoder().decode(AuditEventKind.self, from: data)
+        #expect(decoded == kind)
+    }
+
+    @Test func matrixRebuiltDiscriminator() {
+        let kind = AuditEventKind.matrixRebuilt(entriesUpdated: 42)
+        #expect(kind.discriminator == "matrixRebuilt")
+    }
 }
