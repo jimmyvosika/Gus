@@ -38,6 +38,10 @@ final class ProjectTask {
     var intakeAttachmentPathsData: Data = Data()
     /// JSON-encoded StaffingPlan from role recruitment
     var staffingPlanData: String = ""
+    /// Parent task ID for subtask linkage. nil = root/standalone task.
+    var parentTaskID: UUID? = nil
+    /// JSON-encoded [UUID] of child subtask IDs.
+    var childTaskIDsData: String = "[]"
     var createdAt: Date
 
     var project: Project?
@@ -128,6 +132,27 @@ final class ProjectTask {
             }
         }
     }
+
+    var childTaskIDs: [UUID] {
+        get {
+            guard let data = childTaskIDsData.data(using: .utf8) else { return [] }
+            return (try? JSONDecoder().decode([UUID].self, from: data)) ?? []
+        }
+        set {
+            if let data = try? JSONEncoder().encode(newValue),
+               let str = String(data: data, encoding: .utf8) {
+                childTaskIDsData = str
+            } else {
+                childTaskIDsData = "[]"
+            }
+        }
+    }
+
+    /// Whether this task is a subtask of another task.
+    var isSubtask: Bool { parentTaskID != nil }
+
+    /// Whether this task has spawned parallel subtasks.
+    var hasSubtasks: Bool { !childTaskIDs.isEmpty }
 
     init(
         title: String,
