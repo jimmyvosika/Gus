@@ -77,4 +77,44 @@ final class BlastRadiusGuardTests: XCTestCase {
         let result = guard_.evaluateLayer1(command: "RM -RF /tmp", filePaths: [], arguments: [])
         XCTAssertGreaterThanOrEqual(result.score, 4)
     }
+
+    // MARK: - Layer 2 Response Parsing
+
+    func testParseLayer2ResponseValidJSON() {
+        let guard_ = BlastRadiusGuard()
+        let json = """
+        {"score": 2, "reason": "node_modules is recreatable"}
+        """
+        let result = guard_.parseLayer2Response(json, fallbackScore: 4, fallbackReason: "Recursive delete")
+        XCTAssertEqual(result.score, 2)
+        XCTAssertEqual(result.reason, "node_modules is recreatable")
+        XCTAssertTrue(result.isLayer2Override)
+    }
+
+    func testParseLayer2ResponseInvalidJSONFallsBack() {
+        let guard_ = BlastRadiusGuard()
+        let result = guard_.parseLayer2Response("not json at all", fallbackScore: 4, fallbackReason: "Recursive delete")
+        XCTAssertEqual(result.score, 4)
+        XCTAssertEqual(result.reason, "Recursive delete")
+        XCTAssertFalse(result.isLayer2Override)
+    }
+
+    func testParseLayer2ResponseRegexFallback() {
+        let guard_ = BlastRadiusGuard()
+        let messy = """
+        I think the score should be {"score": 3, "reason": "moderate risk"} based on analysis
+        """
+        let result = guard_.parseLayer2Response(messy, fallbackScore: 4, fallbackReason: "Recursive delete")
+        XCTAssertEqual(result.score, 3)
+        XCTAssertTrue(result.isLayer2Override)
+    }
+
+    func testParseLayer2ResponseScoreOutOfRangeClamps() {
+        let guard_ = BlastRadiusGuard()
+        let json = """
+        {"score": 8, "reason": "very dangerous"}
+        """
+        let result = guard_.parseLayer2Response(json, fallbackScore: 4, fallbackReason: "Recursive delete")
+        XCTAssertEqual(result.score, 5)
+    }
 }
