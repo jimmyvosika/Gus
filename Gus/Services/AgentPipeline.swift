@@ -44,6 +44,8 @@ final class AgentPipeline: @unchecked Sendable {
     var personalityRegistry: PersonalityRegistry?
     /// Calibration engine — maps personalities to their best-performing models.
     var calibrationEngine: PersonalityCalibrationEngine?
+    /// Optional SwiftData context for querying AgentRole models.
+    var roleModelContext: ModelContext?
 
     // MARK: - Types
 
@@ -897,6 +899,16 @@ final class AgentPipeline: @unchecked Sendable {
 
             // Build enriched prompt once (used by smart path; legacy path rebuilds per attempt for correction support)
             var enrichedPromptBase = ""
+            // Agent Role system prompt (phase-specific behavioral template)
+            let currentPhase = phase.rawValue
+            var roleTemperature: Double? = nil
+            if let agentRole = roleForPhase(currentPhase) {
+                enrichedPromptBase += agentRole.systemPrompt + "\n\n"
+                roleTemperature = agentRole.temperature
+                agentRole.usageCount += 1
+                try? roleModelContext?.save()
+            }
+            // Personality system prompt (council deliberation persona — layered on top of role)
             if let personality = effectivePersonality {
                 enrichedPromptBase += personality.systemPrompt + "\n\n"
             }
@@ -1578,6 +1590,20 @@ final class AgentPipeline: @unchecked Sendable {
             let projectName = task?.project?.name ?? "Unknown"
             Task { await service.sendAgentTaskCompleted(title: taskTitle, projectName: projectName) }
         }
+    }
+
+    // MARK: - Agent Role Lookup
+
+    /// Finds the active AgentRole whose pipelinePhases include the given phase string.
+    /// Returns nil if no role matches or roleModelContext is not set.
+    func roleForPhase(_ phase: String) -> AgentRole? {
+        guard let ctx = roleModelContext else { return nil }
+        let descriptor = FetchDescriptor<AgentRole>(
+            predicate: #Predicate<AgentRole> { $0.isActive == true }
+        )
+        guard let roles = try? ctx.fetch(descriptor) else { return nil }
+        // Filter by phase in-memory (pipelinePhasesData is JSON, can't query with predicate)
+        return roles.first { $0.pipelinePhases.contains(phase) }
     }
 
     // MARK: - Per-Step Personality Assignment

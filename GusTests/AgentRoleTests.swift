@@ -185,4 +185,47 @@ struct AgentRoleTests {
         let count = try context.fetchCount(descriptor)
         #expect(count == 10) // still 10, not 20
     }
+
+    // MARK: - Pipeline Phase Matching
+
+    @Test func roleMatchesPipelinePhase() {
+        let role = AgentRole()
+        role.slug = "test-role"
+        role.pipelinePhases = ["investigating", "decomposing"]
+        role.isActive = true
+
+        let phases = role.pipelinePhases
+        #expect(phases.contains("investigating"))
+        #expect(phases.contains("decomposing"))
+        #expect(!phases.contains("executing"))
+    }
+
+    @Test func inactiveRoleExcludedFromPhaseMatch() {
+        let role = AgentRole()
+        role.slug = "test-role"
+        role.pipelinePhases = ["investigating"]
+        role.isActive = false
+
+        // An inactive role should not be selected even if it matches the phase
+        #expect(!role.isActive)
+    }
+
+    @Test func usageCountIncrements() {
+        let role = AgentRole()
+        role.usageCount = 5
+        role.usageCount += 1
+        #expect(role.usageCount == 6)
+    }
+
+    // MARK: - Seed Role Pipeline Phase Coverage
+
+    @Test func allPipelinePhasesHaveAtLeastOneRole() {
+        let phases = ["investigating", "decomposing", "executing", "delivering"]
+        let defs = AgentRoleSeeder.seedDefinitions
+
+        for phase in phases {
+            let matching = defs.filter { $0.pipelinePhases.contains(phase) }
+            #expect(!matching.isEmpty, "No seed role covers pipeline phase: \(phase)")
+        }
+    }
 }

@@ -1359,6 +1359,7 @@ final class AgentScheduler: @unchecked Sendable {
         pipeline.tokenBudgetMonitor = tokenBudgetMonitor
         pipeline.budgetEnforcementService = budgetEnforcementService
         pipeline.auditLedger = auditLedger
+        pipeline.roleModelContext = modelContext
 
         // Assign personality from most recent council decision for this task
         if let council = councilOrchestrator, let registry = personalityRegistry {
@@ -1408,6 +1409,7 @@ final class AgentScheduler: @unchecked Sendable {
         pipeline.tokenBudgetMonitor = tokenBudgetMonitor
         pipeline.budgetEnforcementService = budgetEnforcementService
         pipeline.auditLedger = auditLedger
+        pipeline.roleModelContext = modelContext
         activePipelines[taskID] = pipeline
 
         Task {
