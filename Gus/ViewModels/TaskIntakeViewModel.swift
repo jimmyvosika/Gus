@@ -811,6 +811,7 @@ extension TaskIntakeViewModel: PipelineObserver {
         case .paused: "Paused"
         case .failed: "Failed"
         case .awaitingHuman: "Waiting for your input..."
+        case .waitingOnSubtasks: "Waiting for subtasks..."
         }
         appendActivity(.milestone, friendlyName, devDetail: "Phase: \(phase.rawValue)")
     }

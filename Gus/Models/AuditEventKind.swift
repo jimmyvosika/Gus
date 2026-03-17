@@ -40,6 +40,11 @@ enum AuditEventKind: Codable, Sendable, Equatable {
     case toolCallExecuted(stepID: UUID, toolName: String, serverKey: String, modelID: String, durationMs: Int)
     case toolCallFailed(stepID: UUID, toolName: String, serverKey: String, modelID: String, error: String)
 
+    // Parallel subtask events
+    case subtasksSpawned(childTaskIDs: [UUID], parentTaskID: UUID)
+    case subtaskCompleted(childTaskID: UUID, parentTaskID: UUID, stepCount: Int, costCents: Int)
+    case synthesisCompleted(parentTaskID: UUID, childResults: Int, failedCount: Int)
+
     /// Stable string discriminator for SwiftData predicate filtering.
     var discriminator: String {
         switch self {
@@ -66,6 +71,9 @@ enum AuditEventKind: Codable, Sendable, Equatable {
         case .taskUnblocked: "taskUnblocked"
         case .toolCallExecuted: "toolCallExecuted"
         case .toolCallFailed: "toolCallFailed"
+        case .subtasksSpawned: "subtasksSpawned"
+        case .subtaskCompleted: "subtaskCompleted"
+        case .synthesisCompleted: "synthesisCompleted"
         }
     }
 }

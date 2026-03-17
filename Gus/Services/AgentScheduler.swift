@@ -73,6 +73,7 @@ final class AgentScheduler: @unchecked Sendable {
     private var resumePipelineObserver: Any?
     private var taskCompletionObserver: Any?
     private var emailSyncObserver: Any?
+    private var subtaskSpawnObserver: NSObjectProtocol?
 
     // MARK: - Init
 
@@ -149,6 +150,16 @@ final class AgentScheduler: @unchecked Sendable {
             self?.checkEmailUnblocks()
         }
 
+        // Observe subtask spawning — start child pipelines
+        subtaskSpawnObserver = NotificationCenter.default.addObserver(
+            forName: .subtasksDidSpawn,
+            object: nil,
+            queue: .main
+        ) { [weak self] notification in
+            guard let parentTaskID = notification.userInfo?["parentTaskID"] as? UUID else { return }
+            self?.startChildPipelines(forParentTaskID: parentTaskID)
+        }
+
         // Set up power scheduler for wake-from-sleep support
         powerScheduler.startObservingWake { [weak self] in
             self?.tick()
@@ -179,6 +190,7 @@ final class AgentScheduler: @unchecked Sendable {
         if let observer = emailSyncObserver {
             NotificationCenter.default.removeObserver(observer)
         }
+        if let obs = subtaskSpawnObserver { NotificationCenter.default.removeObserver(obs) }
     }
 
     // MARK: - Time Window
@@ -1330,18 +1342,8 @@ final class AgentScheduler: @unchecked Sendable {
     /// Resume a pipeline for a task that was in awaiting_review and got a user reply.
     /// Creates a new pipeline and calls resume() (which skips investigate/decompose
     /// and jumps straight to executing any pending steps, including the new follow-up step).
-    func resumeOrStartPipeline(for taskID: UUID) {
-        // Don't start a duplicate
-        guard activePipelines[taskID] == nil else {
-            logger.info("Pipeline already active for task \(taskID) — skipping resume")
-            return
-        }
-        guard let router = questionRouter else {
-            logger.warning("Cannot resume pipeline — questionRouter not set")
-            return
-        }
-
-        let pipeline = AgentPipeline(taskID: taskID, modelContext: modelContext, questionRouter: router)
+    /// Shared pipeline configuration — wires all services into a pipeline.
+    private func configurePipeline(_ pipeline: AgentPipeline) {
         pipeline.whatsAppService = whatsAppService
         if let ollama = ollamaService {
             pipeline.modelRouter = ModelRouter(ollamaService: ollama)
@@ -1355,7 +1357,6 @@ final class AgentScheduler: @unchecked Sendable {
         pipeline.fallbackExecutor = pipeline.modelRouter?.fallbackExecutor
         pipeline.personalityRegistry = personalityRegistry
         pipeline.calibrationEngine = calibrationEngine
-        // Always create verifier — structural checks work without Ollama
         pipeline.stepVerifier = StepVerifier(ollamaService: ollamaService)
         pipeline.blastRadiusGuard = blastRadiusGuard
         pipeline.tokenBudgetMonitor = tokenBudgetMonitor
@@ -1363,6 +1364,21 @@ final class AgentScheduler: @unchecked Sendable {
         pipeline.auditLedger = auditLedger
         pipeline.roleModelContext = modelContext
         pipeline.roleRecruitmentService = roleRecruitmentService
+    }
+
+    func resumeOrStartPipeline(for taskID: UUID) {
+        // Don't start a duplicate
+        guard activePipelines[taskID] == nil else {
+            logger.info("Pipeline already active for task \(taskID) — skipping resume")
+            return
+        }
+        guard let router = questionRouter else {
+            logger.warning("Cannot resume pipeline — questionRouter not set")
+            return
+        }
+
+        let pipeline = AgentPipeline(taskID: taskID, modelContext: modelContext, questionRouter: router)
+        configurePipeline(pipeline)
 
         // Assign personality from most recent council decision for this task
         if let council = councilOrchestrator, let registry = personalityRegistry {
@@ -1387,33 +1403,24 @@ final class AgentScheduler: @unchecked Sendable {
     }
 
     func startAgentPipeline(for taskID: UUID) {
+        guard activePipelines[taskID] == nil else {
+            logger.info("Pipeline already active for task \(taskID) — skipping duplicate start")
+            return
+        }
         guard let router = questionRouter else {
             logger.warning("Cannot start pipeline — questionRouter not set")
             return
         }
 
         let pipeline = AgentPipeline(taskID: taskID, modelContext: modelContext, questionRouter: router)
-        pipeline.whatsAppService = whatsAppService
-        if let ollama = ollamaService {
-            pipeline.modelRouter = ModelRouter(ollamaService: ollama)
-            pipeline.modelRouter?.healthTracker = healthTracker
-            pipeline.modelRouter?.qualityGate = qualityGate
-            pipeline.modelRouter?.learningService = learningService
-            pipeline.modelRouter?.bitNetService = bitNetService
-            pipeline.modelRouter?.sanityChecker = sanityChecker
-            pipeline.modelRouter?.calibrationEngine = calibrationEngine
+        configurePipeline(pipeline)
+
+        // Propagate parentTaskID for subtask audit trail linkage
+        let taskDescriptor = FetchDescriptor<ProjectTask>(predicate: #Predicate { $0.id == taskID })
+        if let task = try? modelContext.fetch(taskDescriptor).first, let parentID = task.parentTaskID {
+            pipeline.parentTaskID = parentID
         }
-        pipeline.fallbackExecutor = pipeline.modelRouter?.fallbackExecutor
-        pipeline.personalityRegistry = personalityRegistry
-        pipeline.calibrationEngine = calibrationEngine
-        // Always create verifier — structural checks work without Ollama
-        pipeline.stepVerifier = StepVerifier(ollamaService: ollamaService)
-        pipeline.blastRadiusGuard = blastRadiusGuard
-        pipeline.tokenBudgetMonitor = tokenBudgetMonitor
-        pipeline.budgetEnforcementService = budgetEnforcementService
-        pipeline.auditLedger = auditLedger
-        pipeline.roleModelContext = modelContext
-        pipeline.roleRecruitmentService = roleRecruitmentService
+
         activePipelines[taskID] = pipeline
 
         Task {
@@ -1478,6 +1485,20 @@ final class AgentScheduler: @unchecked Sendable {
         logger.info("Started agent pipeline for task \(taskID)")
     }
 
+    /// Spawns pipelines for all child subtasks of a parent task.
+    func startChildPipelines(forParentTaskID parentTaskID: UUID) {
+        let descriptor = FetchDescriptor<ProjectTask>(predicate: #Predicate { $0.parentTaskID == parentTaskID })
+        guard let children = try? modelContext.fetch(descriptor), !children.isEmpty else {
+            logger.warning("No child tasks found for parent \(parentTaskID)")
+            return
+        }
+
+        logger.info("Spawning \(children.count) child pipelines for parent \(parentTaskID)")
+        for child in children {
+            startAgentPipeline(for: child.id)
+        }
+    }
+
     /// Register a pipeline started by TaskIntakeViewModel so the scheduler knows about it
     /// and won't start a duplicate via `pickUpAgentTasks()`.
     func registerExternalPipeline(taskID: UUID, pipeline: AgentPipeline) {
@@ -1497,6 +1518,25 @@ final class AgentScheduler: @unchecked Sendable {
         let toRemove = activePipelines.filter { terminalPhases.contains($0.value.phase) }
         for key in toRemove.keys {
             activePipelines.removeValue(forKey: key)
+        }
+
+        // Recovery check: detect stranded waitingOnSubtasks pipelines whose children are all terminal
+        let waitingPipelines = activePipelines.filter { $0.value.phase == .waitingOnSubtasks }
+        for (taskID, _) in waitingPipelines {
+            let descriptor = FetchDescriptor<ProjectTask>(predicate: #Predicate { $0.id == taskID })
+            guard let parentTask = try? modelContext.fetch(descriptor).first else { continue }
+            let childIDs = parentTask.childTaskIDs
+            guard !childIDs.isEmpty else { continue }
+
+            let allTerminal = childIDs.allSatisfy { childID in
+                let childDesc = FetchDescriptor<ProjectTask>(predicate: #Predicate { $0.id == childID })
+                guard let child = try? modelContext.fetch(childDesc).first else { return true }
+                return child.progress == .done || child.progress == .awaitingReview || child.progressRaw == "failed"
+            }
+            if allTerminal {
+                logger.warning("Stranded waitingOnSubtasks pipeline detected for task \(taskID) — resuming synthesis")
+                resumeParentForSynthesis(parentID: taskID)
+            }
         }
     }
 
@@ -1576,6 +1616,74 @@ final class AgentScheduler: @unchecked Sendable {
         for task in waitingTasks {
             if case .waitingOnTask(let blockerID, _) = task.waitingState, blockerID == completedTaskID {
                 unblockTask(task, reason: "Blocking task completed")
+            }
+        }
+
+        // Check if this was a subtask — if so, check if parent is ready for synthesis
+        checkSubtaskCompletion(completedChildID: completedTaskID)
+    }
+
+    /// Checks if all subtasks of a parent are terminal. If so, resumes parent for synthesis.
+    private func checkSubtaskCompletion(completedChildID: UUID) {
+        let descriptor = FetchDescriptor<ProjectTask>(predicate: #Predicate { $0.id == completedChildID })
+        guard let childTask = try? modelContext.fetch(descriptor).first,
+              let parentID = childTask.parentTaskID else { return }
+
+        let siblingDescriptor = FetchDescriptor<ProjectTask>(predicate: #Predicate { $0.parentTaskID == parentID })
+        guard let siblings = try? modelContext.fetch(siblingDescriptor), !siblings.isEmpty else { return }
+
+        // Record subtaskCompleted audit event for this individual child
+        if let completedChild = siblings.first(where: { $0.id == completedChildID }) {
+            let costCents = auditLedger?.totalCost(forTaskTree: completedChild.id) ?? 0
+            let cid = completedChildID
+            let stepDescriptor = FetchDescriptor<AgentStep>(predicate: #Predicate { $0.taskID == cid })
+            let stepCount = (try? modelContext.fetchCount(stepDescriptor)) ?? 0
+            auditLedger?.record(
+                .subtaskCompleted(childTaskID: completedChildID, parentTaskID: parentID, stepCount: stepCount, costCents: costCents),
+                taskID: completedChildID,
+                personalityID: nil,
+                modelID: nil,
+                parentTaskID: parentID
+            )
+        }
+
+        let allTerminal = siblings.allSatisfy { sibling in
+            sibling.progress == .done || sibling.progress == .awaitingReview || sibling.progressRaw == "failed"
+        }
+
+        guard allTerminal else {
+            let remaining = siblings.filter { $0.progress != .done && $0.progress != .awaitingReview && $0.progressRaw != "failed" }
+            logger.info("Subtask \(completedChildID) done, but \(remaining.count) siblings still running for parent \(parentID)")
+            return
+        }
+
+        logger.info("All \(siblings.count) subtasks terminal for parent \(parentID) — resuming parent for synthesis")
+
+        if let parentPipeline = activePipelines[parentID] {
+            Task {
+                await parentPipeline.synthesizeSubtaskResults()
+                await MainActor.run {
+                    self.activePipelines.removeValue(forKey: parentID)
+                }
+            }
+        } else {
+            logger.warning("Parent pipeline not found for \(parentID) — creating fresh pipeline for synthesis")
+            resumeParentForSynthesis(parentID: parentID)
+        }
+    }
+
+    /// Creates a fresh pipeline for a parent task that needs synthesis after app restart.
+    private func resumeParentForSynthesis(parentID: UUID) {
+        guard let router = questionRouter else { return }
+
+        let pipeline = AgentPipeline(taskID: parentID, modelContext: modelContext, questionRouter: router)
+        configurePipeline(pipeline)
+        activePipelines[parentID] = pipeline
+
+        Task {
+            await pipeline.synthesizeSubtaskResults()
+            await MainActor.run {
+                self.activePipelines.removeValue(forKey: parentID)
             }
         }
     }
@@ -1687,4 +1795,6 @@ extension Notification.Name {
     static let trustPatternDidGraduate = Notification.Name("TrustPatternDidGraduate")
     /// Posted when a ProjectTask transitions to .completed. userInfo: ["taskID": UUID]
     static let taskDidComplete = Notification.Name("TaskDidComplete")
+    /// Posted when a parent pipeline has created subtasks and needs the scheduler to spawn child pipelines.
+    static let subtasksDidSpawn = Notification.Name("SubtasksDidSpawn")
 }

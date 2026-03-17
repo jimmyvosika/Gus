@@ -17,15 +17,15 @@ final class AuditLedgerService: @unchecked Sendable {
     // MARK: - Recording
 
     /// Core append method. Creates an AuditEvent and persists it.
-    func record(_ kind: AuditEventKind, taskID: UUID?, personalityID: String?, modelID: String?) {
-        let event = AuditEvent(kind: kind, taskID: taskID, personalityID: personalityID, modelID: modelID)
+    func record(_ kind: AuditEventKind, taskID: UUID?, personalityID: String?, modelID: String?, parentTaskID: UUID? = nil) {
+        let event = AuditEvent(kind: kind, taskID: taskID, personalityID: personalityID, modelID: modelID, parentTaskID: parentTaskID)
         modelContext.insert(event)
         try? modelContext.save()
     }
 
     /// Convenience: step events always require task, personality, and model.
-    func recordStep(_ kind: AuditEventKind, taskID: UUID, personalityID: String, modelID: String) {
-        record(kind, taskID: taskID, personalityID: personalityID, modelID: modelID)
+    func recordStep(_ kind: AuditEventKind, taskID: UUID, personalityID: String, modelID: String, parentTaskID: UUID? = nil) {
+        record(kind, taskID: taskID, personalityID: personalityID, modelID: modelID, parentTaskID: parentTaskID)
     }
 
     /// Convenience: policy events always require task.
@@ -84,6 +84,35 @@ final class AuditLedgerService: @unchecked Sendable {
     func eventCount() -> Int {
         let desc = FetchDescriptor<AuditEvent>()
         return (try? modelContext.fetchCount(desc)) ?? 0
+    }
+
+    /// Total cost in cents for a task and all its subtasks (depth-1 only).
+    /// Queries by root taskID plus each child's taskID (since child pipeline
+    /// events are recorded with taskID = childID, not parentTaskID = rootID).
+    func totalCost(forTaskTree rootTaskID: UUID) -> Int {
+        // Gather all task IDs in the tree: root + direct children
+        var allTaskIDs: [UUID] = [rootTaskID]
+
+        let taskDescriptor = FetchDescriptor<ProjectTask>(
+            predicate: #Predicate<ProjectTask> { $0.id == rootTaskID }
+        )
+        if let rootTask = try? modelContext.fetch(taskDescriptor).first {
+            allTaskIDs.append(contentsOf: rootTask.childTaskIDs)
+        }
+
+        // Fetch events for all task IDs in the tree
+        var totalCents = 0
+        for taskID in allTaskIDs {
+            let taskEvents = events(taskID: taskID)
+            for event in taskEvents {
+                guard let payload = event.payloadData,
+                      let kind = try? JSONDecoder().decode(AuditEventKind.self, from: payload) else { continue }
+                if case .stepCompleted(_, _, _, let costCents, _, _) = kind {
+                    totalCents += costCents
+                }
+            }
+        }
+        return totalCents
     }
 
     // MARK: - Archival
