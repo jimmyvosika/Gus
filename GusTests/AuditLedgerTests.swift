@@ -91,6 +91,54 @@ final class AuditLedgerTests: XCTestCase {
         }
     }
 
+    // MARK: - AuditEvent Model
+
+    private func makeContext() throws -> ModelContext {
+        let schema = Schema([AuditEvent.self])
+        let config = ModelConfiguration(isStoredInMemoryOnly: true)
+        let container = try ModelContainer(for: schema, configurations: [config])
+        return ModelContext(container)
+    }
+
+    func testAuditEventCreation() throws {
+        let context = try makeContext()
+        let kind = AuditEventKind.stepStarted(stepID: UUID(), estimatedCostCents: 50)
+        let event = AuditEvent(kind: kind, taskID: UUID(), personalityID: "systems-architect", modelID: "ollama:qwen2.5-coder:7b")
+        context.insert(event)
+
+        XCTAssertEqual(event.kindRaw, "stepStarted")
+        XCTAssertEqual(event.personalityID, "systems-architect")
+        XCTAssertEqual(event.modelID, "ollama:qwen2.5-coder:7b")
+        XCTAssertNotNil(event.payloadData)
+    }
+
+    func testAuditEventPayloadDecodable() throws {
+        let context = try makeContext()
+        let stepID = UUID()
+        let kind = AuditEventKind.stepCompleted(stepID: stepID, inputTokens: 100, outputTokens: 200, costCents: 5, durationSeconds: 1.5)
+        let event = AuditEvent(kind: kind, taskID: UUID(), personalityID: "code-reviewer", modelID: "anthropic:claude-3.5-sonnet")
+        context.insert(event)
+
+        let decoded = try JSONDecoder().decode(AuditEventKind.self, from: event.payloadData!)
+        if case .stepCompleted(let sid, let input, _, _, _) = decoded {
+            XCTAssertEqual(sid, stepID)
+            XCTAssertEqual(input, 100)
+        } else {
+            XCTFail("Expected stepCompleted")
+        }
+    }
+
+    func testAuditEventDefaults() throws {
+        let context = try makeContext()
+        let kind = AuditEventKind.budgetResumed
+        let event = AuditEvent(kind: kind, taskID: nil, personalityID: "systems-architect", modelID: nil)
+        context.insert(event)
+
+        XCTAssertNil(event.taskID)
+        XCTAssertNil(event.modelID)
+        XCTAssertEqual(event.kindRaw, "budgetResumed")
+    }
+
     func testDiscriminatorStrings() {
         XCTAssertEqual(AuditEventKind.taskCreated(projectID: nil, source: "manual").discriminator, "taskCreated")
         XCTAssertEqual(AuditEventKind.stepStarted(stepID: UUID(), estimatedCostCents: 0).discriminator, "stepStarted")
