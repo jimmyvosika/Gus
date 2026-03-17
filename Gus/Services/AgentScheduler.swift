@@ -24,6 +24,7 @@ final class AgentScheduler: @unchecked Sendable {
     var councilOrchestrator: CouncilOrchestrator?
     var personalityRegistry: PersonalityRegistry?
     var personalityDiscovery: PersonalityDiscovery?
+    var calibrationEngine: PersonalityCalibrationEngine?
     private(set) var powerScheduler = PowerScheduler()
     private(set) var activePipelines: [UUID: AgentPipeline] = [:]
     private let logger = Logger(subsystem: "com.gus", category: "AgentScheduler")
@@ -1316,8 +1317,11 @@ final class AgentScheduler: @unchecked Sendable {
             pipeline.modelRouter?.learningService = learningService
             pipeline.modelRouter?.bitNetService = bitNetService
             pipeline.modelRouter?.sanityChecker = sanityChecker
+            pipeline.modelRouter?.calibrationEngine = calibrationEngine
         }
         pipeline.fallbackExecutor = pipeline.modelRouter?.fallbackExecutor
+        pipeline.personalityRegistry = personalityRegistry
+        pipeline.calibrationEngine = calibrationEngine
         // Always create verifier — structural checks work without Ollama
         pipeline.stepVerifier = StepVerifier(ollamaService: ollamaService)
 
@@ -1326,6 +1330,7 @@ final class AgentScheduler: @unchecked Sendable {
             if let decision = council.loadDecisions().last(where: { $0.taskID == taskID }),
                let personality = registry.personality(id: decision.winningProposal) {
                 pipeline.activePersonality = personality
+                pipeline.modelRouter?.activePersonalityID = personality.id
             }
         }
 
@@ -1357,8 +1362,11 @@ final class AgentScheduler: @unchecked Sendable {
             pipeline.modelRouter?.learningService = learningService
             pipeline.modelRouter?.bitNetService = bitNetService
             pipeline.modelRouter?.sanityChecker = sanityChecker
+            pipeline.modelRouter?.calibrationEngine = calibrationEngine
         }
         pipeline.fallbackExecutor = pipeline.modelRouter?.fallbackExecutor
+        pipeline.personalityRegistry = personalityRegistry
+        pipeline.calibrationEngine = calibrationEngine
         // Always create verifier — structural checks work without Ollama
         pipeline.stepVerifier = StepVerifier(ollamaService: ollamaService)
         activePipelines[taskID] = pipeline
@@ -1393,11 +1401,12 @@ final class AgentScheduler: @unchecked Sendable {
                         modelContext: modelContext
                     )
 
-                    // Assign winning personality to pipeline
+                    // Assign winning personality to pipeline + model router
                     if let decision = council.loadDecisions().last,
                        decision.taskID == taskID,
                        let personality = registry.personality(id: decision.winningProposal) {
                         pipeline.activePersonality = personality
+                        pipeline.modelRouter?.activePersonalityID = personality.id
                         logger.info("Council assigned personality '\(personality.name)' to task \(taskID)")
                     }
 
@@ -1444,6 +1453,14 @@ final class AgentScheduler: @unchecked Sendable {
         for key in toRemove.keys {
             activePipelines.removeValue(forKey: key)
         }
+    }
+
+    /// Pause all active pipelines. Called by DeadManSwitch.
+    func pauseAll() {
+        for (_, pipeline) in activePipelines {
+            pipeline.isPaused = true
+        }
+        logger.warning("All \(self.activePipelines.count) pipelines paused by external request")
     }
 
     // MARK: - Helpers
