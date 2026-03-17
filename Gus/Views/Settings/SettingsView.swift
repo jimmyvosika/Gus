@@ -14,6 +14,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
     case costDashboard = "Cost Dashboard"
     case safety = "Safety"
     case budgets = "Budgets"
+    case calibration = "Calibration"
 
     var id: String { rawValue }
 
@@ -31,6 +32,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
         case .costDashboard: "chart.line.uptrend.xyaxis"
         case .safety: "shield.fill"
         case .budgets: "dollarsign.arrow.circlepath"
+        case .calibration: "chart.bar.xaxis"
         }
     }
 }
@@ -50,6 +52,7 @@ struct SettingsView: View {
     var deadManSwitch: DeadManSwitch?
     var tokenBudgetMonitor: TokenBudgetMonitor?
     var budgetEnforcementService: BudgetEnforcementService?
+    var roleCalibrationEngine: RoleCalibrationEngine?
     var modelContext: ModelContext?
 
     private var selectedSection: Binding<SettingsSection> {
@@ -116,6 +119,11 @@ struct SettingsView: View {
                         budgetEnforcementService: budgetEnforcementService,
                         personalityRegistry: personalityRegistry
                     )
+                case .calibration:
+                    if let ctx = modelContext {
+                        CalibrationSettingsPane(roleCalibrationEngine: roleCalibrationEngine)
+                            .modelContext(ctx)
+                    }
                 }
             }
             .navigationSplitViewColumnWidth(min: 420, ideal: 450, max: 500)

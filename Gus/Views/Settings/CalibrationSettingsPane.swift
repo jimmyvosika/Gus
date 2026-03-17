@@ -1,0 +1,279 @@
+import SwiftUI
+import SwiftData
+
+struct CalibrationSettingsPane: View {
+    var roleCalibrationEngine: RoleCalibrationEngine?
+    @Environment(\.modelContext) private var modelContext
+    @Query(sort: \CalibrationMatrix.compositeMean, order: .reverse) private var matrixEntries: [CalibrationMatrix]
+    @Query(sort: \CalibrationRun.startedAt, order: .reverse) private var recentRuns: [CalibrationRun]
+
+    @State private var selectedMode: CalibrationMode = .standard
+    @State private var isRunning: Bool = false
+    @State private var runProgress: Double = 0
+    @State private var selectedCell: CalibrationMatrix? = nil
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 24) {
+                statusSection
+                if !matrixEntries.isEmpty {
+                    heatmapSection
+                    modelProfileSection
+                }
+                staleAlertsSection
+                manualRunSection
+            }
+            .padding()
+        }
+        .navigationTitle("Calibration")
+    }
+
+    // MARK: - Status Section
+
+    private var statusSection: some View {
+        GroupBox("Calibration Status") {
+            if let lastRun = recentRuns.first(where: { $0.status == "completed" }) {
+                VStack(alignment: .leading, spacing: 6) {
+                    LabeledContent("Last run") {
+                        Text(lastRun.completedAt?.formatted(date: .abbreviated, time: .shortened) ?? "—")
+                            .foregroundStyle(.secondary)
+                    }
+                    LabeledContent("Mode") {
+                        Text(lastRun.mode.capitalized)
+                            .foregroundStyle(.secondary)
+                    }
+                    LabeledContent("Pairs completed") {
+                        Text("\(lastRun.completedPairs) / \(lastRun.totalPairs)")
+                            .foregroundStyle(.secondary)
+                    }
+                    LabeledContent("Matrix entries") {
+                        Text("\(matrixEntries.count)")
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            } else {
+                Text("No calibration runs yet.")
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    // MARK: - Score Heatmap
+
+    private var heatmapSection: some View {
+        GroupBox("Score Matrix") {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Roles × Models — composite score (0–100)")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+
+                let roles = Array(Set(matrixEntries.map { $0.roleSlug })).sorted()
+                let models = Array(Set(matrixEntries.map { $0.modelID })).sorted()
+
+                if roles.isEmpty || models.isEmpty {
+                    Text("Run calibration to populate the matrix.")
+                        .foregroundStyle(.secondary)
+                } else {
+                    ScrollView(.horizontal) {
+                        Grid(alignment: .leading, horizontalSpacing: 4, verticalSpacing: 4) {
+                            // Header row
+                            GridRow {
+                                Text("").frame(width: 140)
+                                ForEach(models, id: \.self) { model in
+                                    Text(model.components(separatedBy: ":").first ?? model)
+                                        .font(.caption2)
+                                        .frame(width: 70)
+                                        .lineLimit(1)
+                                }
+                            }
+                            ForEach(roles, id: \.self) { role in
+                                GridRow {
+                                    Text(role)
+                                        .font(.caption2)
+                                        .frame(width: 140, alignment: .leading)
+                                        .lineLimit(1)
+                                    ForEach(models, id: \.self) { model in
+                                        if let entry = matrixEntries.first(where: { $0.roleSlug == role && $0.modelID == model }) {
+                                            heatmapCell(entry: entry)
+                                        } else {
+                                            RoundedRectangle(cornerRadius: 4)
+                                                .fill(Color.gray.opacity(0.15))
+                                                .frame(width: 70, height: 28)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if let cell = selectedCell {
+                    cellDetail(cell)
+                }
+            }
+        }
+    }
+
+    private func heatmapCell(entry: CalibrationMatrix) -> some View {
+        let score = entry.effectiveScore
+        let color: Color = score >= 70 ? .green : score >= 40 ? .yellow : .red
+
+        return Button {
+            selectedCell = (selectedCell?.id == entry.id) ? nil : entry
+        } label: {
+            VStack(spacing: 2) {
+                Text("\(Int(score))")
+                    .font(.caption2.bold())
+                    .foregroundStyle(.white)
+            }
+            .frame(width: 70, height: 28)
+            .background(color.opacity(0.75))
+            .cornerRadius(4)
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func cellDetail(_ entry: CalibrationMatrix) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Divider()
+            Text("\(entry.roleSlug) × \(entry.modelID)")
+                .font(.headline)
+            HStack(spacing: 16) {
+                scoreRow("Adherence", entry.adherenceMean)
+                scoreRow("Priority", entry.priorityMean)
+                scoreRow("Accuracy", entry.accuracyMean)
+                scoreRow("Tone", entry.toneMean)
+                scoreRow("Format", entry.complianceMean)
+            }
+            if let lower = entry.compositeCILower, let upper = entry.compositeCIUpper {
+                Text("95% CI: \(Int(lower))–\(Int(upper))")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            if let passRate = entry.constraintPassRate {
+                Text("Constraint pass rate: \(Int(passRate))%")
+                    .font(.caption)
+                    .foregroundStyle(passRate >= 80 ? Color.primary : Color.red)
+            }
+        }
+        .padding(.top, 8)
+    }
+
+    private func scoreRow(_ label: String, _ value: Double?) -> some View {
+        VStack(spacing: 2) {
+            Text(label).font(.caption2).foregroundStyle(.secondary)
+            Text(value.map { String(format: "%.1f", $0) } ?? "—").font(.caption)
+        }
+    }
+
+    // MARK: - Model Profile Cards
+
+    private var modelProfileSection: some View {
+        GroupBox("Model Profiles") {
+            let models = Array(Set(matrixEntries.map { $0.modelID })).sorted()
+            ForEach(models, id: \.self) { model in
+                modelCard(model: model)
+                if model != models.last {
+                    Divider()
+                }
+            }
+        }
+    }
+
+    private func modelCard(model: String) -> some View {
+        let entries = matrixEntries.filter { $0.modelID == model }
+        let sorted = entries.sorted { $0.effectiveScore > $1.effectiveScore }
+        let top3 = sorted.prefix(3)
+        let weakest = sorted.last
+        let avgScore = entries.map { $0.effectiveScore }.reduce(0, +) / Double(max(1, entries.count))
+        let latencyValues = entries.compactMap { $0.avgResponseTimeMs }
+        let avgLatency = latencyValues.isEmpty ? 0 : latencyValues.reduce(0, +) / latencyValues.count
+
+        return VStack(alignment: .leading, spacing: 6) {
+            Text(model).font(.headline)
+            Text("Avg score: \(Int(avgScore)) · Avg latency: \(avgLatency)ms")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            HStack(spacing: 8) {
+                ForEach(top3, id: \.id) { e in
+                    Label {
+                        Text("\(e.roleSlug) (\(Int(e.effectiveScore)))")
+                            .font(.caption2)
+                    } icon: {
+                        Image(systemName: "star.fill").foregroundStyle(.yellow).font(.caption2)
+                    }
+                }
+            }
+            if let weak = weakest, weak.id != top3.first?.id {
+                Label {
+                    Text("Weakest: \(weak.roleSlug) (\(Int(weak.effectiveScore)))")
+                        .font(.caption2).foregroundStyle(.secondary)
+                } icon: {
+                    Image(systemName: "exclamationmark.triangle").foregroundStyle(.orange).font(.caption2)
+                }
+            }
+        }
+        .padding(.vertical, 4)
+    }
+
+    // MARK: - Stale Alerts
+
+    private var staleAlertsSection: some View {
+        let stale = matrixEntries.filter { entry in
+            let days = Calendar.current.dateComponents([.day], from: entry.lastCalibrated, to: Date()).day ?? 0
+            return days >= 30
+        }
+
+        return Group {
+            if !stale.isEmpty {
+                GroupBox("Stale Entries (\(stale.count))") {
+                    ForEach(stale, id: \.id) { entry in
+                        let days = Calendar.current.dateComponents([.day], from: entry.lastCalibrated, to: Date()).day ?? 0
+                        HStack {
+                            Text("\(entry.roleSlug) × \(entry.modelID)")
+                                .font(.caption)
+                            Spacer()
+                            Text("\(days) days ago")
+                                .font(.caption)
+                                .foregroundStyle(.orange)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: - Manual Run
+
+    private var manualRunSection: some View {
+        GroupBox("Run Calibration") {
+            VStack(alignment: .leading, spacing: 12) {
+                Picker("Mode", selection: $selectedMode) {
+                    Text("Quick (8 prompts, 1 run)").tag(CalibrationMode.quick)
+                    Text("Standard (30 prompts, 3 runs)").tag(CalibrationMode.standard)
+                    Text("Full (all prompts, 5 runs)").tag(CalibrationMode.full)
+                }
+                .pickerStyle(.segmented)
+
+                if isRunning {
+                    ProgressView("Calibrating...", value: runProgress, total: 1.0)
+                }
+
+                Button("Run Calibration Now") {
+                    Task {
+                        isRunning = true
+                        await roleCalibrationEngine?.runCalibrationIfIdle(mode: selectedMode)
+                        isRunning = false
+                    }
+                }
+                .disabled(isRunning || roleCalibrationEngine == nil)
+
+                if roleCalibrationEngine == nil {
+                    Text("Calibration engine not connected. Check Ollama is running.")
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                }
+            }
+        }
+    }
+}

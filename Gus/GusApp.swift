@@ -394,6 +394,7 @@ struct GusApp: App {
                 deadManSwitch: deadManSwitch,
                 tokenBudgetMonitor: tokenBudgetMonitor,
                 budgetEnforcementService: budgetEnforcementService,
+                roleCalibrationEngine: roleCalibrationEngine,
                 modelContext: container.mainContext
             )
             .modelContainer(container)

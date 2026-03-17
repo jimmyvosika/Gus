@@ -336,6 +336,7 @@
 		DFC89AB773DFEBEC0A657EE7 /* GusApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA5865386B5B3568C69C03E /* GusApp.swift */; };
 		E17DD302D6B57E035C0EFFFB /* TaskIntakeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 982F1A7C9E27936BD9A88764 /* TaskIntakeView.swift */; };
 		E1ACC8329C1BE7347D8FF8EE /* ProjectKnowledgeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = CBA5820EE215FC58002BA471 /* ProjectKnowledgeView.swift */; };
+		E2C9758AE76437D1A442416B /* CalibrationSettingsPane.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0B67DB31A7EB50405575B068 /* CalibrationSettingsPane.swift */; };
 		E41113D7BBF0D38A664D95C1 /* PolicyEngineTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 069B52A42A53FE658FD17462 /* PolicyEngineTests.swift */; };
 		E5AF13BC81A7E24534830122 /* MessageParserTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F258EDC4B80A82A11AB7AA63 /* MessageParserTests.swift */; };
 		E624F29E51BC45B8333B861A /* WhatsAppService.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1A5423F1B5C342AA16D1BB6 /* WhatsAppService.swift */; };
@@ -407,6 +408,7 @@
 		0A27F690EA17E9E080EFC4A2 /* WebTask.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WebTask.swift; sourceTree = "<group>"; };
 		0A8202FA8BC1091A3185D365 /* AutopilotAnalyticsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AutopilotAnalyticsView.swift; sourceTree = "<group>"; };
 		0ACFB6B5AA8F13E60706BB6D /* MCPTypesTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MCPTypesTests.swift; sourceTree = "<group>"; };
+		0B67DB31A7EB50405575B068 /* CalibrationSettingsPane.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CalibrationSettingsPane.swift; sourceTree = "<group>"; };
 		0B8F984AEEA4D7B1EF3351EC /* ConfirmationPatternTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConfirmationPatternTests.swift; sourceTree = "<group>"; };
 		0C4222DCC3294A0F95B80F72 /* APIServer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = APIServer.swift; sourceTree = "<group>"; };
 		0C5046936344BA1F04793757 /* PlannerServiceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlannerServiceTests.swift; sourceTree = "<group>"; };
@@ -1142,6 +1144,7 @@
 				7F68023CB52E2107ED60176B /* AgentRoleGalleryView.swift */,
 				9555EE7DC4CCE0D0E319DA79 /* AIProvidersSettingsPane.swift */,
 				82389326063F8762D71CEBA7 /* BudgetsSettingsPane.swift */,
+				0B67DB31A7EB50405575B068 /* CalibrationSettingsPane.swift */,
 				97F5F47B3235BB8104FC8378 /* CostDashboardPane.swift */,
 				188E7D7D9394A95CC65A307F /* CredentialManagerPane.swift */,
 				4D7ADB4C7A76739895F3F601 /* EmailSettingsPane.swift */,
@@ -1534,6 +1537,7 @@
 				3CBBE1AC7B408EF508934DE0 /* CalibrationResponse.swift in Sources */,
 				24BD53CBB8A670BA02BDC626 /* CalibrationRun.swift in Sources */,
 				5515A3479ED318E5CCE711D0 /* CalibrationScore.swift in Sources */,
+				E2C9758AE76437D1A442416B /* CalibrationSettingsPane.swift in Sources */,
 				67B922C9B222270088CB1270 /* CalibrationTestBattery.swift in Sources */,
 				9F8A431A56BA090E65C8503D /* CalibrationTestPrompt.swift in Sources */,
 				B9B0F97C207A775160FBDB0C /* ChannelMessage.swift in Sources */,
