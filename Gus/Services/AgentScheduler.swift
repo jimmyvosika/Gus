@@ -1656,11 +1656,11 @@ final class AgentScheduler: @unchecked Sendable {
     }
 
     /// Fetch all tasks currently in a waiting state.
+    /// Full table scan required — SwiftData #Predicate cannot filter on Data.isEmpty.
     private func fetchWaitingTasks() -> [ProjectTask] {
-        let descriptor = FetchDescriptor<ProjectTask>(
-            predicate: #Predicate { !$0.waitingStateData.isEmpty }
-        )
-        return (try? modelContext.fetch(descriptor)) ?? []
+        let descriptor = FetchDescriptor<ProjectTask>()
+        let all = (try? modelContext.fetch(descriptor)) ?? []
+        return all.filter { !$0.waitingStateData.isEmpty }
     }
 
     /// Called when a task completes — unblocks any tasks waiting on it.
