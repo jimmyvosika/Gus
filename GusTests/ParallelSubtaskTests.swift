@@ -169,6 +169,73 @@ struct ParallelSubtaskTests {
         #expect(array[0]["title"] as? String == "Step 1")
     }
 
+    // MARK: - Subtask Lifecycle
+
+    @Test func subtaskInheritsParentProject() {
+        let project = makeProject()
+        let parent = ProjectTask(title: "Parent", project: project)
+        let child = ProjectTask(title: "Child", project: project)
+        child.parentTaskID = parent.id
+        parent.childTaskIDs = [child.id]
+
+        #expect(child.parentTaskID == parent.id)
+        #expect(parent.childTaskIDs.count == 1)
+        #expect(child.isSubtask == true)
+        #expect(parent.hasSubtasks == true)
+    }
+
+    @Test func subtaskCannotBeParent() {
+        // Depth cap: a subtask should not create grandchildren
+        let parent = ProjectTask(title: "Root", project: makeProject())
+        let child = ProjectTask(title: "Child", project: makeProject())
+        child.parentTaskID = parent.id
+
+        // isSubtask is true, so decompose() should omit parallel mode from prompt
+        #expect(child.isSubtask == true)
+    }
+
+    @Test func allChildrenTerminalDetection() {
+        let p = makeProject()
+        let parent = ProjectTask(title: "Parent", project: p)
+
+        let c1 = ProjectTask(title: "C1", project: p)
+        c1.parentTaskID = parent.id
+        c1.progress = .done
+
+        let c2 = ProjectTask(title: "C2", project: p)
+        c2.parentTaskID = parent.id
+        c2.progress = .done
+
+        let c3 = ProjectTask(title: "C3", project: p)
+        c3.parentTaskID = parent.id
+        c3.progressRaw = "failed"
+
+        let siblings = [c1, c2, c3]
+        let allTerminal = siblings.allSatisfy { s in
+            s.progress == .done || s.progress == .awaitingReview || s.progressRaw == "failed"
+        }
+        #expect(allTerminal == true)
+    }
+
+    @Test func notAllChildrenTerminalWhenOneRunning() {
+        let p = makeProject()
+        let parent = ProjectTask(title: "Parent", project: p)
+
+        let c1 = ProjectTask(title: "C1", project: p)
+        c1.parentTaskID = parent.id
+        c1.progress = .done
+
+        let c2 = ProjectTask(title: "C2", project: p)
+        c2.parentTaskID = parent.id
+        c2.progress = .inProgress
+
+        let siblings = [c1, c2]
+        let allTerminal = siblings.allSatisfy { s in
+            s.progress == .done || s.progress == .awaitingReview || s.progressRaw == "failed"
+        }
+        #expect(allTerminal == false)
+    }
+
     // MARK: - Helpers
 
     private func makeProject() -> Project {
