@@ -345,24 +345,76 @@ struct CalibrationSettingsPane: View {
                     Divider()
                 }
 
-                ForEach(calibrationEvents.prefix(30), id: \.id) { event in
+                ForEach(eventsGroupedByRun, id: \.runBoundary) { group in
+                    // Run boundary header
+                    HStack {
+                        Text(group.runLabel)
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(.tertiary)
+                        Rectangle().fill(Color.secondary.opacity(0.2)).frame(height: 1)
+                    }
+                    .padding(.vertical, 2)
+
+                    ForEach(group.events.prefix(20), id: \.id) { event in
                     HStack(spacing: 8) {
                         Image(systemName: eventIcon(event.kindRaw))
                             .font(.caption2)
                             .foregroundStyle(eventColor(event.kindRaw))
                             .frame(width: 14)
-                        Text(eventLabel(event))
-                            .font(.caption)
-                            .lineLimit(1)
-                        Spacer()
+                        if event.kindRaw == "calibrationPairCompleted", let info = pairInfo(from: event) {
+                            Text("\(info.model) · \(info.roleSlug)")
+                                .font(.caption)
+                                .lineLimit(1)
+                            Spacer()
+                            Text("\(Int(info.score))")
+                                .font(.caption.monospacedDigit().weight(.medium))
+                                .foregroundStyle(scoreColor(info.score))
+                                .frame(minWidth: 28, alignment: .trailing)
+                        } else {
+                            Text(eventLabel(event))
+                                .font(.caption)
+                                .lineLimit(1)
+                            Spacer()
+                        }
                         Text(event.timestamp.formatted(.relative(presentation: .named)))
                             .font(.caption2)
                             .foregroundStyle(.tertiary)
                     }
                     .padding(.vertical, 1)
-                }
+                    } // end ForEach events
+                } // end ForEach groups
             }
         }
+    }
+
+    // Groups calibration events by run (separated at each calibrationStarted boundary).
+    private struct RunGroup: Identifiable {
+        let id = UUID()
+        var runBoundary: Date
+        var runLabel: String
+        var events: [AuditEvent]
+    }
+
+    private var eventsGroupedByRun: [RunGroup] {
+        var groups: [RunGroup] = []
+        var current: RunGroup? = nil
+        for event in calibrationEvents {
+            if event.kindRaw == "calibrationStarted" {
+                if let c = current { groups.append(c) }
+                current = RunGroup(
+                    runBoundary: event.timestamp,
+                    runLabel: event.timestamp.formatted(date: .abbreviated, time: .shortened),
+                    events: [event]
+                )
+            } else {
+                if current == nil {
+                    current = RunGroup(runBoundary: event.timestamp, runLabel: "Previous run", events: [])
+                }
+                current?.events.append(event)
+            }
+        }
+        if let c = current { groups.append(c) }
+        return groups
     }
 
     // Decodes roleSlug + compositeScore from the JSON payload of a calibrationPairCompleted event.
@@ -377,6 +429,10 @@ struct CalibrationSettingsPane: View {
         else { return nil }
         let model = (inner["modelID"] as? String) ?? event.modelID ?? "?"
         return PairInfo(model: model, roleSlug: roleSlug, score: score)
+    }
+
+    private func scoreColor(_ score: Double) -> Color {
+        score >= 70 ? .green : score >= 40 ? .orange : .red
     }
 
     private func eventIcon(_ kind: String) -> String {
