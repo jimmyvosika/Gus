@@ -20,6 +20,8 @@ final class AgentPipeline: @unchecked Sendable {
     var tokenBudgetMonitor: TokenBudgetMonitor?
     /// Budget enforcement for per-personality monthly budget caps
     var budgetEnforcementService: BudgetEnforcementService?
+    /// Event-sourced audit ledger for recording pipeline events
+    var auditLedger: AuditLedgerService?
     /// Credential vault — allows pipeline steps to retrieve stored credentials for automation tasks.
     var credentialVault: CredentialVault?
     /// Smart model router — classifies steps and assigns best provider/model.
@@ -169,6 +171,7 @@ final class AgentPipeline: @unchecked Sendable {
     func run() async {
         phase = .investigating
         observer?.pipelineDidChangePhase(.investigating, taskID: taskID)
+        auditLedger?.record(.taskCreated(projectID: nil, source: "pipeline"), taskID: taskID, personalityID: activePersonality?.id, modelID: nil)
         await investigate()
         guard !isPaused && phase != .failed && phase != .awaitingHuman else { return }
 
@@ -255,6 +258,7 @@ final class AgentPipeline: @unchecked Sendable {
 
         phase = .delivering
         observer?.pipelineDidChangePhase(.delivering, taskID: taskID)
+        auditLedger?.record(.taskCompleted(stepCount: 0, totalCostCents: costGuard.taskCosts[taskID] ?? 0, durationSeconds: 0), taskID: taskID, personalityID: activePersonality?.id, modelID: nil)
         await deliver()
         phase = .completed
         observer?.pipelineDidChangePhase(.completed, taskID: taskID)
@@ -741,6 +745,7 @@ final class AgentPipeline: @unchecked Sendable {
                 case .paused:
                     isPaused = true
                     postMessage(content: "Budget exceeded for \(activePersonality?.name ?? personalityID) — pipeline paused", type: .status)
+                    auditLedger?.recordStep(.stepPaused(stepID: step.id, reason: "budget"), taskID: taskID, personalityID: personalityID, modelID: "")
                     return
                 case .warning(let percent):
                     postMessage(content: "Budget warning: \(activePersonality?.name ?? personalityID) at \(percent)% of monthly limit", type: .status)
@@ -765,6 +770,7 @@ final class AgentPipeline: @unchecked Sendable {
             if costGuard.isDailyOverBudget() {
                 isPaused = true
                 postMessage(content: "Daily cost budget exceeded — pipeline paused", type: .status)
+                auditLedger?.recordStep(.stepPaused(stepID: step.id, reason: "dailyCostBudget"), taskID: taskID, personalityID: activePersonality?.id ?? "unknown", modelID: "")
                 return
             }
 
@@ -789,6 +795,7 @@ final class AgentPipeline: @unchecked Sendable {
                 } else if brResult.score >= 4 {
                     isPaused = true
                     postMessage(content: "PAUSED: Blast radius 4 — \(brResult.reason). Requires human approval. Command: \(step.commandTemplate)", type: .status)
+                    auditLedger?.recordStep(.stepPaused(stepID: step.id, reason: "blastRadius"), taskID: taskID, personalityID: activePersonality?.id ?? "unknown", modelID: "")
                     step.status = .pending
                     step.blockedReason = "Blast radius 4: \(brResult.reason) — awaiting human approval"
                     try? modelContext.save()
@@ -815,6 +822,7 @@ final class AgentPipeline: @unchecked Sendable {
             step.status = .running
             step.startedAt = Date()
             try? modelContext.save()
+            auditLedger?.recordStep(.stepStarted(stepID: step.id, estimatedCostCents: step.estimatedCostCents), taskID: taskID, personalityID: activePersonality?.id ?? "unknown", modelID: "\(step.provider?.label ?? "unknown"):\(step.model.isEmpty ? "default" : step.model)")
 
             let totalStepCount = steps.count
             observer?.pipelineDidCreateStep(step.title, index: step.stepNumber - 1, total: totalStepCount, taskID: taskID)
@@ -1092,6 +1100,7 @@ final class AgentPipeline: @unchecked Sendable {
                        let personalityID = activePersonality?.id {
                         budgetService.recordSpend(personalityID: personalityID, cents: costCents)
                     }
+                    auditLedger?.recordStep(.stepCompleted(stepID: step.id, inputTokens: callResult.usage.inputTokens, outputTokens: callResult.usage.outputTokens, costCents: costCents, durationSeconds: step.startedAt.map { Date().timeIntervalSince($0) } ?? 0), taskID: taskID, personalityID: activePersonality?.id ?? "unknown", modelID: "\(currentProvider.label):\(effectiveModel)")
 
                     // Check token budget warning
                     if let monitor = tokenBudgetMonitor,
@@ -1269,6 +1278,7 @@ final class AgentPipeline: @unchecked Sendable {
                                    let personalityID = activePersonality?.id {
                                     budgetService.recordSpend(personalityID: personalityID, cents: costCents)
                                 }
+                                auditLedger?.recordStep(.stepCompleted(stepID: step.id, inputTokens: result.usage.inputTokens, outputTokens: result.usage.outputTokens, costCents: costCents, durationSeconds: step.startedAt.map { Date().timeIntervalSince($0) } ?? 0), taskID: taskID, personalityID: activePersonality?.id ?? "unknown", modelID: "\(currentProvider.label):\(effectiveModel)")
 
                                 // Check token budget warning
                                 if let monitor = tokenBudgetMonitor,
@@ -1388,6 +1398,7 @@ final class AgentPipeline: @unchecked Sendable {
                                 let nextProvider = availableProviders[providerIndex + 1].provider
                                 logger.info("Provider \(currentProvider.label) threw rate limit/quota error — falling over to \(nextProvider.label)")
                                 postMessage(content: "\(currentProvider.label) unavailable — trying \(nextProvider.label)...", type: .status)
+                                auditLedger?.recordStep(.modelFallback(stepID: step.id, fromModel: "\(currentProvider.label):\(step.model)", toModel: "\(nextProvider.label):\(step.model)", reason: "rate limit/quota"), taskID: taskID, personalityID: activePersonality?.id ?? "unknown", modelID: "\(nextProvider.label):\(step.model)")
                                 continue providerLoop
                             }
                         }
@@ -1406,6 +1417,7 @@ final class AgentPipeline: @unchecked Sendable {
                 step.status = .failed
                 step.completedAt = Date()
                 try? modelContext.save()
+                auditLedger?.recordStep(.stepFailed(stepID: step.id, error: step.errorMessage ?? "All providers exhausted", attemptNumber: step.attemptCount), taskID: taskID, personalityID: activePersonality?.id ?? "unknown", modelID: "")
                 modelRouter?.recordOutcome(stepProvider: availableProviders.first?.provider ?? .gemini, stepModel: step.model, taskType: "general", succeeded: false)
 
                 let questionContent = "Step \(step.stepNumber) '\(step.title)' failed after trying all available providers. Last error: \(step.errorMessage ?? "Unknown"). How should I proceed?"
