@@ -22,6 +22,7 @@ final class AgentStep {
     // Output & artifacts
     var output: String = ""
     var artifactPathsData: Data = Data()
+    var evidenceData: Data = Data()
     var errorMessage: String = ""
 
     // Token tracking
@@ -64,6 +65,11 @@ final class AgentStep {
     var artifactPaths: [String] {
         get { (try? JSONDecoder().decode([String].self, from: artifactPathsData)) ?? [] }
         set { artifactPathsData = (try? JSONEncoder().encode(newValue)) ?? Data() }
+    }
+
+    var evidence: [EvidenceEntry] {
+        get { (try? JSONDecoder().decode([EvidenceEntry].self, from: evidenceData)) ?? [] }
+        set { evidenceData = (try? JSONEncoder().encode(newValue)) ?? Data() }
     }
 
     var dependsOnStepIDs: [UUID] {
