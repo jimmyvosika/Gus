@@ -131,6 +131,16 @@ final class ProjectIntelService: @unchecked Sendable {
         return nil
     }
 
+    /// Path-based cache lookup — used by ProjectContextIndex.
+    func intelByPath(_ path: String) -> GusIntel? {
+        if let cached = cache[path] { return cached }
+        if let loaded = loadFromDisk(folderPath: path) {
+            cache[path] = loaded
+            return loaded
+        }
+        return nil
+    }
+
     /// Full scan — walks entire tree, reads configs, detects everything.
     func fullScan(project: Project) async -> GusIntel {
         let folderPath = project.localFolderPath
