@@ -108,4 +108,69 @@ struct StepEvidenceTests {
             Issue.record("Expected testResults evidence")
         }
     }
+
+    // MARK: - TestResultParser
+
+    @Test func parseXcodebuildOutput() {
+        let output = """
+        Test Suite 'All tests' passed at 2026-03-17 10:00:00.000.
+        	 Executed 45 tests, with 2 failures (1 unexpected) in 3.456 (3.789) seconds
+        """
+        let result = TestResultParser.parse(output: output)
+        #expect(result != nil)
+        #expect(result?.passed == 43)
+        #expect(result?.failed == 2)
+        #expect(result?.skipped == 0)
+    }
+
+    @Test func parseXcodebuildZeroFailures() {
+        let output = "Executed 761 tests, with 0 failures (0 unexpected) in 12.345 (12.567) seconds"
+        let result = TestResultParser.parse(output: output)
+        #expect(result != nil)
+        #expect(result?.passed == 761)
+        #expect(result?.failed == 0)
+        #expect(result?.skipped == 0)
+    }
+
+    @Test func parsePytestOutput() {
+        let output = "====== 12 passed, 1 failed, 3 skipped in 4.56s ======"
+        let result = TestResultParser.parse(output: output)
+        #expect(result != nil)
+        #expect(result?.passed == 12)
+        #expect(result?.failed == 1)
+        #expect(result?.skipped == 3)
+    }
+
+    @Test func parsePytestPassedOnly() {
+        let output = "====== 25 passed in 2.34s ======"
+        let result = TestResultParser.parse(output: output)
+        #expect(result != nil)
+        #expect(result?.passed == 25)
+        #expect(result?.failed == 0)
+        #expect(result?.skipped == 0)
+    }
+
+    @Test func parseJestOutput() {
+        let output = """
+        Test Suites: 5 passed, 5 total
+        Tests:       42 passed, 0 failed, 2 skipped, 44 total
+        Time:        3.456 s
+        """
+        let result = TestResultParser.parse(output: output)
+        #expect(result != nil)
+        #expect(result?.passed == 42)
+        #expect(result?.failed == 0)
+        #expect(result?.skipped == 2)
+    }
+
+    @Test func parseUnrecognizedOutput() {
+        let output = "Building project...\nCompilation complete."
+        let result = TestResultParser.parse(output: output)
+        #expect(result == nil)
+    }
+
+    @Test func parseEmptyOutput() {
+        let result = TestResultParser.parse(output: "")
+        #expect(result == nil)
+    }
 }
