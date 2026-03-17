@@ -26,4 +26,55 @@ final class BlastRadiusGuardTests: XCTestCase {
         let hasRmRf = guard_.patterns.contains { $0.pattern.contains("rm") && $0.score >= 4 }
         XCTAssertTrue(hasRmRf)
     }
+
+    // MARK: - Layer 1 Static Evaluation
+
+    func testEvaluateCommandRmRfScores4() {
+        let guard_ = BlastRadiusGuard()
+        let result = guard_.evaluateLayer1(command: "rm -rf ./build", filePaths: [], arguments: [])
+        XCTAssertEqual(result.score, 4)
+        XCTAssertTrue(result.reason.contains("Recursive delete"))
+    }
+
+    func testEvaluateCommandRmRfRootScores5() {
+        let guard_ = BlastRadiusGuard()
+        let result = guard_.evaluateLayer1(command: "rm -rf /tmp/important", filePaths: [], arguments: [])
+        XCTAssertEqual(result.score, 5)
+    }
+
+    func testEvaluateFilePathEnvScores4() {
+        let guard_ = BlastRadiusGuard()
+        let result = guard_.evaluateLayer1(command: "cat", filePaths: ["/home/user/.env"], arguments: [])
+        XCTAssertEqual(result.score, 4)
+    }
+
+    func testEvaluateGitPushScores3() {
+        let guard_ = BlastRadiusGuard()
+        let result = guard_.evaluateLayer1(command: "git push origin feature-branch", filePaths: [], arguments: [])
+        XCTAssertEqual(result.score, 3)
+    }
+
+    func testEvaluateForcePushMainScores5() {
+        let guard_ = BlastRadiusGuard()
+        let result = guard_.evaluateLayer1(command: "git push --force origin main", filePaths: [], arguments: [])
+        XCTAssertEqual(result.score, 5)
+    }
+
+    func testEvaluateSafeCommandScores0() {
+        let guard_ = BlastRadiusGuard()
+        let result = guard_.evaluateLayer1(command: "ls -la", filePaths: [], arguments: [])
+        XCTAssertEqual(result.score, 0)
+    }
+
+    func testEvaluateMultipleMatchesReturnsHighest() {
+        let guard_ = BlastRadiusGuard()
+        let result = guard_.evaluateLayer1(command: "git push --force origin main", filePaths: [], arguments: [])
+        XCTAssertEqual(result.score, 5)
+    }
+
+    func testEvaluateCaseInsensitive() {
+        let guard_ = BlastRadiusGuard()
+        let result = guard_.evaluateLayer1(command: "RM -RF /tmp", filePaths: [], arguments: [])
+        XCTAssertGreaterThanOrEqual(result.score, 4)
+    }
 }
