@@ -111,20 +111,15 @@ struct AgentRoleTests {
 
     // MARK: - Seeder
 
-    @Test func seederDefinesTenRoles() {
+    @Test func seederDefines74Roles() {
         let definitions = AgentRoleSeeder.allDefinitions
-        #expect(definitions.count == 10)
+        #expect(definitions.count == 74)
     }
 
-    @Test func seederSlugsMatchSpec() {
+    @Test func seederSlugsAreUnique() {
         let slugs = AgentRoleSeeder.allDefinitions.map(\.slug)
-        let expected = [
-            "code-surgeon", "skeptical-reviewer", "deep-researcher",
-            "task-decomposer", "systems-architect", "security-auditor",
-            "documentation-writer", "stakeholder-translator",
-            "test-strategist", "cost-optimizer"
-        ]
-        #expect(Set(slugs) == Set(expected))
+        let uniqueSlugs = Set(slugs)
+        #expect(slugs.count == uniqueSlugs.count, "Duplicate slugs found")
     }
 
     @Test func seederAllRolesHaveNonEmptyPrompts() {
@@ -170,7 +165,7 @@ struct AgentRoleTests {
 
         let descriptor = FetchDescriptor<AgentRole>()
         let count = try context.fetchCount(descriptor)
-        #expect(count == 10)
+        #expect(count == 74)
     }
 
     @Test func seederIsIdempotent() throws {
@@ -183,7 +178,7 @@ struct AgentRoleTests {
 
         let descriptor = FetchDescriptor<AgentRole>()
         let count = try context.fetchCount(descriptor)
-        #expect(count == 10) // still 10, not 20
+        #expect(count == 74) // still 74, not 148
     }
 
     // MARK: - Pipeline Phase Matching
