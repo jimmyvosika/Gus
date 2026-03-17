@@ -1,10 +1,12 @@
 import SwiftUI
+import SwiftData
 
 enum SettingsSection: String, CaseIterable, Identifiable {
     case general = "General"
     case aiProviders = "AI Providers"
     case localModels = "Local Models"
     case personalities = "Personalities"
+    case agentRoles = "Agent Roles"
     case whatsApp = "WhatsApp"
     case email = "Email"
     case credentials = "Credentials"
@@ -21,6 +23,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
         case .aiProviders: "brain.head.profile"
         case .localModels: "desktopcomputer"
         case .personalities: "person.3"
+        case .agentRoles: "theatermask.and.paintbrush"
         case .whatsApp: "message.fill"
         case .email: "envelope.fill"
         case .credentials: "person.badge.key"
@@ -47,6 +50,7 @@ struct SettingsView: View {
     var deadManSwitch: DeadManSwitch?
     var tokenBudgetMonitor: TokenBudgetMonitor?
     var budgetEnforcementService: BudgetEnforcementService?
+    var modelContext: ModelContext?
 
     private var selectedSection: Binding<SettingsSection> {
         Binding(
@@ -88,6 +92,13 @@ struct SettingsView: View {
                     }
                 case .personalities:
                     PersonalitiesSettingsPane(registry: personalityRegistry, calibrationEngine: calibrationEngine)
+                case .agentRoles:
+                    if let ctx = modelContext {
+                        AgentRoleGalleryView(viewModel: AgentRoleGalleryViewModel(modelContext: ctx))
+                    } else {
+                        Text("Agent roles unavailable")
+                            .foregroundStyle(.secondary)
+                    }
                 case .whatsApp:
                     WhatsAppSettingsPane(whatsAppService: whatsAppService)
                 case .email:
