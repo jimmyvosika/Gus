@@ -56,6 +56,20 @@ struct EmailInboxView: View {
                         Image(systemName: "line.3.horizontal.decrease.circle")
                     }
                     .help("Filter rules")
+
+                    // Batch confirm button for GUS folders
+                    if let gusCat = viewModel.selectedFilter.gusCategory,
+                       EmailInboxViewModel.batchEligibleCategories.contains(gusCat) {
+                        let unconfirmedCount = viewModel.messages.filter { !$0.userConfirmedCategory }.count
+                        if unconfirmedCount > 0 {
+                            Button {
+                                viewModel.confirmAllInFolder(category: gusCat)
+                            } label: {
+                                Label("Confirm All (\(unconfirmedCount))", systemImage: "checkmark.circle")
+                            }
+                            .help("Confirm all \(unconfirmedCount) messages in this folder")
+                        }
+                    }
                 }
                 .padding(.horizontal, 12)
                 .padding(.vertical, 8)
