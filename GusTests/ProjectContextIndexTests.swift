@@ -147,4 +147,115 @@ struct ProjectContextIndexTests {
         let patterns = index.getRecentPatterns(projectPath: "/nonexistent", since: nil)
         #expect(patterns.isEmpty)
     }
+
+    // MARK: - search tests
+
+    @Test func searchFindsMatchingSymbols() {
+        let intel = Self.makeTestIntel()
+        let index = ProjectContextIndex(intelProvider: { _ in intel })
+        let results = index.search(query: "login authentication", projectPath: "/tmp/test-project", maxResults: 5)
+        #expect(!results.isEmpty)
+        // AuthService has "login" function — should rank high
+        #expect(results[0].path.contains("AuthService"))
+    }
+
+    @Test func searchReturnsEmptyForNoMatch() {
+        let intel = Self.makeTestIntel()
+        let index = ProjectContextIndex(intelProvider: { _ in intel })
+        let results = index.search(query: "zzzznonexistenttermzzzz", projectPath: "/tmp/test-project", maxResults: 5)
+        #expect(results.isEmpty)
+    }
+
+    @Test func searchRespectsMaxResults() {
+        let intel = Self.makeTestIntel()
+        let index = ProjectContextIndex(intelProvider: { _ in intel })
+        let results = index.search(query: "swift service", projectPath: "/tmp/test-project", maxResults: 1)
+        #expect(results.count <= 1)
+    }
+
+    @Test func searchScoresAreNormalized() {
+        let intel = Self.makeTestIntel()
+        let index = ProjectContextIndex(intelProvider: { _ in intel })
+        let results = index.search(query: "login", projectPath: "/tmp/test-project", maxResults: 10)
+        for result in results {
+            #expect(result.score >= 0.0)
+            #expect(result.score <= 1.0)
+        }
+    }
+
+    @Test func searchUsesRankingEnhancerWhenSet() {
+        let intel = Self.makeTestIntel()
+        let index = ProjectContextIndex(intelProvider: { _ in intel })
+        // Set enhancer that reverses results
+        index.rankingEnhancer = { _, results in
+            results.reversed()
+        }
+        let normalResults = {
+            let idx = ProjectContextIndex(intelProvider: { _ in intel })
+            return idx.search(query: "login", projectPath: "/tmp/test-project", maxResults: 10)
+        }()
+        let enhancedResults = index.search(query: "login", projectPath: "/tmp/test-project", maxResults: 10)
+        if normalResults.count > 1 {
+            #expect(enhancedResults.first?.path == normalResults.last?.path)
+        }
+    }
+
+    @Test func searchReturnsEmptyForUnknownProject() {
+        let index = ProjectContextIndex(intelProvider: { _ in nil })
+        let results = index.search(query: "anything", projectPath: "/nonexistent", maxResults: 5)
+        #expect(results.isEmpty)
+    }
+
+    // MARK: - getRepresentativeCode tests
+
+    @Test func representativeCodeScoresBySymbolDensity() {
+        let intel = Self.makeTestIntel()
+        let index = ProjectContextIndex(intelProvider: { _ in intel })
+        let snippets = index.getRepresentativeCode(projectPath: "/tmp/test-project", language: "Swift", maxSnippets: 3)
+        // AuthService has 4 symbols (3 funcs + 1 class), should rank first
+        #expect(!snippets.isEmpty)
+        #expect(snippets[0].path.contains("AuthService"))
+        #expect(snippets[0].symbolCount == 4)
+    }
+
+    @Test func representativeCodeFiltersByLanguage() {
+        let intel = Self.makeTestIntel()
+        let index = ProjectContextIndex(intelProvider: { _ in intel })
+        let tsSnippets = index.getRepresentativeCode(projectPath: "/tmp/test-project", language: "TypeScript", maxSnippets: 10)
+        for snippet in tsSnippets {
+            #expect(snippet.language == "TypeScript")
+        }
+    }
+
+    @Test func representativeCodeIncludesModuleName() {
+        let intel = Self.makeTestIntel()
+        let index = ProjectContextIndex(intelProvider: { _ in intel })
+        let snippets = index.getRepresentativeCode(projectPath: "/tmp/test-project", language: "Swift", maxSnippets: 3)
+        // AuthService.swift is a keyFile in the Services module
+        if let authSnippet = snippets.first(where: { $0.path.contains("AuthService") }) {
+            #expect(authSnippet.moduleName == "Services")
+        }
+    }
+
+    @Test func representativeCodeRespectsMaxSnippets() {
+        let intel = Self.makeTestIntel()
+        let index = ProjectContextIndex(intelProvider: { _ in intel })
+        let snippets = index.getRepresentativeCode(projectPath: "/tmp/test-project", language: nil, maxSnippets: 2)
+        #expect(snippets.count <= 2)
+    }
+
+    @Test func representativeCodeReturnsAllLanguagesWhenNil() {
+        let intel = Self.makeTestIntel()
+        let index = ProjectContextIndex(intelProvider: { _ in intel })
+        let snippets = index.getRepresentativeCode(projectPath: "/tmp/test-project", language: nil, maxSnippets: 10)
+        let languages = Set(snippets.map(\.language))
+        // Should include both Swift and TypeScript (Markdown excluded — no symbols)
+        #expect(languages.count >= 2)
+    }
+
+    @Test func representativeCodeReturnsEmptyForUnknownProject() {
+        let index = ProjectContextIndex(intelProvider: { _ in nil })
+        let snippets = index.getRepresentativeCode(projectPath: "/nonexistent", language: nil, maxSnippets: 5)
+        #expect(snippets.isEmpty)
+    }
 }
