@@ -208,6 +208,7 @@
 		91AAEA3A5BCA41E0AA4AC806 /* EmailMessage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9E7408F824F9E2125EA798C1 /* EmailMessage.swift */; };
 		941FD8281913D0CF73DF6751 /* PolicyEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 383B1ABD01F70D6B01F87FCA /* PolicyEngine.swift */; };
 		95252FEB246CE031F3CD2291 /* CostTrendingServiceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E777FFA70529825AEF866C60 /* CostTrendingServiceTests.swift */; };
+		958D642C04E20B7B0D60BC37 /* CalibratedModelSelector.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9B1FB553E048BE5A12B46E9C /* CalibratedModelSelector.swift */; };
 		95A4813DE5D654A1639778E1 /* AutopilotView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 96A6AE84022C3FB8C49BF2DE /* AutopilotView.swift */; };
 		96C96D099025816087D7B9AC /* EmailModelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D4E99BF54B9D3C73A7CA35A4 /* EmailModelTests.swift */; };
 		97214B2FCCD922A806EC30C9 /* QuestionFlowView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 26F7BC161CF734E2EBBD6B19 /* QuestionFlowView.swift */; };
@@ -612,6 +613,7 @@
 		99203D242F390D079BD2EB37 /* DeadManSwitchTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeadManSwitchTests.swift; sourceTree = "<group>"; };
 		99FAF6F2BB4DD6A2FF93170D /* ModelsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModelsTests.swift; sourceTree = "<group>"; };
 		9A088A66C3912A13E00AED95 /* CredentialVault.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CredentialVault.swift; sourceTree = "<group>"; };
+		9B1FB553E048BE5A12B46E9C /* CalibratedModelSelector.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CalibratedModelSelector.swift; sourceTree = "<group>"; };
 		9C3CD4F5D8447B5E4F22C907 /* CostSummaryWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CostSummaryWidget.swift; sourceTree = "<group>"; };
 		9CBEE73BF9696CE4543820F2 /* LocalModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalModel.swift; sourceTree = "<group>"; };
 		9D4315A003E3962FC8AC5134 /* TrustPattern.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TrustPattern.swift; sourceTree = "<group>"; };
@@ -1177,6 +1179,7 @@
 				B1FCFF8EF263C632334089A1 /* BucketService.swift */,
 				3C78F778DDED4FB885482517 /* BudgetEnforcementService.swift */,
 				5EE5648735C686D872B3C77A /* CalendarService.swift */,
+				9B1FB553E048BE5A12B46E9C /* CalibratedModelSelector.swift */,
 				8FBCCFA8E71424F3CA86FCB3 /* CalibrationTestBattery.swift */,
 				48D244F0F3FC8E4F502CA2AB /* ChannelService.swift */,
 				4ED0E3E8E5B57FB848D8A39C /* ClaudeBinaryResolver.swift */,
@@ -1525,6 +1528,7 @@
 				2E2E6727738E377D4C6EA4F6 /* BudgetsSettingsPane.swift in Sources */,
 				C154D114329D801C85C72116 /* CalendarService.swift in Sources */,
 				6A6517948BB4C68B94F6EA8E /* CalendarStripView.swift in Sources */,
+				958D642C04E20B7B0D60BC37 /* CalibratedModelSelector.swift in Sources */,
 				D2F445D2ED7926FBE8B309C7 /* CalibrationEvaluation.swift in Sources */,
 				D4795C084B7A474D41F19A89 /* CalibrationMatrix.swift in Sources */,
 				3CBBE1AC7B408EF508934DE0 /* CalibrationResponse.swift in Sources */,

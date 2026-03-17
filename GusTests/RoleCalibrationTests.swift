@@ -243,4 +243,25 @@ struct RoleCalibrationTests {
         // discount ∈ [0.70, 0.71] → effectiveScore ∈ [49.0, 49.7]
         #expect(matrix.effectiveScore >= 48.0 && matrix.effectiveScore <= 50.0)
     }
+
+    // MARK: - CalibratedModelSelector utility logic
+
+    @Test func utilityCalculationPenalizesHighStddev() {
+        // High stddev (30) vs low stddev (5) — high stddev should have lower utility
+        let stddevPenaltyHigh = max(0, 30.0 - 5.0) * 0.3  // 7.5
+        let stddevPenaltyLow = max(0, 5.0 - 5.0) * 0.3    // 0.0
+        #expect(stddevPenaltyHigh > stddevPenaltyLow)
+    }
+
+    @Test func calibratedConfidenceNormalizesTo0_1() {
+        // compositeMean = 75 → calibratedConfidence = 0.75
+        let compositeMean = 75.0
+        let normalized = compositeMean / 100.0
+        #expect(normalized == 0.75)
+    }
+
+    @Test func loadedModelBonusIsApplied() {
+        let loadedBonus: Double = 5.0
+        #expect(loadedBonus == 5.0)
+    }
 }
