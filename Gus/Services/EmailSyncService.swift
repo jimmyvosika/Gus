@@ -80,6 +80,8 @@ final class EmailSyncService: @unchecked Sendable {
     @MainActor
     func syncAllAccounts() async {
         guard !isSyncing else { return }
+        // Prune old digest entries (30-day retention)
+        pruneOldDigestEntries()
         isSyncing = true
         lastSyncNewCount = 0
         syncProgress = "Connecting..."
@@ -474,6 +476,15 @@ final class EmailSyncService: @unchecked Sendable {
                                     msg.gusCategory = .inbox
                                 }
 
+                                // EmailAutoRule override — if not trusted, check explicit rules
+                                if category != .inbox, confirmationPatternService != nil {
+                                    let ruleCategory = findAutoRuleCategory(senderAddress: dto.fromAddress, accountID: accountID)
+                                    if let ruleCategory {
+                                        category = ruleCategory
+                                        msg.gusCategory = ruleCategory
+                                    }
+                                }
+
                                 // Move to GUS folder if category has a target
                                 if let targetFolderID = folderSvc.gusFolderID(accountID: accountID, category: category) {
                                     let oldID = msg.providerMessageID
@@ -489,7 +500,30 @@ final class EmailSyncService: @unchecked Sendable {
                                             msg.providerMessageID = newID
                                         }
                                         msg.serverFolderID = targetFolderID
-                                        logger.info("Auto-moved message from \(dto.fromAddress) to \(category.label)")
+                                        // Check autonomy tier for digest tracking
+                                        if let patternSvc = confirmationPatternService {
+                                            let tier = patternSvc.autonomyTier(for: dto.fromAddress, category: category, accountID: accountID)
+                                            if tier == .autoAct {
+                                                let entry = AutoActDigestEntry(
+                                                    accountID: accountID,
+                                                    messageID: msg.id,
+                                                    providerMessageID: msg.providerMessageID,
+                                                    senderAddress: dto.fromAddress,
+                                                    senderDomain: dto.fromAddress.components(separatedBy: "@").last ?? "",
+                                                    subject: dto.subject,
+                                                    category: category,
+                                                    aiConfidence: msg.threatConfidence
+                                                )
+                                                modelContext.insert(entry)
+                                                logger.info("Auto-acted: moved \(dto.fromAddress) to \(category.label) (tier: autoAct)")
+                                            } else if tier == .fullyAutonomous {
+                                                logger.debug("Fully autonomous: moved \(dto.fromAddress) to \(category.label)")
+                                            } else {
+                                                logger.info("Auto-moved message from \(dto.fromAddress) to \(category.label)")
+                                            }
+                                        } else {
+                                            logger.info("Auto-moved message from \(dto.fromAddress) to \(category.label)")
+                                        }
                                     } catch {
                                         logger.warning("Auto-move failed for \(oldID): \(error.localizedDescription)")
 
@@ -895,6 +929,18 @@ final class EmailSyncService: @unchecked Sendable {
         await pushMove(message: message, destinationFolderID: inboxFolderID)
     }
 
+    // MARK: - Auto Rule Lookup
+
+    @MainActor
+    private func findAutoRuleCategory(senderAddress: String, accountID: UUID) -> GusEmailCategory? {
+        let addr = senderAddress.lowercased()
+        let desc = FetchDescriptor<EmailAutoRule>(
+            predicate: #Predicate<EmailAutoRule> { $0.accountID == accountID && $0.isEnabled == true }
+        )
+        guard let rules = try? modelContext.fetch(desc) else { return nil }
+        return rules.first(where: { $0.matches(senderAddress: addr) })?.gusCategory
+    }
+
     // MARK: - Private Push Helpers
 
     @MainActor
@@ -908,6 +954,24 @@ final class EmailSyncService: @unchecked Sendable {
 
     private func accessToken(for account: EmailAccount) -> String? {
         account.accessTokenData.flatMap { String(data: $0, encoding: .utf8) }
+    }
+
+    // MARK: - Digest Pruning
+
+    @MainActor
+    private func pruneOldDigestEntries() {
+        let cutoff = Calendar.current.date(byAdding: .day, value: -30, to: Date()) ?? Date()
+        let desc = FetchDescriptor<AutoActDigestEntry>(
+            predicate: #Predicate<AutoActDigestEntry> { $0.actedAt < cutoff }
+        )
+        guard let old = try? modelContext.fetch(desc) else { return }
+        for entry in old {
+            modelContext.delete(entry)
+        }
+        if !old.isEmpty {
+            try? modelContext.save()
+            logger.info("Pruned \(old.count) old digest entries")
+        }
     }
 
     // MARK: - Helpers
