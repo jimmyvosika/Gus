@@ -2154,22 +2154,23 @@ final class AgentPipeline: @unchecked Sendable {
             parentTaskID: parentTaskID
         )
 
-        if evaluation.passed {
-            // Set rawConfidence to evaluator's score
-            step.rawConfidence = evaluation.score
-            // Fill calibratedConfidence from matrix data if available
-            if let selector = calibratedModelSelector,
-               let verifyRole = roleForPhase("implement"),
-               let projectSlug = fetchProjectSlug() {
-                let calibrated = await selector.calibratedConfidence(
-                    modelID: producerModelID,
-                    roleSlug: verifyRole.slug,
-                    projectScope: projectSlug
-                )
-                if let c = calibrated {
-                    step.calibratedConfidence = c
-                }
+        // Set rawConfidence to evaluator's score
+        step.rawConfidence = evaluation.score
+        // Fill calibratedConfidence from matrix data if available
+        if let selector = calibratedModelSelector,
+           let implementRole = roleForPhase("implement"),
+           let projectSlug = fetchProjectSlug() {
+            let calibrated = await selector.calibratedConfidence(
+                modelID: producerModelID,
+                roleSlug: implementRole.slug,
+                projectScope: projectSlug
+            )
+            if let c = calibrated {
+                step.calibratedConfidence = c
             }
+        }
+
+        if evaluation.passed {
             postMessage(
                 content: "✅ Refinement eval by \(evaluation.evaluatorModel): \(String(format: "%.0f%%", evaluation.score * 100)) — passed",
                 type: .verification,
@@ -2179,20 +2180,6 @@ final class AgentPipeline: @unchecked Sendable {
             return true
         } else {
             // Below threshold — set up for re-execution
-            step.rawConfidence = evaluation.score
-            // Fill calibratedConfidence from matrix data if available
-            if let selector = calibratedModelSelector,
-               let verifyRole = roleForPhase("implement"),
-               let projectSlug = fetchProjectSlug() {
-                let calibrated = await selector.calibratedConfidence(
-                    modelID: producerModelID,
-                    roleSlug: verifyRole.slug,
-                    projectScope: projectSlug
-                )
-                if let c = calibrated {
-                    step.calibratedConfidence = c
-                }
-            }
             step.errorMessage = "Refinement feedback (\(evaluation.evaluatorModel), \(String(format: "%.0f%%", evaluation.score * 100))): \(evaluation.feedback)"
             postMessage(
                 content: "🔄 Refinement eval by \(evaluation.evaluatorModel): \(String(format: "%.0f%%", evaluation.score * 100)) — refining (attempt \(step.refinementAttempts)/\(step.maxRefinementIterations))",
@@ -2242,6 +2229,9 @@ final class AgentPipeline: @unchecked Sendable {
             predicate: #Predicate<ProjectTask> { $0.id == tid }
         )
         let task = (try? modelContext.fetch(descriptor))?.first
+        // NOTE: This normalization (lowercase + strip spaces) must match the normalization used
+        // when CalibrationMatrix entries are written (see RoleCalibrationEngine.rebuildCalibrationMatrix).
+        // Mismatches will silently return nil and skip calibrated routing.
         // Project has no slug field — derive it from name (matches AgentPipeline pattern)
         return task?.project?.name.lowercased().replacingOccurrences(of: " ", with: "")
     }
