@@ -26,7 +26,7 @@ final class AuditLedgerTests: XCTestCase {
         let data = try JSONEncoder().encode(kind)
         let decoded = try JSONDecoder().decode(AuditEventKind.self, from: data)
 
-        if case .stepCompleted(_, let input, let output, let cost, let dur) = decoded {
+        if case .stepCompleted(_, let input, let output, let cost, let dur, _) = decoded {
             XCTAssertEqual(input, 100)
             XCTAssertEqual(output, 200)
             XCTAssertEqual(cost, 5)
@@ -120,7 +120,7 @@ final class AuditLedgerTests: XCTestCase {
         context.insert(event)
 
         let decoded = try JSONDecoder().decode(AuditEventKind.self, from: event.payloadData!)
-        if case .stepCompleted(let sid, let input, _, _, _) = decoded {
+        if case .stepCompleted(let sid, let input, _, _, _, _) = decoded {
             XCTAssertEqual(sid, stepID)
             XCTAssertEqual(input, 100)
         } else {

@@ -8,7 +8,7 @@ enum AuditEventKind: Codable, Sendable, Equatable {
 
     // Step execution (full lifecycle)
     case stepStarted(stepID: UUID, estimatedCostCents: Int)
-    case stepCompleted(stepID: UUID, inputTokens: Int, outputTokens: Int, costCents: Int, durationSeconds: Double)
+    case stepCompleted(stepID: UUID, inputTokens: Int, outputTokens: Int, costCents: Int, durationSeconds: Double, rawConfidence: Double = 0.0)
     case stepFailed(stepID: UUID, error: String, attemptNumber: Int)
     case stepPaused(stepID: UUID, reason: String)
     case stepResumed(stepID: UUID)

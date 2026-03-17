@@ -175,6 +175,7 @@
 		8B857DDA4B4B2DD30E13CDCA /* DeadManSwitchTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 99203D242F390D079BD2EB37 /* DeadManSwitchTests.swift */; };
 		8BA1E5FF56F6340B4EAE5199 /* ConfirmationPatternServiceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E54CC453A1B2AF8A9EA59E05 /* ConfirmationPatternServiceTests.swift */; };
 		8BA867A20429F2580421B169 /* SessionLogView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6B9F443AAA020DF4D0987273 /* SessionLogView.swift */; };
+		8CE5909859A9BDC02C5304B0 /* ConfidencePipelineTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 13CC022FFB12C1B9767DF97E /* ConfidencePipelineTests.swift */; };
 		8D75E03E78F955F19AA0BEDA /* AuditEventKind.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2BD6802CB83988504FAA6592 /* AuditEventKind.swift */; };
 		8E7BA71CCA9366564FF8CD5E /* EmailEscalationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 418CC9CDFB131E7BBB321CEA /* EmailEscalationTests.swift */; };
 		8ED1BB63E7D96E44C80A82D7 /* LaunchActionRunner.swift in Sources */ = {isa = PBXBuildFile; fileRef = C8990D3D858E5690418241B0 /* LaunchActionRunner.swift */; };
@@ -367,6 +368,7 @@
 		11E35F52C058BB893802C876 /* PolicyRule.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PolicyRule.swift; sourceTree = "<group>"; };
 		12173CE6BA02489422918449 /* WhatsAppSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WhatsAppSettingsView.swift; sourceTree = "<group>"; };
 		136BDFCE344CF2C5B754A791 /* QuestionRouterTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuestionRouterTests.swift; sourceTree = "<group>"; };
+		13CC022FFB12C1B9767DF97E /* ConfidencePipelineTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConfidencePipelineTests.swift; sourceTree = "<group>"; };
 		1427CD5CD44BA5C5D6023B8E /* ProjectKnowledgeViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProjectKnowledgeViewModel.swift; sourceTree = "<group>"; };
 		15CBB9707300189EAC609611 /* Week.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Week.swift; sourceTree = "<group>"; };
 		15F47FB5C51DB5A79386A1CF /* DashboardViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DashboardViewModel.swift; sourceTree = "<group>"; };
@@ -777,6 +779,7 @@
 				5F12BEDFF9D25A2B1E3D4CFE /* CalendarServiceTests.swift */,
 				5FEFF01E10DB5C10E3E90173 /* ChannelServiceTests.swift */,
 				C85F6E4CD87737FC75CF04A4 /* ConfidenceExtractorTests.swift */,
+				13CC022FFB12C1B9767DF97E /* ConfidencePipelineTests.swift */,
 				6705F2DF5CC7C7463E42EAC1 /* ConfirmationActionTests.swift */,
 				E54CC453A1B2AF8A9EA59E05 /* ConfirmationPatternServiceTests.swift */,
 				0B8F984AEEA4D7B1EF3351EC /* ConfirmationPatternTests.swift */,
@@ -1249,6 +1252,7 @@
 				A641514617022D900C6EF914 /* CalendarServiceTests.swift in Sources */,
 				AC8E854B10BC58C447D54996 /* ChannelServiceTests.swift in Sources */,
 				C953190921A55F128D86F01F /* ConfidenceExtractorTests.swift in Sources */,
+				8CE5909859A9BDC02C5304B0 /* ConfidencePipelineTests.swift in Sources */,
 				215575D39E6C2E0CB198FBBC /* ConfirmationActionTests.swift in Sources */,
 				8BA1E5FF56F6340B4EAE5199 /* ConfirmationPatternServiceTests.swift in Sources */,
 				5953C35D0AAE9055DE0960FE /* ConfirmationPatternTests.swift in Sources */,
