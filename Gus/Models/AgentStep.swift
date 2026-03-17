@@ -32,6 +32,10 @@ final class AgentStep {
     var estimatedCostCents: Int = 0
     var estimatedTokens: Int = 0
 
+    // Confidence scoring
+    var rawConfidence: Double = 0.0
+    var calibratedConfidence: Double? = nil
+
     // Dependencies
     var dependsOnStepIDsData: Data = Data()
     var blockedReason: String = ""
@@ -79,6 +83,12 @@ final class AgentStep {
 
     var estimatedCostDollars: Double {
         Double(estimatedCostCents) / 100.0
+    }
+
+    /// Returns calibrated confidence if available, otherwise raw self-reported confidence.
+    /// Pipeline and PolicyEngine should always use this property.
+    var effectiveConfidence: Double {
+        calibratedConfidence ?? rawConfidence
     }
 
     // MARK: - Init

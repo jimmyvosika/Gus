@@ -234,6 +234,7 @@
 		B889A2AFCB208CFE01EE790B /* ProjectSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5610450361255FA377D7065F /* ProjectSettingsView.swift */; };
 		B8AE284DD8E00281BEAE00DB /* EmailContact.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9DCF87A069E6741A1C661E24 /* EmailContact.swift */; };
 		B9B0F97C207A775160FBDB0C /* ChannelMessage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 19CCB9EA1D349E8C43E5D877 /* ChannelMessage.swift */; };
+		BC7959B2A55F3914467B5E4A /* ConfidenceExtractor.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1514CA9C16B38167DFEE9BE /* ConfidenceExtractor.swift */; };
 		BCE19841CE06444F8CBCC81A /* GusAppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2EC8B4BF00F02ACF51C14EAB /* GusAppDelegate.swift */; };
 		BD39CA784B95F5AE3C073C83 /* ImageUtilities.swift in Sources */ = {isa = PBXBuildFile; fileRef = 315E1B90D76D4093156EB733 /* ImageUtilities.swift */; };
 		BDE179FA2D94CB2D29AE7422 /* AutopilotAnalyticsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0A8202FA8BC1091A3185D365 /* AutopilotAnalyticsView.swift */; };
@@ -256,6 +257,7 @@
 		C8BEB4D2346FB6764C71637A /* EmailMetricsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 49598CEA887D25383FFCC9E4 /* EmailMetricsTests.swift */; };
 		C8E195037F9BEFEE68D0CA45 /* TaskChatView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30EC9273C74E650B60F851E9 /* TaskChatView.swift */; };
 		C8EAE0251C8E97FAED68BF21 /* GusTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 316068484B5E204109B8C999 /* GusTests.swift */; };
+		C953190921A55F128D86F01F /* ConfidenceExtractorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C85F6E4CD87737FC75CF04A4 /* ConfidenceExtractorTests.swift */; };
 		CBC710949BC9C17DEEB28635 /* UtilitiesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B494655A5C262D545617031A /* UtilitiesTests.swift */; };
 		CC801F1023B14C7065D371D8 /* DeltaSyncTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 75CA1364A29C8061147500CD /* DeltaSyncTests.swift */; };
 		CEF66C347B5C20D7A161B32A /* WorkbenchManagerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 71444DD96F82D8BE14201BD6 /* WorkbenchManagerTests.swift */; };
@@ -588,6 +590,7 @@
 		C5BA84701FFD52C278C6C17E /* EmailProviderProtocol.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EmailProviderProtocol.swift; sourceTree = "<group>"; };
 		C747E2164E9F2761C3C2BDED /* NotificationDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotificationDelegate.swift; sourceTree = "<group>"; };
 		C770DA58183D190B80F2FF19 /* EmailAccount.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EmailAccount.swift; sourceTree = "<group>"; };
+		C85F6E4CD87737FC75CF04A4 /* ConfidenceExtractorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConfidenceExtractorTests.swift; sourceTree = "<group>"; };
 		C86ED6AC4AAD7B12CEA4F40B /* CouncilVotingEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CouncilVotingEngine.swift; sourceTree = "<group>"; };
 		C8990D3D858E5690418241B0 /* LaunchActionRunner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LaunchActionRunner.swift; sourceTree = "<group>"; };
 		C8C449F2551CC2C50157DC74 /* EmailContactReputationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EmailContactReputationTests.swift; sourceTree = "<group>"; };
@@ -606,6 +609,7 @@
 		D0482AE72521FB4025E60E78 /* LocalModelsViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalModelsViewModel.swift; sourceTree = "<group>"; };
 		D07799B17B89BB6C235CEA4B /* DashboardView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DashboardView.swift; sourceTree = "<group>"; };
 		D0E49D6A8EBA7C543B107E2E /* QuestionRouter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuestionRouter.swift; sourceTree = "<group>"; };
+		D1514CA9C16B38167DFEE9BE /* ConfidenceExtractor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConfidenceExtractor.swift; sourceTree = "<group>"; };
 		D19A3406E17C39F7E1694CC2 /* RuleTemplateProvider.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RuleTemplateProvider.swift; sourceTree = "<group>"; };
 		D1A5423F1B5C342AA16D1BB6 /* WhatsAppService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WhatsAppService.swift; sourceTree = "<group>"; };
 		D29A4BEF00B8A8B42B8E9F55 /* TreeSitterParser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TreeSitterParser.swift; sourceTree = "<group>"; };
@@ -772,6 +776,7 @@
 				B0BBD5FCE74A58191E193D91 /* BudgetEnforcementTests.swift */,
 				5F12BEDFF9D25A2B1E3D4CFE /* CalendarServiceTests.swift */,
 				5FEFF01E10DB5C10E3E90173 /* ChannelServiceTests.swift */,
+				C85F6E4CD87737FC75CF04A4 /* ConfidenceExtractorTests.swift */,
 				6705F2DF5CC7C7463E42EAC1 /* ConfirmationActionTests.swift */,
 				E54CC453A1B2AF8A9EA59E05 /* ConfirmationPatternServiceTests.swift */,
 				0B8F984AEEA4D7B1EF3351EC /* ConfirmationPatternTests.swift */,
@@ -1030,6 +1035,7 @@
 				5EE5648735C686D872B3C77A /* CalendarService.swift */,
 				48D244F0F3FC8E4F502CA2AB /* ChannelService.swift */,
 				4ED0E3E8E5B57FB848D8A39C /* ClaudeBinaryResolver.swift */,
+				D1514CA9C16B38167DFEE9BE /* ConfidenceExtractor.swift */,
 				B4E09C212F47685BBA1EFE17 /* CostTrendingService.swift */,
 				8966B50BCFFC14FA4FE9DC17 /* CouncilOrchestrator.swift */,
 				C86ED6AC4AAD7B12CEA4F40B /* CouncilVotingEngine.swift */,
@@ -1242,6 +1248,7 @@
 				AF5EFFFFB14A623A29D0630C /* BudgetEnforcementTests.swift in Sources */,
 				A641514617022D900C6EF914 /* CalendarServiceTests.swift in Sources */,
 				AC8E854B10BC58C447D54996 /* ChannelServiceTests.swift in Sources */,
+				C953190921A55F128D86F01F /* ConfidenceExtractorTests.swift in Sources */,
 				215575D39E6C2E0CB198FBBC /* ConfirmationActionTests.swift in Sources */,
 				8BA1E5FF56F6340B4EAE5199 /* ConfirmationPatternServiceTests.swift in Sources */,
 				5953C35D0AAE9055DE0960FE /* ConfirmationPatternTests.swift in Sources */,
@@ -1351,6 +1358,7 @@
 				5DA64C39FAC620C07A84CDC1 /* ClaudeBinaryResolver.swift in Sources */,
 				12AE3C1DF32B601A3BE28806 /* ColorExtensions.swift in Sources */,
 				D96B55C36935B00B2D7D4609 /* CompletedTaskDetailView.swift in Sources */,
+				BC7959B2A55F3914467B5E4A /* ConfidenceExtractor.swift in Sources */,
 				3D853D1AE51D32421D032873 /* ConfirmationPattern.swift in Sources */,
 				073134C46B96B35F6E496550 /* ConfirmationPatternService.swift in Sources */,
 				C51C4FB818E0F1B7BE2DCF3B /* CostDashboardPane.swift in Sources */,
