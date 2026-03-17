@@ -112,4 +112,47 @@ struct RefinementTests {
         #expect(failing.passed == false)
     }
 
+    // MARK: - Model Selection Logic
+
+    @Test func evaluatorExcludesProducerModelFamily() {
+        // Simulates the filtering logic from RefinementEvaluator.evaluate()
+        let producerModelID = "ollama:qwen2.5-coder:7b"
+        let producerModelName = String(producerModelID.split(separator: ":").dropFirst().joined(separator: ":"))
+        // Extract the model family (e.g., "qwen2.5" from "qwen2.5-coder:7b")
+        let producerFamily = String(producerModelName.split(separator: "-").first ?? "")
+
+        let installedNames = ["qwen2.5-coder:7b", "gemma2:9b", "llama3.2:3b", "qwen2.5:3b"]
+
+        let candidates = installedNames.filter { name in
+            name != producerModelName &&
+            !name.hasPrefix(producerFamily)
+        }
+
+        // qwen2.5-coder:7b excluded (exact match)
+        // qwen2.5:3b excluded (same family prefix "qwen2.5")
+        #expect(candidates.count == 2)
+        #expect(candidates.contains("gemma2:9b"))
+        #expect(candidates.contains("llama3.2:3b"))
+    }
+
+    @Test func evaluatorFallsBackToAnyNonProducerModel() {
+        // When no different-family model exists, use any non-producer model
+        let producerModelName = "qwen2.5-coder:7b"
+        // Extract the model family (e.g., "qwen2.5" from "qwen2.5-coder:7b")
+        let producerFamily = String(producerModelName.split(separator: "-").first ?? "")
+        let installedNames = ["qwen2.5-coder:7b", "qwen2.5:3b"]
+
+        let familyFiltered = installedNames.filter { name in
+            name != producerModelName &&
+            !name.hasPrefix(producerFamily)
+        }
+
+        let fallback = installedNames.first(where: { $0 != producerModelName })
+
+        // Family filter returns empty (both are qwen family)
+        #expect(familyFiltered.isEmpty)
+        // Fallback finds qwen2.5:3b (different model, same family — still better than self-eval)
+        #expect(fallback == "qwen2.5:3b")
+    }
+
 }
