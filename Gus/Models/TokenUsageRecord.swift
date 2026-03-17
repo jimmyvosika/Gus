@@ -12,6 +12,7 @@ final class TokenUsageRecord {
     var estimatedCostCents: Int = 0
     var contextLabel: String = ""
     var projectID: UUID?
+    var taskID: UUID? = nil
     var createdAt: Date = Date()
     var qualityGradeRaw: String = ""    // "pass", "marginal", "fail", or "" (not graded)
     var didRetry: Bool = false

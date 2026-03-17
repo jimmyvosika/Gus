@@ -54,7 +54,8 @@ struct GusApp: App {
         WebTask.self,
         SimulatorTask.self,
         AgentChannel.self,
-        CouncilSession.self
+        CouncilSession.self,
+        BudgetAlertRecord.self
     ])
 
     // MARK: - Migration from ShyftBlox
