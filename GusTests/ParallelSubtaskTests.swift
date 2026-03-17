@@ -78,6 +78,36 @@ struct ParallelSubtaskTests {
         #expect(total == 0)
     }
 
+    // MARK: - AuditEventKind
+
+    @Test func subtasksSpawnedDiscriminator() {
+        let kind = AuditEventKind.subtasksSpawned(childTaskIDs: [UUID(), UUID()], parentTaskID: UUID())
+        #expect(kind.discriminator == "subtasksSpawned")
+    }
+
+    @Test func subtaskCompletedDiscriminator() {
+        let kind = AuditEventKind.subtaskCompleted(childTaskID: UUID(), parentTaskID: UUID(), stepCount: 3, costCents: 42)
+        #expect(kind.discriminator == "subtaskCompleted")
+    }
+
+    @Test func synthesisCompletedDiscriminator() {
+        let kind = AuditEventKind.synthesisCompleted(parentTaskID: UUID(), childResults: 3, failedCount: 1)
+        #expect(kind.discriminator == "synthesisCompleted")
+    }
+
+    @Test func auditEventKindsCodableRoundTrip() throws {
+        let kinds: [AuditEventKind] = [
+            .subtasksSpawned(childTaskIDs: [UUID()], parentTaskID: UUID()),
+            .subtaskCompleted(childTaskID: UUID(), parentTaskID: UUID(), stepCount: 2, costCents: 10),
+            .synthesisCompleted(parentTaskID: UUID(), childResults: 4, failedCount: 0)
+        ]
+        for kind in kinds {
+            let data = try JSONEncoder().encode(kind)
+            let decoded = try JSONDecoder().decode(AuditEventKind.self, from: data)
+            #expect(decoded == kind)
+        }
+    }
+
     // MARK: - Helpers
 
     private func makeProject() -> Project {
