@@ -59,8 +59,8 @@ enum AuditEventKind: Codable, Sendable, Equatable {
     case agentRoleReverted(slug: String, fromVersion: String, toVersion: String)
 
     // Outcome tracking events
-    case outcomeRecorded(taskID: String, modelID: String, roleSlug: String, signal: String)
-    case feedbackAggregated(modelID: String, roleSlug: String, newFeedbackScore: Double, feedbackCount: Int)
+    case outcomeRecorded(taskID: UUID, modelID: String, roleSlug: String, signal: String, weight: Double)
+    case feedbackAggregated(recordsProcessed: Int, matricesUpdated: Int)
 
     /// Stable string discriminator for SwiftData predicate filtering.
     var discriminator: String {
