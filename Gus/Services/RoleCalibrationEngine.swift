@@ -83,6 +83,21 @@ actor RoleCalibrationEngine {
         logger.info("Calibration cancelled by user")
     }
 
+    /// Pause the active calibration run. Marks the run as "paused" so it can be resumed later.
+    func pauseCalibration() {
+        guard isRunning else { return }
+        let descriptor = FetchDescriptor<CalibrationRun>(
+            predicate: #Predicate<CalibrationRun> { $0.status == "running" }
+        )
+        if let run = (try? modelContext.fetch(descriptor))?.first {
+            run.status = "paused"
+            try? modelContext.save()
+        }
+        isRunning = false
+        progress = nil
+        logger.info("Calibration paused by user")
+    }
+
     func runCalibration(mode: CalibrationMode, projectScope: String? = nil, selectedModels: [String]? = nil) async throws -> CalibrationRun {
         guard !isRunning else { throw CalibrationError.alreadyRunning }
         isRunning = true
@@ -227,15 +242,18 @@ actor RoleCalibrationEngine {
 
         try rebuildCalibrationMatrix(run: run)
 
-        run.completedAt = Date()
-        run.status = "completed"
-        try modelContext.save()
-
-        auditLedger?.record(.calibrationCompleted(runID: run.id, pairsCompleted: run.completedPairs),
-                            taskID: nil, personalityID: nil, modelID: nil)
-
-        lastCalibrationCompletedAt = Date()
-        logger.info("Calibration run \(run.id) completed: \(run.completedPairs) pairs")
+        // Only mark completed if the run wasn't paused or cancelled mid-flight
+        if run.status == "running" {
+            run.completedAt = Date()
+            run.status = "completed"
+            try modelContext.save()
+            auditLedger?.record(.calibrationCompleted(runID: run.id, pairsCompleted: run.completedPairs),
+                                taskID: nil, personalityID: nil, modelID: nil)
+            lastCalibrationCompletedAt = Date()
+            logger.info("Calibration run \(run.id) completed: \(run.completedPairs) pairs")
+        } else {
+            logger.info("Calibration run \(run.id) \(run.status) at \(run.completedPairs)/\(run.totalPairs) pairs")
+        }
         return run
     }
 
@@ -451,7 +469,7 @@ actor RoleCalibrationEngine {
 
     private func findResumableRun(mode: CalibrationMode) -> CalibrationRun? {
         let descriptor = FetchDescriptor<CalibrationRun>(
-            predicate: #Predicate<CalibrationRun> { $0.status == "running" }
+            predicate: #Predicate<CalibrationRun> { $0.status == "running" || $0.status == "paused" }
         )
         let running = (try? modelContext.fetch(descriptor)) ?? []
         return running.first(where: { $0.mode == mode.rawValue })

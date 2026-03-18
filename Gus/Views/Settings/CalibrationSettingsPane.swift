@@ -26,6 +26,9 @@ struct CalibrationSettingsPane: View {
     @State private var detailPair: PairInfo? = nil
     /// Ordered array of selected model IDs (insertion order used for FIFO eviction in Quick mode).
     @State private var selectedModelIDs: [String] = []
+    @State private var showCancelSheet = false
+    @State private var showClearSheet = false
+    @State private var clearConfirmText = ""
 
     private var selectedCell: CalibrationMatrix? {
         guard let id = selectedCellID else { return nil }
@@ -57,6 +60,37 @@ struct CalibrationSettingsPane: View {
                 pairScore: pair.score,
                 responseID: pair.responseID
             )
+        }
+        .confirmationDialog(
+            "Stop calibration?",
+            isPresented: $showCancelSheet,
+            titleVisibility: .visible
+        ) {
+            Button("Pause — save progress, resume later") {
+                Task { await roleCalibrationEngine?.pauseCalibration() }
+                isRunning = false
+                calibrationTask = nil
+            }
+            Button("Stop — keep data in history", role: .destructive) {
+                calibrationTask?.cancel()
+                calibrationTask = nil
+                Task { await roleCalibrationEngine?.cancelCalibration() }
+            }
+            Button("Continue calibrating", role: .cancel) { }
+        } message: {
+            if let activeRun = recentRuns.first(where: { $0.status == "running" }) {
+                Text("Progress (\(activeRun.completedPairs) / \(activeRun.totalPairs) pairs) is saved in both cases.")
+            } else {
+                Text("Your progress will be saved.")
+            }
+        }
+        .sheet(isPresented: $showClearSheet) {
+            ClearAllRunsConfirmSheet(confirmText: $clearConfirmText) {
+                clearAllCalibrationData()
+                showClearSheet = false
+            } onCancel: {
+                showClearSheet = false
+            }
         }
         .task {
             // Poll engine state: key status + running progress
@@ -444,15 +478,20 @@ struct CalibrationSettingsPane: View {
                     Spacer()
 
                     if isRunning {
-                        Button("Cancel", role: .cancel) {
-                            calibrationTask?.cancel()
+                        Button("Pause") {
+                            Task { await roleCalibrationEngine?.pauseCalibration() }
+                            isRunning = false
                             calibrationTask = nil
-                            Task { await roleCalibrationEngine?.cancelCalibration() }
+                        }
+                        .foregroundStyle(.orange)
+                        Button("Stop", role: .cancel) {
+                            showCancelSheet = true
                         }
                     }
 
                     Button("Clear All Runs", role: .destructive) {
-                        clearAllCalibrationData()
+                        clearConfirmText = ""
+                        showClearSheet = true
                     }
                     .disabled(isRunning)
                     .font(.caption)
@@ -473,7 +512,31 @@ struct CalibrationSettingsPane: View {
                 }
             }
         }
-        .onAppear { loadModelSelection() }
+        .onAppear {
+            loadModelSelection()
+            // Auto-resume any interrupted run so the user doesn't see a stuck spinner
+            guard calibrationTask == nil, !isRunning else { return }
+            guard let stuck = recentRuns.first(where: { $0.status == "running" || $0.status == "paused" }) else { return }
+            guard let resumeMode = CalibrationMode(rawValue: stuck.mode) else { return }
+            calibrationTask = Task {
+                isRunning = true
+                do {
+                    try await roleCalibrationEngine?.runCalibrationThrowing(
+                        mode: resumeMode,
+                        selectedModels: selectedModelIDs.isEmpty ? nil : selectedModelIDs
+                    )
+                } catch is CancellationError {
+                } catch CalibrationError.noClaudeAPIKey {
+                    lastJudgeError = "No Claude API key set. Add 'claude-api-key' in Settings → Secrets."
+                } catch CalibrationError.judgeFailed(let msg) {
+                    lastJudgeError = "Claude API error: \(msg)"
+                } catch {
+                    lastJudgeError = error.localizedDescription
+                }
+                isRunning = false
+                calibrationTask = nil
+            }
+        }
     }
 
     private var modeDescription: String {
@@ -500,10 +563,8 @@ struct CalibrationSettingsPane: View {
                                 Text(wasResumed ? "Resuming \(activeRun.mode) calibration…" : "Running \(activeRun.mode) calibration…")
                                     .font(.caption.weight(.medium))
                                 Spacer()
-                                Button("Cancel") {
-                                    calibrationTask?.cancel()
-                                    calibrationTask = nil
-                                    Task { await roleCalibrationEngine?.cancelCalibration() }
+                                Button("Stop") {
+                                    showCancelSheet = true
                                 }
                                 .font(.caption)
                                 .buttonStyle(.plain)
@@ -716,5 +777,42 @@ struct CalibrationSettingsPane: View {
         default:
             return event.kindRaw
         }
+    }
+}
+
+private struct ClearAllRunsConfirmSheet: View {
+    @Binding var confirmText: String
+    let onConfirm: () -> Void
+    let onCancel: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 20) {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Delete all calibration data?")
+                    .font(.headline)
+                Text("This permanently deletes every calibration run, all scored responses, and the score matrix. A full calibration takes 4+ days to regenerate. This cannot be undone.")
+                    .font(.body)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Type **delete** to confirm:")
+                    .font(.subheadline)
+                TextField("delete", text: $confirmText)
+                    .textFieldStyle(.roundedBorder)
+                    .autocorrectionDisabled()
+            }
+            HStack {
+                Button("Cancel") { onCancel() }
+                    .keyboardShortcut(.escape, modifiers: [])
+                Spacer()
+                Button("Delete Everything", role: .destructive) { onConfirm() }
+                    .disabled(confirmText.lowercased() != "delete")
+                    .buttonStyle(.borderedProminent)
+                    .tint(confirmText.lowercased() == "delete" ? .red : .gray)
+            }
+        }
+        .padding(28)
+        .frame(width: 400)
     }
 }
