@@ -26,11 +26,7 @@ struct EmailSidebarView: View {
         }
         .frame(minWidth: 200)
         .onAppear {
-            // Fallback seed: covers the case where the app-init seed ran on a secondary
-            // context and the @Query (main context) didn't receive the change notification.
-            if gusFilters.isEmpty {
-                GUSEmailFilter.seedDefaults(in: modelContext)
-            }
+            seedGUSFiltersIfNeeded()
         }
         .sheet(isPresented: $showFilterPicker) {
             GUSFilterPickerSheet(existingFilters: gusFilters)
@@ -187,6 +183,26 @@ struct EmailSidebarView: View {
     }
 
     // MARK: - Helpers
+
+    /// Ensures GUS filter chips are visible in the sidebar.
+    ///
+    /// SwiftData @Query misses records written to container.mainContext *before* the view
+    /// is created (no change notification is posted for data that pre-dates the observer).
+    /// If @Query shows empty but the store has records, we "touch" one record so SwiftData
+    /// posts a change notification and @Query refreshes. If the store is genuinely empty we
+    /// seed directly into the view's modelContext (which IS the main context).
+    private func seedGUSFiltersIfNeeded() {
+        guard gusFilters.isEmpty else { return }
+        let stored = (try? modelContext.fetch(FetchDescriptor<GUSEmailFilter>())) ?? []
+        if stored.isEmpty {
+            GUSEmailFilter.seedDefaults(in: modelContext)
+        } else {
+            // Records exist in the store but @Query didn't observe the initial write.
+            // Force a no-op save on an existing record to trigger the change notification.
+            stored[0].sortOrder = stored[0].sortOrder
+            try? modelContext.save()
+        }
+    }
 
     private func sectionLabel(_ text: String) -> some View {
         Text(text)
