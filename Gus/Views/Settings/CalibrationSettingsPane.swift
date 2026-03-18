@@ -35,6 +35,14 @@ struct CalibrationSettingsPane: View {
         return matrixEntries.first { $0.persistentModelID == id }
     }
 
+    /// Progress fraction (0–1) for the active run, driven by the SwiftData @Query
+    /// so it always reflects persisted progress — including on resume after relaunch.
+    private var activeRunProgress: Double {
+        guard let run = recentRuns.first(where: { $0.status == "running" || $0.status == "paused" }),
+              run.totalPairs > 0 else { return 0 }
+        return Double(run.completedPairs) / Double(run.totalPairs)
+    }
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 24) {
@@ -447,7 +455,7 @@ struct CalibrationSettingsPane: View {
                 modelSelectionSection
 
                 if isRunning {
-                    ProgressView("Calibrating…", value: runProgress, total: 1.0)
+                    ProgressView("Calibrating…", value: activeRunProgress, total: 1.0)
                 }
 
                 HStack {
