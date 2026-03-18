@@ -293,18 +293,3 @@ struct GUSFilterPickerSheet: View {
     }
 }
 
-// MARK: - EmailDragLearnSheet stub (replaced in Task 8)
-// This stub exists only so EmailSidebarView compiles before Task 8 creates the real implementation.
-struct EmailDragLearnSheet: View {
-    let message: EmailMessage
-    let filter: GUSEmailFilter
-    @Bindable var viewModel: EmailInboxViewModel
-    var body: some View {
-        VStack {
-            Text("Learning about \(filter.name)…")
-            Text(message.subject).font(.caption)
-        }
-        .padding()
-        .frame(width: 360)
-    }
-}
