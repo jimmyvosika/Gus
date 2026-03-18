@@ -103,6 +103,6 @@ actor CalibratedModelSelector {
         }
 
         guard let e = entry else { return nil }
-        return e.compositeMean / 100.0  // normalize to 0–1
+        return e.effectiveScore / 100.0  // normalize to 0–1
     }
 }
