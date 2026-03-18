@@ -180,4 +180,34 @@ struct OutcomeTrackerActorTests {
         let matrices = try ctx.fetch(FetchDescriptor<CalibrationMatrix>())
         #expect(matrices[0].feedbackCount == 1) // still 1, not 2
     }
+
+    @Test func aggregateOutcomesComputesBlendedScoreAt10Outcomes() async throws {
+        let (tracker, ctx) = makeTracker()
+        // Seed a CalibrationMatrix with compositeMean=80
+        let matrix = CalibrationMatrix()
+        matrix.modelID = "gemma3:12b"
+        matrix.roleSlug = "product-manager"
+        matrix.compositeMean = 80.0
+        ctx.insert(matrix)
+        try ctx.save()
+
+        // Record 10 accepted outcomes (weight 1.0, quality 100)
+        for _ in 0..<10 {
+            await tracker.recordOutcome(
+                taskID: UUID(),
+                modelID: "gemma3:12b",
+                roleSlug: "product-manager",
+                signal: .accepted
+            )
+        }
+        await tracker.aggregateOutcomes()
+
+        let matrices = try ctx.fetch(FetchDescriptor<CalibrationMatrix>())
+        let m = matrices.first { $0.roleSlug == "product-manager" }!
+        #expect(m.feedbackCount == 10)
+        #expect(m.blendedScore != nil)
+        // feedbackWeight = min(0.6, 10/100) = 0.1
+        // blended = 0.1 * 100 + 0.9 * 80 = 10 + 72 = 82.0
+        #expect(abs(m.blendedScore! - 82.0) < 0.01)
+    }
 }

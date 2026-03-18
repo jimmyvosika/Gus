@@ -1,13 +1,15 @@
 import Foundation
 import SwiftData
+import os
 
 actor OutcomeTracker {
     // @MainActor init pattern — same as RoleCalibrationEngine, SkillPackageService
     nonisolated(unsafe) let modelContext: ModelContext
-    nonisolated(unsafe) let auditLedger: AuditLedgerService
+    nonisolated(unsafe) let auditLedger: AuditLedgerService?
+    nonisolated let logger = Logger(subsystem: "com.gus", category: "OutcomeTracker")
 
     @MainActor
-    init(modelContext: ModelContext, auditLedger: AuditLedgerService) {
+    init(modelContext: ModelContext, auditLedger: AuditLedgerService? = nil) {
         self.modelContext = modelContext
         self.auditLedger = auditLedger
     }
@@ -42,9 +44,9 @@ actor OutcomeTracker {
         record.pipelinePhase = pipelinePhase
         record.recordedAt = Date()
         modelContext.insert(record)
-        try? modelContext.save()
+        do { try modelContext.save() } catch { logger.error("recordOutcome save failed: \(error)") }
 
-        auditLedger.record(
+        auditLedger?.record(
             .outcomeRecorded(
                 taskID: taskID,
                 modelID: modelID,
@@ -106,9 +108,10 @@ actor OutcomeTracker {
             matricesUpdated += 1
         }
 
-        try? modelContext.save()
+        do { try modelContext.save() } catch { logger.error("aggregateOutcomes save failed: \(error)") }
+        logger.info("aggregateOutcomes: processed \(records.count) records, updated \(matricesUpdated) matrices")
 
-        auditLedger.record(
+        auditLedger?.record(
             .feedbackAggregated(
                 recordsProcessed: records.count,
                 matricesUpdated: matricesUpdated
