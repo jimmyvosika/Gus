@@ -344,11 +344,11 @@ struct LocalModelsSettingsPane: View {
 
             Spacer()
 
-            if viewModel.isDownloading(model.id) {
+            if let state = viewModel.ollamaService.activeDownloads[model.id] {
                 VStack(spacing: 4) {
-                    ProgressView(value: viewModel.downloadProgress[model.id] ?? 0)
+                    ProgressView(value: state.progress)
                         .frame(width: 80)
-                    Text(viewModel.downloadStatus[model.id] ?? "")
+                    Text(state.status)
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
