@@ -154,11 +154,44 @@ struct MorningReviewViewModelTests {
 
     // MARK: - upcomingTasks
 
-    @Test func upcomingTasksIsEmptyBecauseNoScheduledForField() throws {
+    @Test func upcomingTasksIsEmptyWhenNoFreshTasksWithEstimate() throws {
         let (vm, _) = try makeViewModel()
         vm.refresh()
-        // ProjectTask has no scheduledFor field — upcoming is always empty
+        // No tasks inserted — upcoming should be empty
         #expect(vm.upcomingTasks.isEmpty)
+    }
+
+    @Test func upcomingTasksIncludesFreshTaskWithEstimate() throws {
+        let (vm, ctx) = try makeViewModel()
+        let task = makeTask(ctx: ctx, title: "Fresh task", progressRaw: "fresh")
+        task.estimatedMinutes = 30
+        try ctx.save()
+
+        vm.refresh()
+
+        #expect(vm.upcomingTasks.contains { $0.title == "Fresh task" })
+    }
+
+    @Test func upcomingTasksExcludesInProgressTask() throws {
+        let (vm, ctx) = try makeViewModel()
+        let task = makeTask(ctx: ctx, title: "In progress task", progressRaw: "in_progress")
+        task.estimatedMinutes = 30
+        try ctx.save()
+
+        vm.refresh()
+
+        #expect(!vm.upcomingTasks.contains { $0.title == "In progress task" })
+    }
+
+    @Test func upcomingTasksExcludesFreshTaskWithNoEstimate() throws {
+        let (vm, ctx) = try makeViewModel()
+        let task = makeTask(ctx: ctx, title: "No estimate task", progressRaw: "fresh")
+        task.estimatedMinutes = 0
+        try ctx.save()
+
+        vm.refresh()
+
+        #expect(!vm.upcomingTasks.contains { $0.title == "No estimate task" })
     }
 
     // MARK: - costSummary
@@ -206,13 +239,11 @@ struct MorningReviewViewModelTests {
 
     @Test func markReviewedUpdatesLastReviewedAt() throws {
         let (vm, _) = try makeViewModel()
-        vm.lastReviewedAt = nil
         let before = Date()
         vm.markReviewed()
         let after = Date()
         let lr = vm.lastReviewedAt
-        #expect(lr != nil)
-        #expect(lr! >= before && lr! <= after)
+        #expect(lr >= before && lr <= after)
     }
 
     // MARK: - isLoading

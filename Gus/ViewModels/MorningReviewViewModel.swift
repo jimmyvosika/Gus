@@ -6,8 +6,8 @@ import os
 @MainActor
 final class MorningReviewViewModel {
     // MARK: - Dependencies
-    let modelContext: ModelContext
-    var outcomeTracker: OutcomeTracker?
+    private let modelContext: ModelContext
+    private var outcomeTracker: OutcomeTracker?
 
     // MARK: - 6-Section Data
     /// Tasks that need attention: awaiting human input, isWaitingOn, or stale (in_progress with no activity for >48h)
@@ -20,13 +20,17 @@ final class MorningReviewViewModel {
     var unblockedToday: [ProjectTask] = []
     /// Aggregated cost/step summary since lastReviewedAt
     var costSummary: CostSummary = CostSummary()
-    /// Tasks scheduled for today or next 2 days — always empty (no scheduledFor field on ProjectTask)
+    /// Fresh/not-started tasks with an estimatedMinutes > 0, sorted urgent-first, capped at 10
     var upcomingTasks: [ProjectTask] = []
 
     // MARK: - State
-    var lastReviewedAt: Date? {
-        get { UserDefaults.standard.object(forKey: "morningReview.lastReviewedAt") as? Date }
-        set { UserDefaults.standard.set(newValue, forKey: "morningReview.lastReviewedAt") }
+    var lastReviewedAt: Date {
+        get {
+            let interval = UserDefaults.standard.double(forKey: "morningReview.lastReviewedAt")
+            guard interval > 0 else { return Date().addingTimeInterval(-43200) } // 12h default
+            return Date(timeIntervalSince1970: interval)
+        }
+        set { UserDefaults.standard.set(newValue.timeIntervalSince1970, forKey: "morningReview.lastReviewedAt") }
     }
     var isLoading: Bool = false
 
@@ -43,14 +47,14 @@ final class MorningReviewViewModel {
         defer { isLoading = false }
 
         let now = Date()
-        let since = lastReviewedAt ?? now.addingTimeInterval(-86400) // default: since yesterday
+        let since = lastReviewedAt
 
         needsAttention = fetchNeedsAttention(now: now)
         completedOvernight = fetchCompletedOvernight(since: since, now: now)
         inProgress = fetchInProgress()
         unblockedToday = fetchUnblockedToday(since: since)
         costSummary = computeCostSummary()
-        upcomingTasks = fetchUpcoming()
+        upcomingTasks = fetchUpcoming(now: now)
     }
 
     // MARK: - User Actions
@@ -63,9 +67,10 @@ final class MorningReviewViewModel {
     /// Record a "Looks Good" explicit acceptance for a task.
     func recordLooksGood(task: ProjectTask) {
         guard let tracker = outcomeTracker else { return }
+        guard !task.lastPipelineModelID.isEmpty else { return }
         let taskID = task.id
         let modelID = task.lastPipelineModelID
-        let roleSlug = task.staffingPlan?.assignments.last?.roleSlug ?? ""
+        let roleSlug = task.staffingPlan?.assignments.first(where: { $0.phase != "recruitment" })?.roleSlug ?? ""
         Task {
             await tracker.recordOutcome(
                 taskID: taskID,
@@ -126,7 +131,7 @@ final class MorningReviewViewModel {
     }
 
     private func computeCostSummary() -> CostSummary {
-        let since = lastReviewedAt ?? Date().addingTimeInterval(-86400)
+        let since = lastReviewedAt
         let events = (try? modelContext.fetch(FetchDescriptor<AuditEvent>())) ?? []
         let recent = events.filter { $0.timestamp > since }
         let stepCount = recent.filter { $0.kindRaw == "stepCompleted" }.count
@@ -138,9 +143,18 @@ final class MorningReviewViewModel {
         )
     }
 
-    /// ProjectTask has no scheduledFor field — always returns empty.
-    private func fetchUpcoming() -> [ProjectTask] {
-        return []
+    /// Tasks with an estimatedMinutes > 0 that haven't started yet (fresh or not started).
+    private func fetchUpcoming(now: Date) -> [ProjectTask] {
+        let allTasks = (try? modelContext.fetch(FetchDescriptor<ProjectTask>())) ?? []
+        return Array(
+            allTasks.filter { task in
+                task.estimatedMinutes > 0
+                && (task.progressRaw == "fresh" || task.progressRaw == "not_started")
+                && !task.isCompleted
+            }
+            .sorted { $0.isUrgent && !$1.isUrgent }
+            .prefix(10)
+        )
     }
 }
 
