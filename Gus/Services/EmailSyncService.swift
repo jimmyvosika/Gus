@@ -142,6 +142,18 @@ final class EmailSyncService: @unchecked Sendable {
                 try? modelContext.save()
             }
 
+            // Resolve placeholder email/display-name set during OAuth — uses the live (possibly refreshed) token
+            if account.emailAddress == "Fetching..." || account.emailAddress.isEmpty {
+                do {
+                    let profile = try await provider.getUserProfile(accessToken: token)
+                    account.emailAddress = profile.emailAddress
+                    account.displayName = profile.displayName
+                    try? modelContext.save()
+                } catch {
+                    logger.error("Failed to resolve account email: \(error.localizedDescription)")
+                }
+            }
+
             // Initialize GUS folders on first sync (before syncFolders so they're picked up)
             if let folderSvc = folderService, account.initialSyncCompletedAt == nil, provider.supportsDeltaSync {
                 await folderSvc.ensureGusFoldersExist(
