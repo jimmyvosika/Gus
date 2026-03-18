@@ -142,7 +142,7 @@ actor RoleCalibrationEngine {
             logger.warning("No Claude API key set — calibration will skip judge scoring. Add a key in Settings → Secrets.")
         }
 
-        for model in models {
+        modelLoop: for model in models {
             let judges = await judgePanel.selectJudges(excludingModelID: model)
 
             // Iterate prompt → role so activity log shows variety (different roles each row)
@@ -153,6 +153,10 @@ actor RoleCalibrationEngine {
                     guard targets.isEmpty || targets.contains(role.slug) else { continue }
 
                     for runNumber in 1...max(1, runsPerPair) {
+                        // Cooperative cancellation — check both flag and Swift Task cancellation
+                        guard isRunning else { break modelLoop }
+                        try Task.checkCancellation()   // throws CancellationError if task.cancel() called
+
                         pairIndex += 1
 
                         // Skip already-completed pairs when resuming
