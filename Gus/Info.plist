@@ -33,6 +33,19 @@
 	<string>1</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>15.0</string>
+	<key>UTExportedTypeDeclarations</key>
+	<array>
+		<dict>
+			<key>UTTypeIdentifier</key>
+			<string>com.gus.email.message</string>
+			<key>UTTypeDescription</key>
+			<string>GUS Email Message</string>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.data</string>
+			</array>
+		</dict>
+	</array>
 	<key>LSUIElement</key>
 	<false/>
 	<key>NSCalendarsFullAccessUsageDescription</key>

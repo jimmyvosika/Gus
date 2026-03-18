@@ -456,6 +456,11 @@ struct CalibrationSettingsPane: View {
 
                 if isRunning {
                     ProgressView("Calibrating…", value: activeRunProgress, total: 1.0)
+                    if let run = recentRuns.first(where: { $0.status == "running" || $0.status == "paused" }) {
+                        Text("\(run.completedPairs) / \(run.totalPairs) pairs")
+                            .font(.caption2)
+                            .foregroundStyle(.tertiary)
+                    }
                 }
 
                 HStack {
@@ -520,31 +525,7 @@ struct CalibrationSettingsPane: View {
                 }
             }
         }
-        .onAppear {
-            loadModelSelection()
-            // Auto-resume any interrupted run so the user doesn't see a stuck spinner
-            guard calibrationTask == nil, !isRunning else { return }
-            guard let stuck = recentRuns.first(where: { $0.status == "running" || $0.status == "paused" }) else { return }
-            guard let resumeMode = CalibrationMode(rawValue: stuck.mode) else { return }
-            calibrationTask = Task {
-                isRunning = true
-                do {
-                    try await roleCalibrationEngine?.runCalibrationThrowing(
-                        mode: resumeMode,
-                        selectedModels: selectedModelIDs.isEmpty ? nil : selectedModelIDs
-                    )
-                } catch is CancellationError {
-                } catch CalibrationError.noClaudeAPIKey {
-                    lastJudgeError = "No Claude API key set. Add 'claude-api-key' in Settings → Secrets."
-                } catch CalibrationError.judgeFailed(let msg) {
-                    lastJudgeError = "Claude API error: \(msg)"
-                } catch {
-                    lastJudgeError = error.localizedDescription
-                }
-                isRunning = false
-                calibrationTask = nil
-            }
-        }
+        .onAppear { loadModelSelection() }
     }
 
     private var modeDescription: String {

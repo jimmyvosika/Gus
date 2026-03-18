@@ -226,6 +226,25 @@ struct GusApp: App {
         GUSEmailFilter.seedDefaults(in: container.mainContext)
         GUSEmailFilter.seedDefaults(in: folderContext)
 
+        // One-time cleanup: delete orphaned email records whose accountID no longer maps
+        // to any known EmailAccount (left behind before cascade-delete was implemented).
+        let ctx = container.mainContext
+        let knownAccountIDs = Set(
+            ((try? ctx.fetch(FetchDescriptor<EmailAccount>())) ?? []).map(\.id)
+        )
+        let orphanMsgs = ((try? ctx.fetch(FetchDescriptor<EmailMessage>())) ?? [])
+            .filter { !knownAccountIDs.contains($0.accountID) }
+        let orphanFolders = ((try? ctx.fetch(FetchDescriptor<EmailFolder>())) ?? [])
+            .filter { !knownAccountIDs.contains($0.accountID) }
+        let orphanDrafts = ((try? ctx.fetch(FetchDescriptor<EmailDraft>())) ?? [])
+            .filter { !knownAccountIDs.contains($0.accountID) }
+        if !orphanMsgs.isEmpty || !orphanFolders.isEmpty || !orphanDrafts.isEmpty {
+            orphanMsgs.forEach { ctx.delete($0) }
+            orphanFolders.forEach { ctx.delete($0) }
+            orphanDrafts.forEach { ctx.delete($0) }
+            try? ctx.save()
+        }
+
         // Per-model personality calibration — empirically tests which model is best for each personality
         let calibration = PersonalityCalibrationEngine(personalityRegistry: registry, modelRouter: councilRouter)
         council.calibrationEngine = calibration

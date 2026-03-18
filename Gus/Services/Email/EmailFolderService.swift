@@ -76,6 +76,7 @@ final class EmailFolderService: @unchecked Sendable {
             }
         }
         try? modelContext.save()
+        NotificationCenter.default.post(name: .emailFoldersSynced, object: nil)
     }
 
     /// Get all folders for an account, sorted by display name
@@ -147,4 +148,8 @@ final class EmailFolderService: @unchecked Sendable {
             logger.error("Failed to list folders for GUS folder initialization: \(error.localizedDescription)")
         }
     }
+}
+
+extension Notification.Name {
+    static let emailFoldersSynced = Notification.Name("gus.emailFoldersSynced")
 }

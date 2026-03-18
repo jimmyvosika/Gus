@@ -4,7 +4,7 @@ import SwiftData
 struct EmailSidebarView: View {
     @Bindable var viewModel: EmailInboxViewModel
     @Query(sort: \GUSEmailFilter.sortOrder) private var gusFilters: [GUSEmailFilter]
-    @Query private var allFolders: [EmailFolder]
+    @State private var allFolders: [EmailFolder] = []
     @Environment(\.modelContext) private var modelContext
 
     @State private var showFilterPicker = false
@@ -26,8 +26,11 @@ struct EmailSidebarView: View {
         }
         .frame(minWidth: 200)
         .onAppear {
+            loadFolders()
             seedGUSFiltersIfNeeded()
-            refreshFoldersIfNeeded()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .emailFoldersSynced)) { _ in
+            loadFolders()
         }
         .sheet(isPresented: $showFilterPicker) {
             GUSFilterPickerSheet(existingFilters: gusFilters)
@@ -206,16 +209,11 @@ struct EmailSidebarView: View {
 
     // MARK: - Helpers
 
-    /// Same cross-context @Query gap as GUSEmailFilter — EmailFolder records are saved by
-    /// EmailFolderService's private ModelContext; container.mainContext may not observe the
-    /// initial write. Touch the newest folder record to post a change notification so @Query
-    /// refreshes. A direct fetch always sees the current store state regardless of context.
-    private func refreshFoldersIfNeeded() {
-        guard allFolders.isEmpty else { return }
-        let stored = (try? modelContext.fetch(FetchDescriptor<EmailFolder>())) ?? []
-        guard let first = stored.first else { return }
-        first.lastSyncAt = first.lastSyncAt   // no-op value change; triggers @Query refresh
-        try? modelContext.save()
+    /// Loads all EmailFolder records from the store into local @State.
+    /// Called on appear and when .emailFoldersSynced notification is received.
+    /// Direct fetch bypasses the cross-context @Query observation gap.
+    private func loadFolders() {
+        allFolders = (try? modelContext.fetch(FetchDescriptor<EmailFolder>())) ?? []
     }
 
     /// Ensures GUS filter chips are visible in the sidebar.
