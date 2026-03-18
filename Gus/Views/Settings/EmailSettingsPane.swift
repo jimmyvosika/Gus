@@ -40,8 +40,7 @@ struct EmailSettingsPane: View {
                                 .fill(account.syncStatus == .error ? Color.red : Color.green)
                                 .frame(width: 8, height: 8)
                             Button(role: .destructive) {
-                                modelContext.delete(account)
-                                try? modelContext.save()
+                                deleteAccount(account)
                             } label: {
                                 Image(systemName: "trash")
                             }
@@ -175,6 +174,26 @@ struct EmailSettingsPane: View {
         } else {
             return KeychainHelper.save(key: key, value: value)
         }
+    }
+
+    /// Deletes an account and all SwiftData records scoped to it (messages, folders, drafts).
+    private func deleteAccount(_ account: EmailAccount) {
+        let accountID = account.id
+        let messagePredicate = #Predicate<EmailMessage> { $0.accountID == accountID }
+        let folderPredicate  = #Predicate<EmailFolder>  { $0.accountID == accountID }
+        let draftPredicate   = #Predicate<EmailDraft>   { $0.accountID == accountID }
+
+        if let messages = try? modelContext.fetch(FetchDescriptor<EmailMessage>(predicate: messagePredicate)) {
+            messages.forEach { modelContext.delete($0) }
+        }
+        if let folders = try? modelContext.fetch(FetchDescriptor<EmailFolder>(predicate: folderPredicate)) {
+            folders.forEach { modelContext.delete($0) }
+        }
+        if let drafts = try? modelContext.fetch(FetchDescriptor<EmailDraft>(predicate: draftPredicate)) {
+            drafts.forEach { modelContext.delete($0) }
+        }
+        modelContext.delete(account)
+        try? modelContext.save()
     }
 
     private func connectAccount(provider: EmailProvider) {
