@@ -14,6 +14,11 @@ final class EmailCommandInterpreter: @unchecked Sendable {
 
     func interpret(command: String, context: EmailCommandContext, modelID: String) async -> [EmailCommandIntent] {
         let system = Self.buildSystemPrompt(context: context)
+        return await interpretWithSystemPrompt(command: command, systemPrompt: system, modelID: modelID)
+    }
+
+    func interpretWithSystemPrompt(command: String, systemPrompt: String, modelID: String) async -> [EmailCommandIntent] {
+        let system = systemPrompt
         do {
             let result = try await ollamaService.generate(
                 model: modelID,
