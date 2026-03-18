@@ -1,0 +1,563 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>GUS Email Command Bar</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: #1a1a1a; font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', sans-serif; color: #e0e0e0; height: 100vh; display: flex; flex-direction: column; overflow: hidden; }
+  .tab-bar { background: #232323; border-bottom: 1px solid #333; display: flex; align-items: center; padding: 0 16px; height: 38px; gap: 4px; flex-shrink: 0; }
+  .tab { padding: 6px 14px; border-radius: 6px; font-size: 12px; color: #888; cursor: pointer; }
+  .tab.active { background: #2e2e2e; color: #e0e0e0; }
+  .main { display: flex; flex: 1; overflow: hidden; }
+  .folder-list { width: 180px; background: #1e1e1e; border-right: 1px solid #333; display: flex; flex-direction: column; flex-shrink: 0; padding: 12px 0; }
+  .folder-section { padding: 0 12px; margin-bottom: 8px; }
+  .folder-section-label { font-size: 10px; color: #555; text-transform: uppercase; letter-spacing: 0.6px; margin-bottom: 6px; padding: 0 4px; }
+  .folder-item { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 6px; font-size: 12px; color: #aaa; cursor: pointer; }
+  .folder-item:hover { background: #2a2a2a; }
+  .folder-item.active { background: #2c3e50; color: #e0e0e0; }
+  .folder-icon { font-size: 13px; width: 16px; text-align: center; }
+  .folder-badge { margin-left: auto; background: #3a3a3a; color: #888; font-size: 10px; padding: 1px 5px; border-radius: 8px; }
+  .folder-item.active .folder-badge { background: #2980b9; color: #fff; }
+  .message-list { width: 280px; background: #222; border-right: 1px solid #333; display: flex; flex-direction: column; flex-shrink: 0; overflow: hidden; }
+  .message-list-header { padding: 12px 14px 8px; border-bottom: 1px solid #2a2a2a; flex-shrink: 0; }
+  .message-list-header h3 { font-size: 13px; font-weight: 600; color: #e0e0e0; }
+  .message-list-header span { font-size: 11px; color: #666; }
+  .message-items { overflow-y: auto; flex: 1; }
+  .message-item { padding: 10px 14px; border-bottom: 1px solid #2a2a2a; cursor: pointer; }
+  .message-item:hover { background: #262626; }
+  .message-item.selected { background: #1e3a4f; border-left: 3px solid #2980b9; padding-left: 11px; }
+  .message-item.unread .msg-sender { font-weight: 600; color: #fff; }
+  .msg-sender { font-size: 12px; color: #ccc; margin-bottom: 2px; }
+  .msg-subject { font-size: 11px; color: #888; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .msg-preview { font-size: 10px; color: #555; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 1px; }
+  .msg-meta { display: flex; justify-content: space-between; align-items: center; margin-bottom: 3px; }
+  .msg-date { font-size: 10px; color: #555; }
+  .right-panel { flex: 1; display: flex; flex-direction: column; overflow: hidden; position: relative; }
+  .message-preview { flex: 1; overflow-y: auto; padding: 20px 24px; }
+  .email-subject { font-size: 16px; font-weight: 600; color: #e8e8e8; margin-bottom: 8px; }
+  .email-from { font-size: 12px; color: #888; margin-bottom: 4px; }
+  .email-from span { color: #aaa; }
+  .email-date-line { font-size: 11px; color: #555; margin-bottom: 20px; }
+  .email-body { font-size: 13px; color: #bbb; line-height: 1.6; }
+  .email-body p { margin-bottom: 12px; }
+  .command-area { flex-shrink: 0; border-top: 1px solid #333; background: #1e1e1e; }
+  .command-response { padding: 12px 16px; border-bottom: 1px solid #2a2a2a; }
+  .response-row { display: flex; align-items: flex-start; gap: 10px; }
+  .gus-avatar { width: 22px; height: 22px; border-radius: 50%; background: linear-gradient(135deg, #2980b9, #8e44ad); display: flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 700; color: #fff; flex-shrink: 0; margin-top: 1px; }
+  .response-text { font-size: 12.5px; color: #ccc; line-height: 1.5; flex: 1; }
+  .log-link { font-size: 11px; color: #2980b9; cursor: pointer; margin-top: 6px; display: inline-block; }
+  .action-preview { background: #252525; border: 1px solid #333; border-radius: 8px; padding: 10px 12px; margin-top: 8px; }
+  .action-preview-row { display: flex; align-items: center; gap: 8px; font-size: 11.5px; color: #aaa; margin-bottom: 4px; }
+  .action-preview-row:last-child { margin-bottom: 0; }
+  .action-icon { font-size: 13px; width: 18px; text-align: center; }
+  .action-count { font-weight: 600; color: #e0e0e0; }
+  .command-input-row { display: flex; align-items: center; gap: 10px; padding: 10px 14px; }
+  .context-chip { background: #2a2a2a; border: 1px solid #383838; border-radius: 12px; padding: 3px 10px; font-size: 11px; color: #888; white-space: nowrap; flex-shrink: 0; }
+  .command-input { flex: 1; background: #2a2a2a; border: 1px solid #383838; border-radius: 8px; padding: 8px 12px; font-size: 12.5px; color: #e0e0e0; outline: none; font-family: inherit; }
+  .command-input:focus { border-color: #2980b9; }
+  .command-input::placeholder { color: #555; }
+  .send-btn { background: #2980b9; border: none; border-radius: 6px; padding: 7px 14px; color: #fff; font-size: 12px; font-weight: 500; cursor: pointer; flex-shrink: 0; }
+  .send-btn:hover { background: #3498db; }
+  .toast { position: absolute; bottom: 72px; right: 16px; background: #2a2a2a; border: 1px solid #3a3a3a; border-radius: 10px; padding: 10px 14px; display: flex; align-items: center; gap: 12px; box-shadow: 0 4px 20px rgba(0,0,0,0.5); min-width: 300px; animation: slideUp 0.3s ease; }
+  @keyframes slideUp { from { transform: translateY(10px); opacity: 0; } to { transform: translateY(0); opacity: 1; } }
+  .toast-text { font-size: 12px; color: #ccc; flex: 1; line-height: 1.4; }
+  .toast-undo { background: none; border: 1px solid #444; border-radius: 5px; padding: 4px 10px; color: #aaa; font-size: 11px; cursor: pointer; white-space: nowrap; }
+  .toast-undo:hover { border-color: #666; color: #e0e0e0; }
+  .toast-progress { position: absolute; bottom: 0; left: 0; height: 2px; background: #2980b9; border-radius: 0 0 10px 10px; animation: shrink 8s linear forwards; }
+  @keyframes shrink { from { width: 100%; } to { width: 0%; } }
+  .log-panel { position: absolute; top: 0; right: 0; bottom: 0; width: 320px; background: #1e1e1e; border-left: 1px solid #333; display: flex; flex-direction: column; transform: translateX(100%); transition: transform 0.25s ease; z-index: 10; }
+  .log-panel.open { transform: translateX(0); }
+  .log-header { padding: 14px 16px; border-bottom: 1px solid #2a2a2a; display: flex; align-items: center; justify-content: space-between; flex-shrink: 0; }
+  .log-header h4 { font-size: 13px; font-weight: 600; color: #e0e0e0; }
+  .log-close { background: none; border: none; color: #666; font-size: 16px; cursor: pointer; padding: 2px 6px; border-radius: 4px; }
+  .log-close:hover { color: #aaa; background: #2a2a2a; }
+  .log-filter-row { padding: 8px 12px; border-bottom: 1px solid #2a2a2a; display: flex; gap: 6px; flex-shrink: 0; }
+  .log-filter-chip { background: #2a2a2a; border: 1px solid #333; border-radius: 12px; padding: 3px 10px; font-size: 11px; color: #888; cursor: pointer; }
+  .log-filter-chip.active { background: #1a3a52; border-color: #2980b9; color: #5dade2; }
+  .log-items { overflow-y: auto; flex: 1; padding: 8px 0; }
+  .log-item { padding: 10px 14px; border-bottom: 1px solid #252525; }
+  .log-item.highlighted { background: #1a3a52; border-left: 3px solid #2980b9; padding-left: 11px; }
+  .log-item-header { display: flex; align-items: center; gap: 6px; margin-bottom: 4px; }
+  .log-action-badge { font-size: 10px; background: #2a2a2a; color: #888; padding: 1px 7px; border-radius: 8px; }
+  .log-action-badge.move { background: #1a2e3d; color: #5dade2; }
+  .log-action-badge.delete { background: #3d1a1a; color: #e74c3c; }
+  .log-action-badge.rule { background: #1a3d2e; color: #2ecc71; }
+  .log-action-badge.unsub { background: #3d2e1a; color: #f39c12; }
+  .log-time { font-size: 10px; color: #555; margin-left: auto; }
+  .log-summary { font-size: 11.5px; color: #aaa; line-height: 1.4; margin-bottom: 3px; }
+  .log-trigger { font-size: 10.5px; color: #555; font-style: italic; }
+  .log-model-label { font-size: 10px; color: #444; margin-top: 3px; }
+  .scenario-bar { background: #161616; border-bottom: 1px solid #2a2a2a; padding: 8px 16px; display: flex; gap: 8px; align-items: center; flex-shrink: 0; }
+  .scenario-label { font-size: 11px; color: #555; margin-right: 4px; }
+  .scenario-btn { background: #252525; border: 1px solid #333; border-radius: 6px; padding: 4px 12px; font-size: 11px; color: #888; cursor: pointer; }
+  .scenario-btn.active { background: #1a3a52; border-color: #2980b9; color: #5dade2; }
+  .clarify-bubble { background: #252525; border: 1px solid #333; border-radius: 8px; padding: 10px 12px; margin-top: 8px; }
+  .clarify-label { font-size: 10px; color: #555; text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 6px; }
+  .clarify-question { font-size: 12.5px; color: #ccc; line-height: 1.5; margin-bottom: 10px; }
+  .clarify-options { display: flex; gap: 6px; flex-wrap: wrap; }
+  .clarify-option { background: #2a2a2a; border: 1px solid #3a3a3a; border-radius: 6px; padding: 5px 12px; font-size: 11.5px; color: #aaa; cursor: pointer; }
+  .clarify-option:hover { border-color: #2980b9; color: #5dade2; background: #1a3a52; }
+  .hidden { display: none !important; }
+</style>
+</head>
+<body>
+
+<div class="scenario-bar">
+  <span class="scenario-label">Scenario:</span>
+  <button class="scenario-btn active" id="btn-bulk" onclick="showScenario('bulk')">Bulk triage</button>
+  <button class="scenario-btn" id="btn-clarify" onclick="showScenario('clarify')">Clarifying question</button>
+  <button class="scenario-btn" id="btn-history" onclick="showScenario('history')">History query</button>
+  <button class="scenario-btn" id="btn-search" onclick="showScenario('search')">Natural language search</button>
+</div>
+
+<div class="tab-bar">
+  <div class="tab">Tasks</div>
+  <div class="tab">Agents</div>
+  <div class="tab active">Email</div>
+  <div class="tab">Calendar</div>
+  <div class="tab">Settings</div>
+</div>
+
+<div class="main">
+  <div class="folder-list">
+    <div class="folder-section">
+      <div class="folder-section-label">Gmail</div>
+      <div class="folder-item active" id="folder-inbox">
+        <span class="folder-icon">📥</span> Inbox
+        <span class="folder-badge">14</span>
+      </div>
+      <div class="folder-item"><span class="folder-icon">⭐</span> Starred</div>
+      <div class="folder-item"><span class="folder-icon">📤</span> Sent</div>
+      <div class="folder-item"><span class="folder-icon">🗂</span> Archive</div>
+    </div>
+    <div class="folder-section">
+      <div class="folder-section-label">Labels</div>
+      <div class="folder-item" id="folder-newsletters">
+        <span class="folder-icon">📰</span> Newsletters
+        <span class="folder-badge">22</span>
+      </div>
+      <div class="folder-item"><span class="folder-icon">🛒</span> Offers <span class="folder-badge">8</span></div>
+      <div class="folder-item"><span class="folder-icon">🔧</span> Receipts</div>
+    </div>
+  </div>
+
+  <div class="message-list">
+    <div class="message-list-header">
+      <h3 id="listTitle">Inbox</h3>
+      <span id="listSubtitle">14 messages · 5 unread</span>
+    </div>
+    <div class="message-items" id="messageItems"></div>
+  </div>
+
+  <div class="right-panel" id="rightPanel">
+    <div class="message-preview">
+      <div class="email-subject" id="emailSubject">Company docs for review</div>
+      <div class="email-from">From: <span id="emailFrom">Emily Chen &lt;emily@company.com&gt;</span></div>
+      <div class="email-date-line" id="emailDateLine">Today at 9:14 AM</div>
+      <div class="email-body" id="emailBodyContainer"></div>
+    </div>
+
+    <div class="command-area">
+      <div class="command-response" id="commandResponse"></div>
+      <div class="command-input-row">
+        <div class="context-chip" id="contextChip">📥 Inbox · Emily selected</div>
+        <input class="command-input" id="commandInput" placeholder="Triage, search, or ask anything about your email…" />
+        <button class="send-btn" id="sendBtn">↑</button>
+      </div>
+    </div>
+
+    <div class="toast hidden" id="toast">
+      <div class="toast-text" id="toastText"></div>
+      <button class="toast-undo">Undo</button>
+      <div class="toast-progress"></div>
+    </div>
+
+    <div class="log-panel" id="logPanel">
+      <div class="log-header">
+        <h4>Activity Log</h4>
+        <button class="log-close" id="logClose">✕</button>
+      </div>
+      <div class="log-filter-row">
+        <div class="log-filter-chip active">All</div>
+        <div class="log-filter-chip">Moves</div>
+        <div class="log-filter-chip">Rules</div>
+        <div class="log-filter-chip">Deleted</div>
+      </div>
+      <div class="log-items" id="logItems"></div>
+    </div>
+  </div>
+</div>
+
+<script>
+var scenarios = {
+  bulk: {
+    folder: 'inbox',
+    listTitle: 'Inbox',
+    listSubtitle: '14 messages · 5 unread',
+    contextChip: '📥 Inbox · Emily selected',
+    inputValue: "clean this up, Emily's email stays",
+    emailSubject: 'Company docs for review',
+    emailFrom: 'Emily Chen <emily@company.com>',
+    emailDate: 'Today at 9:14 AM',
+    emailParas: ['Hi Jimmy,', 'Attached are the updated Q1 company documents we discussed. Please review before our meeting Thursday and let me know if you have questions.', 'Thanks, Emily'],
+    messages: [
+      { sender: 'Emily Chen', subject: 'Company docs for review', preview: 'Hi, attached are the updated Q1 documents...', date: '9:14 AM', unread: true, selected: true },
+      { sender: 'GitHub', subject: '[GUS] PR #142 approved', preview: 'Your pull request was approved and merged...', date: '8:42 AM', unread: true, selected: false },
+      { sender: 'Notion', subject: 'Your weekly digest is ready', preview: "Here's what happened in your workspace...", date: 'Yesterday', unread: false, selected: false },
+      { sender: 'Amazon', subject: 'Your sign-in code is 847291', preview: 'Use this code to sign in to your Amazon account...', date: 'Yesterday', unread: true, selected: false },
+      { sender: 'Linear', subject: '3 issues assigned to you', preview: 'GUS-291, GUS-288, GUS-271 are awaiting...', date: 'Mon', unread: false, selected: false }
+    ],
+    toastText: 'Done. Moved 3 notifications to Archive · rule created for Amazon.',
+    responseHTML: buildBulkResponse()
+  },
+  clarify: {
+    folder: 'newsletters',
+    listTitle: 'Newsletters',
+    listSubtitle: '22 messages',
+    contextChip: '📰 Newsletters · TechCrunch selected',
+    inputValue: 'unsubscribe from all except this one, keep TechCrunch',
+    emailSubject: 'The Download: AI regulation update',
+    emailFrom: 'MIT Technology Review <newsletter@technologyreview.com>',
+    emailDate: 'Today at 7:30 AM',
+    emailParas: ['MIT Technology Review', "This week in AI: The EU AI Act takes effect for high-risk systems. Here's what you need to know about compliance timelines and what counts as high-risk."],
+    messages: [
+      { sender: 'TechCrunch', subject: 'Morning Crunch: OpenAI raises $40B', preview: "The round values the company at $300B...", date: '8:01 AM', unread: false, selected: true },
+      { sender: 'MIT Tech Review', subject: 'The Download: AI regulation', preview: 'The EU AI Act takes effect for high-risk...', date: 'Yesterday', unread: false, selected: false },
+      { sender: 'Stratechery', subject: 'The Platform Theory of AI', preview: 'Ben Thompson on why platform dynamics...', date: 'Mon', unread: false, selected: false },
+      { sender: 'The Hustle', subject: '5 things you missed this week', preview: 'Amazon, Tesla, and more...', date: 'Sun', unread: false, selected: false }
+    ],
+    toastText: 'Done. Unsubscribed from 3 senders · kept TechCrunch · rule created.',
+    responseHTML: buildClarifyResponse()
+  },
+  history: {
+    folder: 'inbox',
+    listTitle: 'Inbox',
+    listSubtitle: '14 messages · 5 unread',
+    contextChip: '📥 Inbox · no selection',
+    inputValue: "why am I not getting Amazon sign-in codes?",
+    emailSubject: 'Company docs for review',
+    emailFrom: 'Emily Chen <emily@company.com>',
+    emailDate: 'Today at 9:14 AM',
+    emailParas: ['Hi Jimmy,', 'Attached are the updated Q1 company documents we discussed.'],
+    messages: [
+      { sender: 'Emily Chen', subject: 'Company docs for review', preview: 'Hi, attached are the updated Q1 documents...', date: '9:14 AM', unread: true, selected: false },
+      { sender: 'GitHub', subject: '[GUS] PR #142 approved', preview: 'Your pull request was approved and merged...', date: '8:42 AM', unread: true, selected: false },
+      { sender: 'Notion', subject: 'Your weekly digest is ready', preview: "Here's what happened in your workspace...", date: 'Yesterday', unread: false, selected: false },
+      { sender: 'Linear', subject: '3 issues assigned to you', preview: 'GUS-291, GUS-288, GUS-271 are awaiting...', date: 'Mon', unread: false, selected: false }
+    ],
+    toastText: '',
+    responseHTML: buildHistoryResponse()
+  },
+  search: {
+    folder: 'inbox',
+    listTitle: 'Inbox',
+    listSubtitle: '14 messages · 5 unread',
+    contextChip: '📥 Inbox · no selection',
+    inputValue: 'find the email from Emily with the company documents',
+    emailSubject: 'Company docs for review',
+    emailFrom: 'Emily Chen <emily@company.com>',
+    emailDate: 'Today at 9:14 AM',
+    emailParas: ['Hi Jimmy,', 'Attached are the updated Q1 company documents we discussed.'],
+    messages: [
+      { sender: 'Emily Chen', subject: 'Company docs for review', preview: 'Hi, attached are the updated Q1 documents...', date: '9:14 AM', unread: true, selected: true },
+      { sender: 'GitHub', subject: '[GUS] PR #142 approved', preview: 'Your pull request was approved and merged...', date: '8:42 AM', unread: true, selected: false },
+      { sender: 'Notion', subject: 'Your weekly digest is ready', preview: "Here's what happened in your workspace...", date: 'Yesterday', unread: false, selected: false }
+    ],
+    toastText: '',
+    responseHTML: buildSearchResponse()
+  }
+};
+
+function buildBulkResponse() {
+  var d = document.createElement('div');
+  d.className = 'response-row';
+
+  var avatar = document.createElement('div');
+  avatar.className = 'gus-avatar';
+  avatar.textContent = 'G';
+
+  var text = document.createElement('div');
+  text.className = 'response-text';
+
+  var intro = document.createElement('span');
+  intro.textContent = "Emily's email looks important — I'll leave it alone. For the rest, I can move the 3 automated notifications to Archive and pin Amazon sign-in codes to always land in inbox.";
+  text.appendChild(intro);
+
+  var preview = document.createElement('div');
+  preview.className = 'action-preview';
+
+  var rows = [
+    { icon: '📁', text: 'Move 3 notifications → Archive' },
+    { icon: '📌', text: 'Always keep Amazon sign-in in Inbox' },
+    { icon: '✋', text: "Leave Emily's email untouched" }
+  ];
+  rows.forEach(function(r) {
+    var row = document.createElement('div');
+    row.className = 'action-preview-row';
+    var ic = document.createElement('span');
+    ic.className = 'action-icon';
+    ic.textContent = r.icon;
+    var tx = document.createElement('span');
+    tx.textContent = r.text;
+    row.appendChild(ic);
+    row.appendChild(tx);
+    preview.appendChild(row);
+  });
+  text.appendChild(preview);
+  d.appendChild(avatar);
+  d.appendChild(text);
+  return d;
+}
+
+function buildClarifyResponse() {
+  var d = document.createElement('div');
+  d.className = 'response-row';
+
+  var avatar = document.createElement('div');
+  avatar.className = 'gus-avatar';
+  avatar.textContent = 'G';
+
+  var text = document.createElement('div');
+  text.className = 'response-text';
+
+  var intro = document.createElement('span');
+  intro.textContent = "Got it — keeping TechCrunch, unsubscribing from the rest. Quick question before I set the rule:";
+  text.appendChild(intro);
+
+  var bubble = document.createElement('div');
+  bubble.className = 'clarify-bubble';
+
+  var label = document.createElement('div');
+  label.className = 'clarify-label';
+  label.textContent = 'Question';
+  bubble.appendChild(label);
+
+  var q = document.createElement('div');
+  q.className = 'clarify-question';
+  q.textContent = 'Should TechCrunch always land in your Inbox so you see it right away, or should I summarize it and surface it only when I think you\'d find it interesting?';
+  bubble.appendChild(q);
+
+  var opts = document.createElement('div');
+  opts.className = 'clarify-options';
+  ['Always inbox', 'Summarize + surface if relevant', 'Move to Newsletters folder'].forEach(function(o) {
+    var btn = document.createElement('div');
+    btn.className = 'clarify-option';
+    btn.textContent = o;
+    opts.appendChild(btn);
+  });
+  bubble.appendChild(opts);
+  text.appendChild(bubble);
+  d.appendChild(avatar);
+  d.appendChild(text);
+  return d;
+}
+
+function buildHistoryResponse() {
+  var d = document.createElement('div');
+  d.className = 'response-row';
+
+  var avatar = document.createElement('div');
+  avatar.className = 'gus-avatar';
+  avatar.textContent = 'G';
+
+  var text = document.createElement('div');
+  text.className = 'response-text';
+
+  var p1 = document.createElement('p');
+  p1.textContent = 'On March 14th I moved your Amazon sign-in emails to Junk. It was triggered by a rule you created March 12th that matches all mail from amazon.com with "sign in" in the subject — it was too broad.';
+  text.appendChild(p1);
+
+  var link = document.createElement('span');
+  link.className = 'log-link';
+  link.textContent = 'See 4 affected emails in log →';
+  link.onclick = function() { document.getElementById('logPanel').classList.add('open'); };
+  text.appendChild(link);
+
+  var preview = document.createElement('div');
+  preview.className = 'action-preview';
+  preview.style.marginTop = '8px';
+  var row = document.createElement('div');
+  row.className = 'action-preview-row';
+  var ic = document.createElement('span');
+  ic.className = 'action-icon';
+  ic.textContent = '🔧';
+  var tx = document.createElement('span');
+  tx.textContent = 'Want me to fix the rule to exclude sign-in codes?';
+  row.appendChild(ic);
+  row.appendChild(tx);
+  preview.appendChild(row);
+  text.appendChild(preview);
+
+  d.appendChild(avatar);
+  d.appendChild(text);
+  return d;
+}
+
+function buildSearchResponse() {
+  var d = document.createElement('div');
+  d.className = 'response-row';
+
+  var avatar = document.createElement('div');
+  avatar.className = 'gus-avatar';
+  avatar.textContent = 'G';
+
+  var text = document.createElement('div');
+  text.className = 'response-text';
+  text.textContent = 'Found 1 match — Emily Chen sent "Company docs for review" this morning with 2 attachments. Selected above.';
+
+  d.appendChild(avatar);
+  d.appendChild(text);
+  return d;
+}
+
+function buildLogItems() {
+  var items = [
+    { hl: true, badge: 'move', badgeText: 'moved', time: 'Mar 14 · 2:31 PM', summary: 'Moved 4 Amazon sign-in emails → Junk', trigger: '"delete all these annoying sign-in emails"', model: 'llama3.1:8b · execution role' },
+    { hl: true, badge: 'rule', badgeText: 'rule', time: 'Mar 12 · 10:04 AM', summary: 'Created rule: amazon.com + "sign in" in subject → Junk', trigger: '"move sign-in stuff out of my inbox"', model: 'llama3.1:8b · execution role' },
+    { hl: false, badge: 'move', badgeText: 'moved', time: 'Mar 11 · 9:15 AM', summary: 'Moved 22 newsletters → Newsletters folder', trigger: '"clean up my inbox, keep TechCrunch"', model: 'llama3.1:8b · execution role' },
+    { hl: false, badge: 'unsub', badgeText: 'unsubscribed', time: 'Mar 11 · 9:15 AM', summary: 'Unsubscribed from 5 senders', trigger: '"clean up my inbox, keep TechCrunch"', model: 'llama3.1:8b · execution role' },
+    { hl: false, badge: 'delete', badgeText: 'deleted', time: 'Mar 10 · 4:48 PM', summary: 'Permanently deleted 7 emails older than 90 days', trigger: '"permanently delete anything older than 3 months in offers"', model: 'llama3.1:8b · execution role' }
+  ];
+
+  var container = document.getElementById('logItems');
+  container.textContent = '';
+  items.forEach(function(item) {
+    var el = document.createElement('div');
+    el.className = 'log-item' + (item.hl ? ' highlighted' : '');
+
+    var header = document.createElement('div');
+    header.className = 'log-item-header';
+
+    var badge = document.createElement('span');
+    badge.className = 'log-action-badge ' + item.badge;
+    badge.textContent = item.badgeText;
+
+    var time = document.createElement('span');
+    time.className = 'log-time';
+    time.textContent = item.time;
+
+    header.appendChild(badge);
+    header.appendChild(time);
+
+    var summary = document.createElement('div');
+    summary.className = 'log-summary';
+    summary.textContent = item.summary;
+
+    var trigger = document.createElement('div');
+    trigger.className = 'log-trigger';
+    trigger.textContent = item.trigger;
+
+    var model = document.createElement('div');
+    model.className = 'log-model-label';
+    model.textContent = item.model;
+
+    el.appendChild(header);
+    el.appendChild(summary);
+    el.appendChild(trigger);
+    el.appendChild(model);
+    container.appendChild(el);
+  });
+}
+
+function renderMessages(msgs) {
+  var container = document.getElementById('messageItems');
+  container.textContent = '';
+  msgs.forEach(function(m) {
+    var el = document.createElement('div');
+    el.className = 'message-item' + (m.unread ? ' unread' : '') + (m.selected ? ' selected' : '');
+
+    var meta = document.createElement('div');
+    meta.className = 'msg-meta';
+
+    var sender = document.createElement('span');
+    sender.className = 'msg-sender';
+    sender.textContent = m.sender;
+
+    var date = document.createElement('span');
+    date.className = 'msg-date';
+    date.textContent = m.date;
+
+    meta.appendChild(sender);
+    meta.appendChild(date);
+
+    var subject = document.createElement('div');
+    subject.className = 'msg-subject';
+    subject.textContent = m.subject;
+
+    var preview = document.createElement('div');
+    preview.className = 'msg-preview';
+    preview.textContent = m.preview;
+
+    el.appendChild(meta);
+    el.appendChild(subject);
+    el.appendChild(preview);
+    container.appendChild(el);
+  });
+}
+
+function renderEmailBody(paras) {
+  var container = document.getElementById('emailBodyContainer');
+  container.textContent = '';
+  container.className = 'email-body';
+  paras.forEach(function(p) {
+    var el = document.createElement('p');
+    el.textContent = p;
+    container.appendChild(el);
+  });
+}
+
+function showScenario(name) {
+  ['bulk','clarify','history','search'].forEach(function(s) {
+    document.getElementById('btn-' + s).classList.remove('active');
+  });
+  document.getElementById('btn-' + name).classList.add('active');
+
+  var s = scenarios[name];
+
+  document.getElementById('folder-inbox').classList.toggle('active', s.folder === 'inbox');
+  document.getElementById('folder-newsletters').classList.toggle('active', s.folder === 'newsletters');
+
+  document.getElementById('listTitle').textContent = s.listTitle;
+  document.getElementById('listSubtitle').textContent = s.listSubtitle;
+  document.getElementById('contextChip').textContent = s.contextChip;
+  document.getElementById('commandInput').value = s.inputValue;
+  document.getElementById('emailSubject').textContent = s.emailSubject;
+  document.getElementById('emailFrom').textContent = s.emailFrom;
+  document.getElementById('emailDateLine').textContent = s.emailDate;
+
+  renderMessages(s.messages);
+  renderEmailBody(s.emailParas);
+
+  var resp = document.getElementById('commandResponse');
+  resp.textContent = '';
+  resp.appendChild(s.responseHTML.cloneNode(true));
+
+  document.getElementById('toast').classList.add('hidden');
+  document.getElementById('logPanel').classList.remove('open');
+}
+
+document.getElementById('sendBtn').addEventListener('click', function() {
+  var name = document.querySelector('.scenario-btn.active').id.replace('btn-', '');
+  var s = scenarios[name];
+  if (!s.toastText) return;
+  var toast = document.getElementById('toast');
+  document.getElementById('toastText').textContent = s.toastText;
+  toast.classList.remove('hidden');
+  var prog = toast.querySelector('.toast-progress');
+  prog.style.animation = 'none';
+  void prog.offsetWidth;
+  prog.style.animation = 'shrink 8s linear forwards';
+  setTimeout(function() { toast.classList.add('hidden'); }, 9000);
+});
+
+document.getElementById('logClose').addEventListener('click', function() {
+  document.getElementById('logPanel').classList.remove('open');
+});
+
+buildLogItems();
+showScenario('bulk');
+</script>
+</body>
+</html>
