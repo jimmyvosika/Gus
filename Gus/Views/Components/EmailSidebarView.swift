@@ -1,125 +1,298 @@
 import SwiftUI
+import SwiftData
 
 struct EmailSidebarView: View {
     @Bindable var viewModel: EmailInboxViewModel
+    @Query(sort: \GUSEmailFilter.sortOrder) private var gusFilters: [GUSEmailFilter]
+    @Query private var allFolders: [EmailFolder]
+    @Environment(\.modelContext) private var modelContext
+
+    @State private var showFilterPicker = false
+    @State private var selectedGUSFilterID: UUID? = nil
+    @State private var showLearnSheet = false
+    @State private var pendingLearnMessageID: String? = nil
+    @State private var pendingLearnFilter: GUSEmailFilter? = nil
 
     var body: some View {
-        List(selection: Binding(
-            get: { viewModel.selectedFilter.rawValue },
-            set: { newValue in
-                if let filter = EmailInboxFilter(rawValue: newValue) {
-                    viewModel.selectedFilter = filter
-                    viewModel.refresh()
-                }
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                accountsSection
+                Divider().padding(.vertical, 6)
+                gusFiltersSection
+                Divider().padding(.vertical, 6)
+                exchangeFoldersSection
             }
-        )) {
-            Section("Accounts") {
+            .padding(.vertical, 8)
+        }
+        .frame(minWidth: 200)
+        .sheet(isPresented: $showFilterPicker) {
+            GUSFilterPickerSheet(existingFilters: gusFilters)
+        }
+    }
+
+    // MARK: - Accounts
+
+    private var accountsSection: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            sectionLabel("Accounts")
+            Button {
+                viewModel.selectedAccountID = nil
+                viewModel.selectedFolder = nil
+                viewModel.refresh()
+            } label: {
+                HStack {
+                    Image(systemName: "envelope")
+                        .foregroundStyle(.secondary)
+                    Text("All Accounts")
+                        .font(.system(size: 13))
+                        .fontWeight(viewModel.selectedAccountID == nil ? .semibold : .regular)
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 5)
+            }
+            .buttonStyle(.plain)
+
+            ForEach(viewModel.accounts) { account in
                 Button {
-                    viewModel.selectedAccountID = nil
+                    viewModel.selectedAccountID = account.id
+                    viewModel.selectedFolder = nil
                     viewModel.refresh()
                 } label: {
-                    Text("All Accounts")
-                        .fontWeight(viewModel.selectedAccountID == nil ? .bold : .regular)
-                }
-
-                ForEach(viewModel.accounts) { account in
-                    Button {
-                        viewModel.selectedAccountID = account.id
-                        viewModel.refresh()
-                    } label: {
-                        HStack {
-                            Image(systemName: account.provider == .gmail ? "envelope.fill" : "envelope.badge.fill")
-                                .foregroundStyle(account.provider == .gmail ? .red : .blue)
-                            Text(account.emailAddress)
-                                .lineLimit(1)
-                                .fontWeight(viewModel.selectedAccountID == account.id ? .bold : .regular)
-                        }
-                    }
-                }
-            }
-
-            Section("Smart Folders") {
-                ForEach(smartFolderFilters, id: \.rawValue) { filter in
                     HStack {
-                        Label(filter.rawValue, systemImage: iconFor(filter))
-                            .foregroundStyle(colorFor(filter))
-                        Spacer()
-                        let count = viewModel.unreadCountFor(filter: filter)
-                        if count > 0 {
-                            Text("\(count)")
-                                .font(.caption2)
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 2)
-                                .background(badgeColorFor(filter).opacity(0.2))
-                                .foregroundStyle(badgeColorFor(filter))
-                                .clipShape(Capsule())
-                        }
+                        Image(systemName: account.provider == .gmail ? "envelope.fill" : "envelope.badge.fill")
+                            .foregroundStyle(account.provider == .gmail ? .red : .blue)
+                            .font(.system(size: 12))
+                        Text(account.emailAddress)
+                            .font(.system(size: 12))
+                            .lineLimit(1)
+                            .fontWeight(viewModel.selectedAccountID == account.id ? .semibold : .regular)
                     }
-                    .tag(filter.rawValue)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 4)
                 }
-            }
-
-            Section("Other") {
-                ForEach(otherFilters, id: \.rawValue) { filter in
-                    HStack {
-                        Label(filter.rawValue, systemImage: iconFor(filter))
-                        Spacer()
-                        let count = viewModel.unreadCountFor(filter: filter)
-                        if count > 0 {
-                            Text("\(count)")
-                                .font(.caption2)
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 2)
-                                .background(.blue.opacity(0.2))
-                                .clipShape(Capsule())
-                        }
-                    }
-                    .tag(filter.rawValue)
-                }
+                .buttonStyle(.plain)
             }
         }
-        .listStyle(.sidebar)
     }
 
-    private var smartFolderFilters: [EmailInboxFilter] {
-        [.inbox, .newsletters, .orders, .offers, .junk, .phishing]
-    }
+    // MARK: - GUS Filter Chips
 
-    private var otherFilters: [EmailInboxFilter] {
-        [.all, .unread, .starred]
-    }
-
-    private func iconFor(_ filter: EmailInboxFilter) -> String {
-        switch filter {
-        case .all: "tray"
-        case .inbox: "tray.fill"
-        case .newsletters: "newspaper"
-        case .orders: "shippingbox"
-        case .offers: "tag"
-        case .junk: "xmark.bin"
-        case .phishing: "exclamationmark.shield"
-        case .unread: "envelope.badge"
-        case .starred: "star"
+    private var gusFiltersSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            sectionLabel("Smart Filters")
+            FlowLayout(spacing: 6) {
+                ForEach(gusFilters) { filter in
+                    GUSFilterChip(
+                        filter: filter,
+                        isSelected: viewModel.selectedFolder == nil && selectedGUSFilterID == filter.id,
+                        unreadCount: unreadCount(for: filter)
+                    )
+                    .onTapGesture {
+                        viewModel.selectedFolder = nil
+                        selectedGUSFilterID = filter.id
+                        applyGUSFilterSelection(filter)
+                    }
+                    .dropDestination(for: EmailMessageTransferable.self) { items, _ in
+                        guard let item = items.first else { return false }
+                        pendingLearnMessageID = item.providerMessageID
+                        pendingLearnFilter = filter
+                        showLearnSheet = true
+                        return true
+                    }
+                }
+                Button {
+                    showFilterPicker = true
+                } label: {
+                    Label("Add", systemImage: "plus")
+                        .font(.system(size: 11))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 5)
+                        .foregroundStyle(.tertiary)
+                        .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color.secondary.opacity(0.3)))
+                }
+                .buttonStyle(.plain)
+            }
+            .padding(.horizontal, 10)
+        }
+        .sheet(isPresented: $showLearnSheet) {
+            if let msgID = pendingLearnMessageID,
+               let filter = pendingLearnFilter,
+               let message = viewModel.messages.first(where: { $0.providerMessageID == msgID }) {
+                EmailDragLearnSheet(message: message, filter: filter, viewModel: viewModel)
+            }
         }
     }
 
-    private func colorFor(_ filter: EmailInboxFilter) -> Color {
-        switch filter {
-        case .inbox: .blue
-        case .newsletters: .green
-        case .orders: .purple
-        case .offers: .orange
-        case .junk: .pink
-        case .phishing: .red
-        default: .primary
+    // MARK: - Exchange Folders
+
+    private var exchangeFoldersSection: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            sectionLabel("Outlook Folders")
+            if let accountID = viewModel.selectedAccountID ?? viewModel.accounts.first?.id {
+                EmailFolderTreeView(
+                    folders: allFolders,
+                    accountID: accountID,
+                    selectedFolderID: Binding(
+                        get: { viewModel.selectedFolder?.folderID },
+                        set: { newID in
+                            viewModel.selectedFolder = allFolders.first { $0.folderID == newID }
+                            viewModel.selectedFilter = .all
+                            viewModel.refresh()
+                        }
+                    ),
+                    onDrop: { providerMessageID, folder in
+                        if let message = viewModel.messages.first(where: { $0.providerMessageID == providerMessageID }) {
+                            viewModel.moveToFolder(message, folder: folder)
+                        }
+                    }
+                )
+            } else {
+                Text("No account connected")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.tertiary)
+                    .padding(.horizontal, 14)
+            }
         }
     }
 
-    private func badgeColorFor(_ filter: EmailInboxFilter) -> Color {
-        switch filter {
-        case .phishing: .red
-        case .junk: .orange
-        default: .blue
+    // MARK: - Helpers
+
+    private func sectionLabel(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: 10, weight: .semibold))
+            .foregroundStyle(.tertiary)
+            .textCase(.uppercase)
+            .tracking(0.8)
+            .padding(.horizontal, 14)
+            .padding(.bottom, 4)
+    }
+
+    private func applyGUSFilterSelection(_ filter: GUSEmailFilter) {
+        switch filter.filterType {
+        case "wellKnown" where filter.name == "Inbox":
+            viewModel.selectedFilter = .inbox
+        case "gusCategory":
+            if let ec = GusEmailCategory(rawValue: filter.categoryRaw),
+               let inf = EmailInboxFilter.allCases.first(where: { $0.gusCategory == ec }) {
+                viewModel.selectedFilter = inf
+            }
+        case "starred":
+            viewModel.selectedFilter = .starred
+        case "unread":
+            viewModel.selectedFilter = .unread
+        default:
+            viewModel.selectedFilter = .inbox
         }
+        viewModel.refresh()
+    }
+
+    private func unreadCount(for filter: GUSEmailFilter) -> Int {
+        switch filter.filterType {
+        case "wellKnown" where filter.name == "Inbox":
+            return viewModel.unreadCountFor(filter: .inbox)
+        case "gusCategory":
+            guard let ec = GusEmailCategory(rawValue: filter.categoryRaw),
+                  let inf = EmailInboxFilter.allCases.first(where: { $0.gusCategory == ec }) else { return 0 }
+            return viewModel.unreadCountFor(filter: inf)
+        case "starred":
+            return viewModel.unreadCountFor(filter: .starred)
+        case "unread":
+            return viewModel.unreadCountFor(filter: .unread)
+        default:
+            return 0
+        }
+    }
+}
+
+// MARK: - GUSFilterChip
+
+private struct GUSFilterChip: View {
+    let filter: GUSEmailFilter
+    let isSelected: Bool
+    let unreadCount: Int
+
+    private var tint: Color {
+        Color(hex: filter.colorHex)
+    }
+
+    var body: some View {
+        HStack(spacing: 5) {
+            Image(systemName: filter.icon)
+                .font(.system(size: 11))
+            Text(filter.name)
+                .font(.system(size: 12, weight: .medium))
+            if unreadCount > 0 {
+                Text("\(unreadCount)")
+                    .font(.system(size: 10, weight: .bold))
+                    .opacity(0.8)
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 5)
+        .foregroundStyle(isSelected ? .white : tint)
+        .background(tint.opacity(isSelected ? 0.25 : 0.12))
+        .clipShape(Capsule())
+        .overlay(Capsule().stroke(tint.opacity(isSelected ? 1.0 : 0.35), lineWidth: 1.5))
+    }
+}
+
+// MARK: - GUSFilterPickerSheet
+
+struct GUSFilterPickerSheet: View {
+    let existingFilters: [GUSEmailFilter]
+    @Environment(\.modelContext) private var modelContext
+    @Environment(\.dismiss) private var dismiss
+
+    private let available: [(name: String, icon: String, colorHex: String, filterType: String, categoryRaw: String)] = [
+        ("Offers",   "tag",                    "#FF6432", "gusCategory", "offers"),
+        ("Junk",     "xmark.bin",              "#FF4444", "gusCategory", "junk"),
+        ("Phishing", "exclamationmark.shield", "#CC2222", "gusCategory", "phishing"),
+        ("Unread",   "envelope.badge",         "#888888", "unread",      ""),
+    ]
+
+    var body: some View {
+        NavigationStack {
+            List(
+                available.filter { a in !existingFilters.contains(where: { $0.name == a.name }) },
+                id: \.name
+            ) { option in
+                Button {
+                    let nextOrder = (existingFilters.map(\.sortOrder).max() ?? 0) + 1
+                    let filter = GUSEmailFilter(
+                        name: option.name, icon: option.icon,
+                        colorHex: option.colorHex, filterType: option.filterType,
+                        categoryRaw: option.categoryRaw, sortOrder: nextOrder
+                    )
+                    modelContext.insert(filter)
+                    try? modelContext.save()
+                    dismiss()
+                } label: {
+                    Label(option.name, systemImage: option.icon)
+                }
+            }
+            .navigationTitle("Add Filter")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }
+                }
+            }
+        }
+        .frame(width: 300, height: 300)
+    }
+}
+
+// MARK: - EmailDragLearnSheet stub (replaced in Task 8)
+// This stub exists only so EmailSidebarView compiles before Task 8 creates the real implementation.
+struct EmailDragLearnSheet: View {
+    let message: EmailMessage
+    let filter: GUSEmailFilter
+    @Bindable var viewModel: EmailInboxViewModel
+    var body: some View {
+        VStack {
+            Text("Learning about \(filter.name)…")
+            Text(message.subject).font(.caption)
+        }
+        .padding()
+        .frame(width: 360)
     }
 }
