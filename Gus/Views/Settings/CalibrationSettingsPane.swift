@@ -571,12 +571,25 @@ struct CalibrationSettingsPane: View {
     }
 
     private func clearAllCalibrationData() {
+        // Wipe calibration-specific SwiftData records
         let runs = (try? modelContext.fetch(FetchDescriptor<CalibrationRun>())) ?? []
         let evals = (try? modelContext.fetch(FetchDescriptor<CalibrationEvaluation>())) ?? []
         let matrices = (try? modelContext.fetch(FetchDescriptor<CalibrationMatrix>())) ?? []
         for r in runs { modelContext.delete(r) }
         for e in evals { modelContext.delete(e) }
         for m in matrices { modelContext.delete(m) }
+
+        // Also wipe calibration AuditEvents — these drive the Recent Activity section
+        // and are separate from CalibrationRun records.
+        let allEvents = (try? modelContext.fetch(FetchDescriptor<AuditEvent>())) ?? []
+        let calibrationKinds: Set<String> = [
+            "calibrationStarted", "calibrationPairCompleted",
+            "calibrationCompleted", "calibrationFailed", "matrixRebuilt"
+        ]
+        for event in allEvents where calibrationKinds.contains(event.kindRaw) {
+            modelContext.delete(event)
+        }
+
         try? modelContext.save()
     }
 
