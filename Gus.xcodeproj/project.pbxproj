@@ -34,6 +34,7 @@
 		142893B64D89649E70819ABF /* ThreatAIClassifierTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1DDE5B6E29A1708CE18A07B9 /* ThreatAIClassifierTests.swift */; };
 		1498632FDA217D56285A0EDC /* MCPToolProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7DA7005487A83DBCF4D08C16 /* MCPToolProvider.swift */; };
 		16D1700FB81F08E5A382EE9E /* SkillsSettingsPane.swift in Sources */ = {isa = PBXBuildFile; fileRef = 51757096F666D530EDE18874 /* SkillsSettingsPane.swift */; };
+		17416E56889841470766E832 /* OutcomeRecord.swift in Sources */ = {isa = PBXBuildFile; fileRef = 831343C32DC2ED5CB6897873 /* OutcomeRecord.swift */; };
 		1750E01EFC38C2DEF890D807 /* APIServer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0C4222DCC3294A0F95B80F72 /* APIServer.swift */; };
 		179BB4C1E760180AE4245CCA /* HistoryViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = C4B9694B8D727BFBED3A31FA /* HistoryViewModel.swift */; };
 		18048CEAC7740188B980AE8D /* UserPreference.swift in Sources */ = {isa = PBXBuildFile; fileRef = ED77B213F7CB0FCC0B686235 /* UserPreference.swift */; };
@@ -349,6 +350,7 @@
 		E1ACC8329C1BE7347D8FF8EE /* ProjectKnowledgeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = CBA5820EE215FC58002BA471 /* ProjectKnowledgeView.swift */; };
 		E2C9758AE76437D1A442416B /* CalibrationSettingsPane.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0B67DB31A7EB50405575B068 /* CalibrationSettingsPane.swift */; };
 		E41113D7BBF0D38A664D95C1 /* PolicyEngineTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 069B52A42A53FE658FD17462 /* PolicyEngineTests.swift */; };
+		E56C45BAE2A91C23897E865C /* OutcomeTrackerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 95E628F4354C4A3EB5ECA0AD /* OutcomeTrackerTests.swift */; };
 		E5AF13BC81A7E24534830122 /* MessageParserTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F258EDC4B80A82A11AB7AA63 /* MessageParserTests.swift */; };
 		E624F29E51BC45B8333B861A /* WhatsAppService.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1A5423F1B5C342AA16D1BB6 /* WhatsAppService.swift */; };
 		E637E670053D1444A777170A /* TimelineEventView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 797C548796FCFE6B75E5518D /* TimelineEventView.swift */; };
@@ -588,6 +590,7 @@
 		82389326063F8762D71CEBA7 /* BudgetsSettingsPane.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BudgetsSettingsPane.swift; sourceTree = "<group>"; };
 		82C852200400DB9DFEECCC55 /* ModelRouterDashboardCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModelRouterDashboardCard.swift; sourceTree = "<group>"; };
 		82ECA3790F0183A3575B5406 /* WeekService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WeekService.swift; sourceTree = "<group>"; };
+		831343C32DC2ED5CB6897873 /* OutcomeRecord.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OutcomeRecord.swift; sourceTree = "<group>"; };
 		83E9C4D1174A6631BBCEE329 /* BatchConfirmTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BatchConfirmTests.swift; sourceTree = "<group>"; };
 		84E916FE43CB772F026433C5 /* CompletedTaskDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CompletedTaskDetailView.swift; sourceTree = "<group>"; };
 		851ACFA5CC66A6ABFFB907F3 /* EmailUnsubscribeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EmailUnsubscribeView.swift; sourceTree = "<group>"; };
@@ -625,6 +628,7 @@
 		945132F7F79F8056E7396283 /* Gus.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Gus.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		94DFC9E8AB9671C57208FC7D /* CalibrationPairDetailSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CalibrationPairDetailSheet.swift; sourceTree = "<group>"; };
 		9555EE7DC4CCE0D0E319DA79 /* AIProvidersSettingsPane.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AIProvidersSettingsPane.swift; sourceTree = "<group>"; };
+		95E628F4354C4A3EB5ECA0AD /* OutcomeTrackerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OutcomeTrackerTests.swift; sourceTree = "<group>"; };
 		9600BA373A5535383E485410 /* EmailEscalationService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EmailEscalationService.swift; sourceTree = "<group>"; };
 		9651CD637C0A5A914C640005 /* BlastRadiusGuardTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BlastRadiusGuardTests.swift; sourceTree = "<group>"; };
 		96A6AE84022C3FB8C49BF2DE /* AutopilotView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AutopilotView.swift; sourceTree = "<group>"; };
@@ -946,6 +950,7 @@
 				0ACFB6B5AA8F13E60706BB6D /* MCPTypesTests.swift */,
 				F258EDC4B80A82A11AB7AA63 /* MessageParserTests.swift */,
 				99FAF6F2BB4DD6A2FF93170D /* ModelsTests.swift */,
+				95E628F4354C4A3EB5ECA0AD /* OutcomeTrackerTests.swift */,
 				69D9C8072F05C928694BF27A /* ParallelSubtaskTests.swift */,
 				30593131A3A671AF782FABBA /* PersonalityDiscoveryTests.swift */,
 				5C9593D25C0146A37F9D7B84 /* PersonalityRegistryTests.swift */,
@@ -1088,6 +1093,7 @@
 				9CBEE73BF9696CE4543820F2 /* LocalModel.swift */,
 				EDA8AD78BE5CCE9A8CCA5DB4 /* MCPTypes.swift */,
 				301F36F7CB3AC9364797B990 /* MeetingTranscript.swift */,
+				831343C32DC2ED5CB6897873 /* OutcomeRecord.swift */,
 				FA32AF6A9988EB2AB97647AA /* OvernightBatch.swift */,
 				A415E4A4D1E1C43B8BE382C1 /* PendingEmailAction.swift */,
 				7550CB3AC9D0686AA74A3959 /* PersonalityBudget.swift */,
@@ -1478,6 +1484,7 @@
 				2A1B9429478106F62B0BB7E8 /* MCPTypesTests.swift in Sources */,
 				E5AF13BC81A7E24534830122 /* MessageParserTests.swift in Sources */,
 				7BA84C11F41EC14ADA1C12D6 /* ModelsTests.swift in Sources */,
+				E56C45BAE2A91C23897E865C /* OutcomeTrackerTests.swift in Sources */,
 				0643058B88338D780674EB9B /* ParallelSubtaskTests.swift in Sources */,
 				0082805C0DFDCF37BA815196 /* PersonalityDiscoveryTests.swift in Sources */,
 				7ECF2D7F353FFCD6AF08166E /* PersonalityRegistryTests.swift in Sources */,
@@ -1689,6 +1696,7 @@
 				E7DDC73A7DBAF139AAD71CC5 /* NudgeView.swift in Sources */,
 				AF26F309ABB8854647553781 /* OAuthService.swift in Sources */,
 				FD5B3F3B724E1298C9D200AA /* OllamaService.swift in Sources */,
+				17416E56889841470766E832 /* OutcomeRecord.swift in Sources */,
 				D30D0BC7118DECFACE044F35 /* OutlookProvider.swift in Sources */,
 				2B7B2AE350E39B7E0130EEDC /* OvernightBatch.swift in Sources */,
 				190067D204E6714F1363D26F /* OvernightBatchSummary.swift in Sources */,

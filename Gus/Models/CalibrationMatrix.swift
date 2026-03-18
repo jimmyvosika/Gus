@@ -33,6 +33,11 @@ final class CalibrationMatrix {
     var promptCount: Int = 0
     var lastCalibrated: Date = Date()
 
+    // Passive outcome feedback (populated by OutcomeTracker.aggregateOutcomes())
+    var feedbackScore: Double? = nil    // weighted quality score from user outcomes (0–100), nil = no data
+    var feedbackCount: Int = 0          // total OutcomeRecords aggregated into feedbackScore
+    var blendedScore: Double? = nil     // feedbackWeight*feedbackScore + (1-weight)*compositeMean
+
     init() {}
 
     // Staleness discount: 1% per day, floor at 0.7
@@ -41,7 +46,18 @@ final class CalibrationMatrix {
         return max(0.7, 1.0 - Double(days) * 0.01)
     }
 
+    /// Recomputes blendedScore from current feedbackScore + compositeMean.
+    /// feedbackWeight = min(0.6, feedbackCount / 100). Requires >= 10 outcomes.
+    func recomputeBlendedScore() {
+        guard feedbackCount >= 10, let fs = feedbackScore else {
+            blendedScore = nil
+            return
+        }
+        let feedbackWeight = min(0.6, Double(feedbackCount) / 100.0)
+        blendedScore = feedbackWeight * fs + (1.0 - feedbackWeight) * compositeMean
+    }
+
     var effectiveScore: Double {
-        compositeMean * stalenessDiscount
+        (blendedScore ?? compositeMean) * stalenessDiscount
     }
 }

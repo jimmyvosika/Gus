@@ -27,6 +27,9 @@ final class ProjectTask {
     var ownerRaw: String = "human"
     var progressRaw: String = "in_progress"
     var agentNotes: String = ""
+    /// The Ollama model ID used in the most recent pipeline run for this task.
+    /// Set by AgentPipeline on task completion. Used by OutcomeTracker to attribute outcomes.
+    var lastPipelineModelID: String = ""
     var agentOutputFormatRaw: String = "markdown"
     /// JSON-encoded TaskSpec from the intake Q&A process
     var taskSpecData: Data = Data()
