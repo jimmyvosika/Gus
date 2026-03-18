@@ -45,6 +45,7 @@ struct EmailMessageRow: View {
             }
         }
         .padding(.vertical, 4)
+        .draggable(EmailMessageTransferable(providerMessageID: message.providerMessageID))
     }
 
     // MARK: - Threat Indicator
