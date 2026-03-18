@@ -38,6 +38,7 @@ struct EmailSidebarView: View {
             Button {
                 viewModel.selectedAccountID = nil
                 viewModel.selectedFolder = nil
+                selectedGUSFilterID = nil
                 viewModel.refresh()
             } label: {
                 HStack {
@@ -56,6 +57,7 @@ struct EmailSidebarView: View {
                 Button {
                     viewModel.selectedAccountID = account.id
                     viewModel.selectedFolder = nil
+                    selectedGUSFilterID = nil
                     viewModel.refresh()
                 } label: {
                     HStack {
@@ -119,6 +121,16 @@ struct EmailSidebarView: View {
                let filter = pendingLearnFilter,
                let message = viewModel.messages.first(where: { $0.providerMessageID == msgID }) {
                 EmailDragLearnSheet(message: message, filter: filter, viewModel: viewModel)
+            } else {
+                VStack(spacing: 12) {
+                    Text("Couldn't find the dragged email.")
+                        .font(.system(size: 13))
+                        .foregroundStyle(.secondary)
+                    Button("Dismiss") { showLearnSheet = false }
+                        .buttonStyle(.borderedProminent)
+                }
+                .padding(24)
+                .frame(width: 300)
             }
         }
     }
