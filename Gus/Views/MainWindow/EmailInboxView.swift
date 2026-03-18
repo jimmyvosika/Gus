@@ -7,6 +7,8 @@ struct EmailInboxView: View {
     let ollamaService: OllamaService
     @State private var showingFilterRules = false
     @State private var commandBarViewModel: EmailCommandBarViewModel? = nil
+    @State private var junkErrorMessage: String? = nil
+    @State private var junkErrorTask: Task<Void, Never>? = nil
     @Environment(\.modelContext) private var envModelContext
 
     var body: some View {
@@ -217,5 +219,28 @@ struct EmailInboxView: View {
             commandBarViewModel?.selectedEmailSender = msg?.fromName
             commandBarViewModel?.selectedEmailSubject = msg?.subject
         }
+        .onReceive(NotificationCenter.default.publisher(for: .junkFolderNotFound)) { _ in
+            junkErrorTask?.cancel()
+            junkErrorMessage = "Couldn't move to Junk — folder not found. Try syncing your account."
+            junkErrorTask = Task {
+                try? await Task.sleep(for: .seconds(5))
+                junkErrorMessage = nil
+            }
+        }
+        .overlay(alignment: .bottom) {
+            if let msg = junkErrorMessage {
+                HStack(spacing: 8) {
+                    Image(systemName: "xmark.circle.fill").foregroundStyle(.red)
+                    Text(msg).font(.system(size: 12))
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
+                .background(.regularMaterial)
+                .clipShape(RoundedRectangle(cornerRadius: 10))
+                .padding(.bottom, 70) // above command bar
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+        }
+        .animation(.easeInOut(duration: 0.2), value: junkErrorMessage)
     }
 }

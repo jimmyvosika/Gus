@@ -5,6 +5,7 @@ import os
 
 extension Notification.Name {
     static let emailSyncDidComplete = Notification.Name("EmailSyncDidComplete")
+    static let junkFolderNotFound = Notification.Name("com.gus.email.junkFolderNotFound")
 }
 
 /// Background email sync engine. Polls connected accounts every 90 seconds.
@@ -735,6 +736,7 @@ final class EmailSyncService: @unchecked Sendable {
         guard let folderSvc = folderService,
               let junkFolderID = folderSvc.wellKnownFolderID(accountID: message.accountID, wellKnownName: "junkemail") else {
             logger.warning("Could not find Junk Email folder for confirmJunk")
+            NotificationCenter.default.post(name: .junkFolderNotFound, object: nil)
             return
         }
         await pushMove(message: message, destinationFolderID: junkFolderID)
