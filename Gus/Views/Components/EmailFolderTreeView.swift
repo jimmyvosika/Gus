@@ -91,10 +91,10 @@ private struct FolderNodeView: View {
                             style: StrokeStyle(lineWidth: 1.5, dash: [4]))
             )
             .contentShape(Rectangle())
-            .onTapGesture {
+            .simultaneousGesture(TapGesture().onEnded {
                 selectedFolderID = folder.folderID
                 if !children.isEmpty { isExpanded.toggle() }
-            }
+            })
             .dropDestination(for: EmailMessageTransferable.self) { items, _ in
                 guard let item = items.first else { return false }
                 onDrop(item.providerMessageID, folder)
@@ -118,7 +118,7 @@ private struct FolderNodeView: View {
     }
 
     private var folderIcon: String {
-        switch folder.wellKnownName {
+        switch folder.wellKnownName.lowercased() {
         case "inbox":        return "tray.fill"
         case "sentitems":    return "paperplane"
         case "drafts":       return "doc.text"

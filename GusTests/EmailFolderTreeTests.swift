@@ -36,4 +36,29 @@ struct EmailFolderTreeTests {
         let roots = EmailFolderTreeView.children(of: "", in: all)
         #expect(roots.count == 2)
     }
+
+    @Test("children sorted alphabetically by displayName")
+    @MainActor func testChildrenSortedAlphabetically() throws {
+        let container = try ModelContainer(for: EmailFolder.self,
+            configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        let ctx = ModelContext(container)
+
+        let folderA = EmailFolder()
+        folderA.folderID = "a"
+        folderA.parentFolderID = ""
+        folderA.displayName = "Zulu"
+
+        let folderB = EmailFolder()
+        folderB.folderID = "b"
+        folderB.parentFolderID = ""
+        folderB.displayName = "Alpha"
+
+        ctx.insert(folderA); ctx.insert(folderB)
+        try ctx.save()
+
+        let all = try ctx.fetch(FetchDescriptor<EmailFolder>())
+        let sorted = EmailFolderTreeView.children(of: "", in: all)
+        #expect(sorted[0].displayName == "Alpha")
+        #expect(sorted[1].displayName == "Zulu")
+    }
 }
