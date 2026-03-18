@@ -3,6 +3,7 @@ import SwiftData
 
 struct CalibrationSettingsPane: View {
     var roleCalibrationEngine: RoleCalibrationEngine?
+    var ollamaService: OllamaService?
     @Environment(\.modelContext) private var modelContext
     @Query(sort: \CalibrationMatrix.compositeMean, order: .reverse) private var matrixEntries: [CalibrationMatrix]
     @Query(sort: \CalibrationRun.startedAt, order: .reverse) private var recentRuns: [CalibrationRun]
@@ -23,6 +24,8 @@ struct CalibrationSettingsPane: View {
     @State private var claudeKeyIsConfigured: Bool = false
     @State private var currentPromptPreview: String = ""
     @State private var detailPair: PairInfo? = nil
+    /// Ordered array of selected model IDs (insertion order used for FIFO eviction in Quick mode).
+    @State private var selectedModelIDs: [String] = []
 
     private var selectedCell: CalibrationMatrix? {
         guard let id = selectedCellID else { return nil }
@@ -313,6 +316,84 @@ struct CalibrationSettingsPane: View {
 
     // MARK: - Manual Run
 
+    private func loadModelSelection() {
+        let key = "calibration.\(selectedMode.rawValue).selectedModels"
+        let installed = ollamaService?.installedModels.map { $0.name } ?? []
+        // Restore saved selection, filtering out models no longer installed
+        let saved = (UserDefaults.standard.array(forKey: key) as? [String] ?? [])
+            .filter { installed.contains($0) }
+
+        if saved.isEmpty {
+            // Default: Quick → first 2 installed; others → all installed
+            selectedModelIDs = selectedMode == .quick ? Array(installed.prefix(2)) : installed
+        } else {
+            selectedModelIDs = selectedMode == .quick ? Array(saved.prefix(2)) : saved
+        }
+    }
+
+    private func saveModelSelection() {
+        let key = "calibration.\(selectedMode.rawValue).selectedModels"
+        UserDefaults.standard.set(selectedModelIDs, forKey: key)
+    }
+
+    private func toggleModel(_ modelID: String) {
+        if let idx = selectedModelIDs.firstIndex(of: modelID) {
+            selectedModelIDs.remove(at: idx)
+        } else {
+            if selectedMode == .quick && selectedModelIDs.count >= 2 {
+                selectedModelIDs.removeFirst()   // FIFO: drop the oldest-selected model
+            }
+            selectedModelIDs.append(modelID)
+        }
+        saveModelSelection()
+    }
+
+    private var modelSelectionSection: some View {
+        let installed = ollamaService?.installedModels ?? []
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text("Models")
+                    .font(.subheadline.weight(.medium))
+                Spacer()
+                Text(selectedMode == .quick
+                     ? "\(selectedModelIDs.count) selected · max 2"
+                     : "\(selectedModelIDs.count) selected")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            if installed.isEmpty {
+                Text("No models installed — install models in Local Models settings first.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } else {
+                ForEach(installed, id: \.name) { model in
+                    let isSelected = selectedModelIDs.contains(model.name)
+                    let isDisabled = selectedMode == .quick
+                        && !isSelected
+                        && selectedModelIDs.count >= 2
+
+                    HStack(spacing: 8) {
+                        Image(systemName: isSelected ? "checkmark.square.fill" : "square")
+                            .foregroundStyle(isSelected ? Color.accentColor : Color.secondary)
+                        Text(model.name)
+                            .font(.subheadline)
+                        Spacer()
+                        Text(model.displaySize)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    .opacity(isDisabled ? 0.4 : 1.0)
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        guard !isDisabled else { return }
+                        toggleModel(model.name)
+                    }
+                }
+            }
+        }
+    }
+
     private var manualRunSection: some View {
         GroupBox("Run Calibration") {
             VStack(alignment: .leading, spacing: 12) {
@@ -322,13 +403,16 @@ struct CalibrationSettingsPane: View {
                     Text("Full").tag(CalibrationMode.full)
                 }
                 .pickerStyle(.segmented)
+                .onChange(of: selectedMode) { loadModelSelection() }
 
                 Text(modeDescription)
                     .font(.caption)
                     .foregroundStyle(.secondary)
 
+                modelSelectionSection
+
                 if isRunning {
-                    ProgressView("Calibrating...", value: runProgress, total: 1.0)
+                    ProgressView("Calibrating…", value: runProgress, total: 1.0)
                 }
 
                 HStack {
@@ -337,11 +421,14 @@ struct CalibrationSettingsPane: View {
                         calibrationTask = Task {
                             isRunning = true
                             do {
-                                try await roleCalibrationEngine?.runCalibrationThrowing(mode: selectedMode)
+                                try await roleCalibrationEngine?.runCalibrationThrowing(
+                                    mode: selectedMode,
+                                    selectedModels: selectedModelIDs
+                                )
                             } catch is CancellationError {
-                                // User cancelled — nothing to report
+                                // user cancelled
                             } catch CalibrationError.noClaudeAPIKey {
-                                lastJudgeError = "No Claude API key set. Add 'claude-api-key' in Settings \u{2192} Secrets."
+                                lastJudgeError = "No Claude API key set. Add 'claude-api-key' in Settings → Secrets."
                             } catch CalibrationError.judgeFailed(let msg) {
                                 lastJudgeError = "Claude API error: \(msg)"
                             } catch {
@@ -351,7 +438,9 @@ struct CalibrationSettingsPane: View {
                             calibrationTask = nil
                         }
                     }
-                    .disabled(isRunning || roleCalibrationEngine == nil)
+                    .disabled(isRunning || roleCalibrationEngine == nil || selectedModelIDs.isEmpty)
+
+                    Spacer()
 
                     if isRunning {
                         Button("Cancel", role: .cancel) {
@@ -360,8 +449,6 @@ struct CalibrationSettingsPane: View {
                             Task { await roleCalibrationEngine?.cancelCalibration() }
                         }
                     }
-
-                    Spacer()
 
                     Button("Clear All Runs", role: .destructive) {
                         clearAllCalibrationData()
@@ -385,11 +472,12 @@ struct CalibrationSettingsPane: View {
                 }
             }
         }
+        .onAppear { loadModelSelection() }
     }
 
     private var modeDescription: String {
         switch selectedMode {
-        case .quick: "All 35 prompts · 2 sampled roles · max 3 models · 1 run per pair"
+        case .quick: "2 sampled roles · 1 run per pair · select up to 2 models"
         case .standard: "30 prompts (no negative constraints) · 3 runs per pair · recommended"
         case .full: "All 35 prompts · all roles · 5 runs per pair · most accurate"
         case .projectScoped: "Project-scoped prompts only"
