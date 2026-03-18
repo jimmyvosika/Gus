@@ -16,6 +16,7 @@ struct CalibrationSettingsPane: View {
     @State private var selectedMode: CalibrationMode = .standard
     @State private var isRunning: Bool = false
     @State private var runProgress: Double = 0
+    @State private var calibrationTask: Task<Void, Never>? = nil
     @State private var selectedCellID: PersistentIdentifier? = nil
     @State private var judgeBackend: String = ""
     @State private var lastJudgeError: String? = nil
@@ -333,10 +334,12 @@ struct CalibrationSettingsPane: View {
                 HStack {
                     Button("Run Calibration Now") {
                         lastJudgeError = nil
-                        Task {
+                        calibrationTask = Task {
                             isRunning = true
                             do {
                                 try await roleCalibrationEngine?.runCalibrationThrowing(mode: selectedMode)
+                            } catch is CancellationError {
+                                // User cancelled — nothing to report
                             } catch CalibrationError.noClaudeAPIKey {
                                 lastJudgeError = "No Claude API key set. Add 'claude-api-key' in Settings \u{2192} Secrets."
                             } catch CalibrationError.judgeFailed(let msg) {
@@ -345,9 +348,18 @@ struct CalibrationSettingsPane: View {
                                 lastJudgeError = error.localizedDescription
                             }
                             isRunning = false
+                            calibrationTask = nil
                         }
                     }
                     .disabled(isRunning || roleCalibrationEngine == nil)
+
+                    if isRunning {
+                        Button("Cancel", role: .cancel) {
+                            calibrationTask?.cancel()
+                            calibrationTask = nil
+                            Task { await roleCalibrationEngine?.cancelCalibration() }
+                        }
+                    }
 
                     Spacer()
 
