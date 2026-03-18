@@ -352,7 +352,7 @@ struct GusApp: App {
                 await tracker.recordOutcome(
                     taskID: taskID,
                     modelID: modelID,
-                    roleSlug: "",
+                    roleSlug: task.staffingPlan?.assignments.last?.roleSlug ?? "",
                     signal: .accepted,
                     weight: 0.8
                 )

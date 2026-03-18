@@ -1,0 +1,74 @@
+import Foundation
+import SwiftData
+
+@Model
+final class EmailMessage {
+    var id: UUID = UUID()
+    /// Provider-specific message ID for deduplication
+    var providerMessageID: String = ""
+    var threadID: String = ""
+    var accountID: UUID = UUID()
+    var fromAddress: String = ""
+    var fromName: String = ""
+    /// JSON-encoded array of email addresses
+    var toAddressesData: Data? = nil
+    /// JSON-encoded array of CC addresses
+    var ccAddressesData: Data? = nil
+    var subject: String = ""
+    var bodyText: String = ""
+    var bodyHTML: String = ""
+    var snippet: String = ""
+    var isRead: Bool = false
+    var isStarred: Bool = false
+    var isArchived: Bool = false
+    var emailTypeRaw: String = ""
+    var toneRaw: String = ""
+    var urgencyRaw: String = ""
+    var isSpam: Bool = false
+    var hasUnsubscribeLink: Bool = false
+    var unsubscribeURL: String = ""
+    var isOrderConfirmation: Bool = false
+    var receivedAt: Date = Date()
+    var classifiedAt: Date? = nil
+
+    var emailType: EmailType? {
+        get { emailTypeRaw.isEmpty ? nil : EmailType(rawValue: emailTypeRaw) }
+        set { emailTypeRaw = newValue?.rawValue ?? "" }
+    }
+
+    var tone: EmailTone? {
+        get { toneRaw.isEmpty ? nil : EmailTone(rawValue: toneRaw) }
+        set { toneRaw = newValue?.rawValue ?? "" }
+    }
+
+    var urgency: EmailUrgency? {
+        get { urgencyRaw.isEmpty ? nil : EmailUrgency(rawValue: urgencyRaw) }
+        set { urgencyRaw = newValue?.rawValue ?? "" }
+    }
+
+    var toAddresses: [String] {
+        get {
+            guard let data = toAddressesData else { return [] }
+            return (try? JSONDecoder().decode([String].self, from: data)) ?? []
+        }
+        set { toAddressesData = try? JSONEncoder().encode(newValue) }
+    }
+
+    var ccAddresses: [String] {
+        get {
+            guard let data = ccAddressesData else { return [] }
+            return (try? JSONDecoder().decode([String].self, from: data)) ?? []
+        }
+        set { ccAddressesData = try? JSONEncoder().encode(newValue) }
+    }
+
+    /// Whether this message has been classified by AI
+    var isClassified: Bool { classifiedAt != nil }
+
+    init(providerMessageID: String, accountID: UUID) {
+        self.id = UUID()
+        self.providerMessageID = providerMessageID
+        self.accountID = accountID
+        self.receivedAt = Date()
+    }
+}
