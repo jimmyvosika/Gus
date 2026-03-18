@@ -405,7 +405,8 @@ struct GusApp: App {
                     menuBarVM: vm,
                     browserAutomationService: browserAutomationService,
                     simulatorAutomationService: simulatorAutomationService,
-                    healthTracker: healthTracker
+                    healthTracker: healthTracker,
+                    outcomeTracker: outcomeTracker
                 )
             }
         }

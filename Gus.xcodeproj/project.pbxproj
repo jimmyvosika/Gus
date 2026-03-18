@@ -61,6 +61,7 @@
 		24B53CC58D2B1CDC56A0E10B /* ThreatDecisionEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 51BC1D7A4A69E5C452A24715 /* ThreatDecisionEngine.swift */; };
 		24BD53CBB8A670BA02BDC626 /* CalibrationRun.swift in Sources */ = {isa = PBXBuildFile; fileRef = CFAB1A41A3CABE5A349F37E9 /* CalibrationRun.swift */; };
 		24C8F6BA9E80DAE5850A64C0 /* CostSummaryWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9C3CD4F5D8447B5E4F22C907 /* CostSummaryWidget.swift */; };
+		D1A3F92B7C4E8501F6B2D3A0 /* MorningReviewView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1A3F92A7C4E8501F6B2D3A0 /* MorningReviewView.swift */; };
 		24E4F148B1EEA6E08DA73515 /* IdleDetectionService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1CB5C41552D8F561B5693372 /* IdleDetectionService.swift */; };
 		2533DD4DC133E9358FF109D9 /* RoleCalibrationEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 59824929F892C9EEB1B4CA59 /* RoleCalibrationEngine.swift */; };
 		256D7F7BCD98A3C79BD7E890 /* MCPConfigLoaderTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 492830431A8822AA7EB6FFC7 /* MCPConfigLoaderTests.swift */; };
@@ -647,6 +648,7 @@
 		9AB80B06B365017C8B74538D /* SkillPackageService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SkillPackageService.swift; sourceTree = "<group>"; };
 		9B1FB553E048BE5A12B46E9C /* CalibratedModelSelector.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CalibratedModelSelector.swift; sourceTree = "<group>"; };
 		9C3CD4F5D8447B5E4F22C907 /* CostSummaryWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CostSummaryWidget.swift; sourceTree = "<group>"; };
+		D1A3F92A7C4E8501F6B2D3A0 /* MorningReviewView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MorningReviewView.swift; sourceTree = "<group>"; };
 		9CBEE73BF9696CE4543820F2 /* LocalModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalModel.swift; sourceTree = "<group>"; };
 		9D4315A003E3962FC8AC5134 /* TrustPattern.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TrustPattern.swift; sourceTree = "<group>"; };
 		9DCF87A069E6741A1C661E24 /* EmailContact.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EmailContact.swift; sourceTree = "<group>"; };
@@ -1031,6 +1033,7 @@
 			children = (
 				9C3CD4F5D8447B5E4F22C907 /* CostSummaryWidget.swift */,
 				1E006129C648018181E1059C /* GusEmailDigestView.swift */,
+				D1A3F92A7C4E8501F6B2D3A0 /* MorningReviewView.swift */,
 			);
 			path = MorningReview;
 			sourceTree = "<group>";
@@ -1608,6 +1611,7 @@
 				4516B6A7D47AC645BBF5434C /* ContextIndexTypes.swift in Sources */,
 				C51C4FB818E0F1B7BE2DCF3B /* CostDashboardPane.swift in Sources */,
 				24C8F6BA9E80DAE5850A64C0 /* CostSummaryWidget.swift in Sources */,
+				D1A3F92B7C4E8501F6B2D3A0 /* MorningReviewView.swift in Sources */,
 				8A70F5E460F8847631EEC6A9 /* CostTrendingService.swift in Sources */,
 				BFB6625AAECAC017ED949F32 /* CouncilBlockView.swift in Sources */,
 				9F55794C09EF9A8387820627 /* CouncilChannelView.swift in Sources */,
