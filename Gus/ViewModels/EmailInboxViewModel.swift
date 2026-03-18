@@ -41,6 +41,7 @@ final class EmailInboxViewModel {
 
     var selectedAccountID: UUID?
     var selectedFilter: EmailInboxFilter = .all
+    var selectedFolder: EmailFolder? = nil
     var searchQuery: String = ""
     var selectedMessageID: UUID?
     var messages: [EmailMessage] = []
@@ -62,6 +63,33 @@ final class EmailInboxViewModel {
     }
 
     func refresh() {
+        // Folder-based selection takes priority over GUS filter
+        if let folder = selectedFolder {
+            let folderID = folder.folderID
+            let predicate: Predicate<EmailMessage>
+            if let accountID = selectedAccountID {
+                predicate = #Predicate { $0.accountID == accountID && $0.serverFolderID == folderID }
+            } else {
+                predicate = #Predicate { $0.serverFolderID == folderID }
+            }
+            let descriptor = FetchDescriptor<EmailMessage>(
+                predicate: predicate,
+                sortBy: [SortDescriptor(\.receivedAt, order: .reverse)]
+            )
+            var results = (try? modelContext.fetch(descriptor)) ?? []
+            if !searchQuery.isEmpty {
+                let query = searchQuery.lowercased()
+                results = results.filter {
+                    $0.subject.lowercased().contains(query) ||
+                    $0.fromAddress.lowercased().contains(query) ||
+                    $0.fromName.lowercased().contains(query) ||
+                    $0.snippet.lowercased().contains(query)
+                }
+            }
+            messages = results
+            return
+        }
+
         let predicate: Predicate<EmailMessage>
 
         switch selectedFilter {
@@ -185,6 +213,28 @@ final class EmailInboxViewModel {
             selectedMessageID = nil
         }
         try? modelContext.save()
+        refresh()
+    }
+
+    @MainActor
+    func moveToFolder(_ message: EmailMessage, folder: EmailFolder) {
+        let destID = folder.folderID
+        let svc = syncService
+        Task { await svc.pushMove(message: message, destinationFolderID: destID) }
+        refresh()
+    }
+
+    @MainActor
+    func applyGUSFilter(_ filter: GUSEmailFilter, to message: EmailMessage, in context: ModelContext) {
+        switch filter.filterType {
+        case "gusCategory":
+            message.gusCategoryRaw = filter.categoryRaw
+        case "starred":
+            message.isStarred = true
+        default:
+            break
+        }
+        try? context.save()
         refresh()
     }
 
