@@ -101,6 +101,16 @@ struct EmailSettingsPane: View {
             }
             .onChange(of: escalationRecipient) { _, _ in debounceSave() }
 
+            Section("Behavior") {
+                Toggle("Ask before acting", isOn: Binding(
+                    get: { UserDefaults.standard.bool(forKey: "email.confirmBeforeExecuting") },
+                    set: { UserDefaults.standard.set($0, forKey: "email.confirmBeforeExecuting") }
+                ))
+                Text("When on, GUS shows you a preview of what it will do and waits for your confirmation. When off, actions execute immediately with an 8-second undo window.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
             Section("Status") {
                 HStack {
                     Circle()
