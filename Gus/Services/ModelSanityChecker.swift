@@ -177,42 +177,10 @@ final class ModelSanityChecker: @unchecked Sendable {
 
         logger.info("Starting sanity check for \(modelId)")
 
-        // Phase 1: Quick tier
-        let quickQuestions = SanityQuestion.quickTier
+        // Run all 10 questions — no early exit
         var allResults: [ModelSanityReport.QuestionResult] = []
 
-        for question in quickQuestions {
-            let result = await runQuestion(question, model: modelId)
-            allResults.append(result)
-        }
-
-        let quickPassed = allResults.allSatisfy(\.passed)
-
-        if quickPassed {
-            // All 3 quick-tier passed — skip the remaining 7
-            let report = ModelSanityReport(
-                modelId: modelId,
-                timestamp: Date(),
-                passed: true,
-                score: 3,
-                total: 3,
-                quickPassOnly: true,
-                results: allResults,
-                isQuarantined: false,
-                forceEnabled: false
-            )
-            saveReport(report)
-            logger.info("Quick pass for \(modelId): 3/3")
-            return report
-        }
-
-        // Phase 2: Run full tier (all 10, including the 3 quick ones already run)
-        let fullQuestions = SanityQuestion.fullTier
-        let remainingQuestions = fullQuestions.filter { q in
-            !allResults.contains { $0.questionId == q.id }
-        }
-
-        for question in remainingQuestions {
+        for question in SanityQuestion.bank {
             let result = await runQuestion(question, model: modelId)
             allResults.append(result)
         }
