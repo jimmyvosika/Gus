@@ -20,6 +20,7 @@ struct CalibrationSettingsPane: View {
     @State private var judgeBackend: String = ""
     @State private var lastJudgeError: String? = nil
     @State private var claudeKeyIsConfigured: Bool = false
+    @State private var currentPromptPreview: String = ""
     @State private var detailPair: PairInfo? = nil
 
     private var selectedCell: CalibrationMatrix? {
@@ -56,8 +57,11 @@ struct CalibrationSettingsPane: View {
             // Poll engine state: key status + running progress
             while !Task.isCancelled {
                 claudeKeyIsConfigured = await roleCalibrationEngine?.isClaudeKeyConfigured ?? false
-                if let backend = await roleCalibrationEngine?.progress?.judgeBackend {
-                    judgeBackend = backend
+                if let p = await roleCalibrationEngine?.progress {
+                    judgeBackend = p.judgeBackend
+                    currentPromptPreview = p.currentPrompt
+                } else {
+                    currentPromptPreview = ""
                 }
                 try? await Task.sleep(for: .seconds(2))
             }
@@ -326,23 +330,34 @@ struct CalibrationSettingsPane: View {
                     ProgressView("Calibrating...", value: runProgress, total: 1.0)
                 }
 
-                Button("Run Calibration Now") {
-                    lastJudgeError = nil
-                    Task {
-                        isRunning = true
-                        do {
-                            try await roleCalibrationEngine?.runCalibrationThrowing(mode: selectedMode)
-                        } catch CalibrationError.noClaudeAPIKey {
-                            lastJudgeError = "No Claude API key set. Add 'claude-api-key' in Settings \u{2192} Secrets."
-                        } catch CalibrationError.judgeFailed(let msg) {
-                            lastJudgeError = "Claude API error: \(msg)"
-                        } catch {
-                            lastJudgeError = error.localizedDescription
+                HStack {
+                    Button("Run Calibration Now") {
+                        lastJudgeError = nil
+                        Task {
+                            isRunning = true
+                            do {
+                                try await roleCalibrationEngine?.runCalibrationThrowing(mode: selectedMode)
+                            } catch CalibrationError.noClaudeAPIKey {
+                                lastJudgeError = "No Claude API key set. Add 'claude-api-key' in Settings \u{2192} Secrets."
+                            } catch CalibrationError.judgeFailed(let msg) {
+                                lastJudgeError = "Claude API error: \(msg)"
+                            } catch {
+                                lastJudgeError = error.localizedDescription
+                            }
+                            isRunning = false
                         }
-                        isRunning = false
                     }
+                    .disabled(isRunning || roleCalibrationEngine == nil)
+
+                    Spacer()
+
+                    Button("Clear All Runs", role: .destructive) {
+                        clearAllCalibrationData()
+                    }
+                    .disabled(isRunning)
+                    .font(.caption)
+                    .foregroundStyle(.red)
                 }
-                .disabled(isRunning || roleCalibrationEngine == nil)
 
                 if let err = lastJudgeError {
                     Label(err, systemImage: "xmark.circle.fill")
@@ -362,9 +377,9 @@ struct CalibrationSettingsPane: View {
 
     private var modeDescription: String {
         switch selectedMode {
-        case .quick: "8 prompts · 1 run per pair · fastest"
-        case .standard: "30 prompts · 3 runs per pair · recommended"
-        case .full: "All 35 prompts · 5 runs per pair · most accurate"
+        case .quick: "All 35 prompts · 2 sampled roles · max 3 models · 1 run per pair"
+        case .standard: "30 prompts (no negative constraints) · 3 runs per pair · recommended"
+        case .full: "All 35 prompts · all roles · 5 runs per pair · most accurate"
         case .projectScoped: "Project-scoped prompts only"
         }
     }
@@ -397,6 +412,14 @@ struct CalibrationSettingsPane: View {
                                     Text("Last: \(info.model) · \(info.roleSlug) · \(Int(info.score))")
                                         .font(.caption2)
                                         .foregroundStyle(.secondary)
+                                }
+                                // Show the prompt currently being evaluated
+                                if !currentPromptPreview.isEmpty {
+                                    Text("› \(currentPromptPreview)…")
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(2)
+                                        .italic()
                                 }
                                 ProgressView(value: Double(activeRun.completedPairs), total: Double(activeRun.totalPairs))
                                     .tint(.accentColor)
@@ -545,6 +568,16 @@ struct CalibrationSettingsPane: View {
         case "matrixRebuilt":        .blue
         default: .secondary
         }
+    }
+
+    private func clearAllCalibrationData() {
+        let runs = (try? modelContext.fetch(FetchDescriptor<CalibrationRun>())) ?? []
+        let evals = (try? modelContext.fetch(FetchDescriptor<CalibrationEvaluation>())) ?? []
+        let matrices = (try? modelContext.fetch(FetchDescriptor<CalibrationMatrix>())) ?? []
+        for r in runs { modelContext.delete(r) }
+        for e in evals { modelContext.delete(e) }
+        for m in matrices { modelContext.delete(m) }
+        try? modelContext.save()
     }
 
     private func eventLabel(_ event: AuditEvent) -> String {

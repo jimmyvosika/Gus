@@ -31,6 +31,7 @@ actor RoleCalibrationEngine {
         var completedPairs: Int
         var currentModel: String
         var currentRole: String
+        var currentPrompt: String  // first ~80 chars of the prompt being evaluated
         var judgeBackend: String   // "Claude API" | "Ollama: <model>" | "No judge (no key set)"
     }
 
@@ -118,11 +119,19 @@ actor RoleCalibrationEngine {
     }
 
     private func executeRun(_ run: CalibrationRun, mode: CalibrationMode, projectScope: String?, resuming: Bool) async throws -> CalibrationRun {
-        let roles = fetchActiveRoleSnapshots(projectScope: projectScope)
-        let models = ollamaService.installedModels.map { $0.name }
+        var roles = fetchActiveRoleSnapshots(projectScope: projectScope)
+        var models = ollamaService.installedModels.map { $0.name }
         let prompts = try await testBattery.fetchPromptSnapshots(mode: mode, projectScope: projectScope)
         let runsPerPair = mode.runsPerPair
         var pairIndex = 0
+
+        // Quick mode: cap to 3 models and 2 randomly sampled roles so a run
+        // finishes in minutes rather than hours. Prompts are unrestricted so you
+        // see every question type, just for a small model/role slice.
+        if mode == .quick {
+            models = Array(models.prefix(3))
+            roles = Array(roles.shuffled().prefix(2))
+        }
 
         // Determine judge backend label for progress display
         let judgeBackendLabel: String
@@ -155,6 +164,7 @@ actor RoleCalibrationEngine {
                             completedPairs: run.completedPairs,
                             currentModel: model,
                             currentRole: role.name,
+                            currentPrompt: String(prompt.promptText.prefix(90)),
                             judgeBackend: judgeBackendLabel
                         )
 

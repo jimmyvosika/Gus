@@ -52,7 +52,7 @@ actor CalibrationTestBattery {
 
         switch mode {
         case .quick:
-            prompts = prompts.filter { $0.domain == "general" }.prefix(8).map { $0 }
+            break  // all prompts — roles and models are capped inside executeRun
         case .standard:
             prompts = prompts.filter { $0.domain != "negative_constraint" }
         case .full, .projectScoped:
