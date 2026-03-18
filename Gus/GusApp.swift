@@ -416,6 +416,7 @@ struct GusApp: App {
                 )
             }
         }
+        .modelContainer(container)
 
         WindowGroup("Project", id: "tasks", for: UUID.self) { $projectID in
             if let id = projectID {
@@ -426,6 +427,7 @@ struct GusApp: App {
                 )
             }
         }
+        .modelContainer(container)
         .defaultSize(width: 480, height: 580)
 
         Window("Gus Widget", id: "widget") {
