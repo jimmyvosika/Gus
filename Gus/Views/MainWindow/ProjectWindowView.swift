@@ -4,6 +4,7 @@ import SwiftData
 struct ProjectWindowView: View {
     let modelContext: ModelContext
     let projectID: UUID
+    var projectConfigService: ProjectConfigService?
 
     @State private var tasksViewModel: ProjectTasksViewModel?
     @State private var project: Project?
@@ -24,7 +25,7 @@ struct ProjectWindowView: View {
                     )
                     .tabItem { Label("Knowledge", systemImage: "brain.head.profile") }
 
-                    ProjectSettingsView(project: project, modelContext: modelContext)
+                    ProjectSettingsView(project: project, modelContext: modelContext, projectConfigService: projectConfigService)
                         .tabItem { Label("Settings", systemImage: "gear") }
                 }
             } else {

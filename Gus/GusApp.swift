@@ -10,6 +10,7 @@ struct GusApp: App {
 
     @State private var menuBarViewModel: MenuBarViewModel?
     @State private var skillPackageService: SkillPackageService?
+    @State private var projectConfigService: ProjectConfigService?
     private var apiServer: APIServer?
     private var workbenchManager: WorkbenchManager?
     private var workGraphService: WorkGraphService?
@@ -343,7 +344,8 @@ struct GusApp: App {
             if let id = projectID {
                 ProjectWindowView(
                     modelContext: container.mainContext,
-                    projectID: id
+                    projectID: id,
+                    projectConfigService: projectConfigService
                 )
             }
         }
@@ -409,6 +411,9 @@ struct GusApp: App {
                 if skillPackageService == nil {
                     let ctx = ModelContext(container)
                     skillPackageService = SkillPackageService(modelContext: ctx)
+                    if let sps = skillPackageService {
+                        projectConfigService = ProjectConfigService(skillPackageService: sps, modelContext: ctx)
+                    }
                 }
             }
         }

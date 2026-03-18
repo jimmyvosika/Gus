@@ -6,6 +6,7 @@ import UniformTypeIdentifiers
 struct ProjectSettingsView: View {
     let project: Project
     let modelContext: ModelContext
+    var projectConfigService: ProjectConfigService?
 
     @State private var name: String = ""
     @State private var colorHex: String = ProjectColor.blue
@@ -24,6 +25,11 @@ struct ProjectSettingsView: View {
     @State private var hasChanges: Bool = false
     @State private var showingDeleteConfirmation: Bool = false
     @State private var deleteConfirmText: String = ""
+    @State private var isExportingConfig = false
+    @State private var exportConfigURL: URL? = nil
+    @State private var exportConfigError: String? = nil
+    @State private var showImportConfigPicker = false
+    @State private var importConfigResult: ProjectImportResult? = nil
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -223,6 +229,49 @@ struct ProjectSettingsView: View {
                     .controlSize(.small)
                 }
 
+                // Project Config
+                Divider()
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Project Config")
+                        .font(.headline)
+                    Text("Bundle all project roles and MCP config into a portable package.")
+                        .font(.caption).foregroundStyle(.secondary)
+                    HStack(spacing: 12) {
+                        Button {
+                            exportConfig()
+                        } label: {
+                            Label("Export Config", systemImage: "square.and.arrow.up")
+                        }
+                        .disabled(projectConfigService == nil || isExportingConfig)
+
+                        Button {
+                            showImportConfigPicker = true
+                        } label: {
+                            Label("Import Config", systemImage: "square.and.arrow.down")
+                        }
+                        .disabled(projectConfigService == nil)
+                    }
+                    if let url = exportConfigURL {
+                        HStack {
+                            Image(systemName: "checkmark.circle").foregroundStyle(.green)
+                            Text("Exported to \(url.lastPathComponent)")
+                            Button("Show in Finder") {
+                                NSWorkspace.shared.selectFile(url.path, inFileViewerRootedAtPath: "")
+                            }
+                            .buttonStyle(.plain).foregroundStyle(Color.accentColor)
+                        }
+                        .font(.caption)
+                    }
+                    if let err = exportConfigError {
+                        Text("Error: \(err)").font(.caption).foregroundStyle(.red)
+                    }
+                    if let result = importConfigResult {
+                        Text("✓ Imported '\(result.projectName)': \(result.importResult.rolesImported) roles")
+                            .font(.caption).foregroundStyle(.green)
+                    }
+                }
+                .padding(.vertical, 8)
+
                 // Archive & Delete
                 HStack {
                     Button {
@@ -267,6 +316,15 @@ struct ProjectSettingsView: View {
             .padding(.vertical, 16)
         }
         .onAppear { loadProject() }
+        .fileImporter(
+            isPresented: $showImportConfigPicker,
+            allowedContentTypes: [.folder, .zip],
+            allowsMultipleSelection: false
+        ) { result in
+            if case .success(let urls) = result, let url = urls.first {
+                importConfig(from: url)
+            }
+        }
         .sheet(isPresented: $showingDeleteConfirmation) {
             VStack(spacing: 16) {
                 Text("Delete \(name)?")
@@ -434,6 +492,41 @@ struct ProjectSettingsView: View {
         case .app: "Terminal"
         case .folder: "/path/to/folder"
         case .command: "open -a Terminal"
+        }
+    }
+
+    // MARK: - Project Config
+
+    private func exportConfig() {
+        guard let service = projectConfigService else { return }
+        isExportingConfig = true
+        exportConfigError = nil
+        exportConfigURL = nil
+        Task {
+            do {
+                let slug = project.name.lowercased().replacingOccurrences(of: " ", with: "")
+                let url = try await service.exportProjectConfig(
+                    projectSlug: slug,
+                    projectName: project.name,
+                    projectPath: project.localFolderPath
+                )
+                exportConfigURL = url
+            } catch {
+                exportConfigError = error.localizedDescription
+            }
+            isExportingConfig = false
+        }
+    }
+
+    private func importConfig(from url: URL) {
+        guard let service = projectConfigService else { return }
+        importConfigResult = nil
+        Task {
+            let result = try? await service.importProjectConfig(
+                from: url,
+                projectPath: project.localFolderPath
+            )
+            importConfigResult = result
         }
     }
 }
