@@ -4,7 +4,10 @@ import SwiftData
 struct EmailInboxView: View {
     @Bindable var viewModel: EmailInboxViewModel
     let modelContext: ModelContext
+    let ollamaService: OllamaService
     @State private var showingFilterRules = false
+    @State private var commandBarViewModel: EmailCommandBarViewModel? = nil
+    @Environment(\.modelContext) private var envModelContext
 
     var body: some View {
         NavigationSplitView {
@@ -126,31 +129,93 @@ struct EmailInboxView: View {
             }
             .navigationSplitViewColumnWidth(min: 280, ideal: 350, max: 500)
         } detail: {
-            if let message = viewModel.selectedMessage {
-                EmailMessageDetailView(
-                    message: message,
-                    onArchive: { viewModel.archive(message) },
-                    onDelete: { viewModel.delete(message) },
-                    onStar: { viewModel.toggleStar(message) },
-                    onConfirmJunk: { viewModel.confirmJunk(message) },
-                    onConfirmNotJunk: { viewModel.confirmNotJunk(message) },
-                    onBlockSender: { viewModel.blockSender(message) }
-                )
-            } else {
-                ContentUnavailableView(
-                    "Select an Email",
-                    systemImage: "envelope",
-                    description: Text("Choose an email from the list to view its contents.")
-                )
+            VStack(spacing: 0) {
+                // Detail content
+                if let message = viewModel.selectedMessage {
+                    EmailMessageDetailView(
+                        message: message,
+                        onArchive: { viewModel.archive(message) },
+                        onDelete: { viewModel.delete(message) },
+                        onStar: { viewModel.toggleStar(message) },
+                        onConfirmJunk: { viewModel.confirmJunk(message) },
+                        onConfirmNotJunk: { viewModel.confirmNotJunk(message) },
+                        onBlockSender: { viewModel.blockSender(message) }
+                    )
+                } else {
+                    ContentUnavailableView(
+                        "Select an Email",
+                        systemImage: "envelope",
+                        description: Text("Choose an email from the list to view its contents.")
+                    )
+                }
+
+                // Command bar at the bottom of the detail column
+                if let commandVM = commandBarViewModel {
+                    EmailCommandBar(viewModel: commandVM)
+                }
             }
+            .overlay(alignment: .trailing) {
+                if let commandVM = commandBarViewModel, commandVM.showLogPanel {
+                    EmailActivityLogPanel(
+                        isOpen: Binding(
+                            get: { commandVM.showLogPanel },
+                            set: { commandVM.showLogPanel = $0 }
+                        ),
+                        highlightedRecordIDs: commandVM.response?.ledgerRecordIDs ?? []
+                    )
+                    .transition(.move(edge: .trailing))
+                }
+            }
+            .animation(.easeInOut(duration: 0.25), value: commandBarViewModel?.showLogPanel)
         }
         .sheet(isPresented: $showingFilterRules) {
             EmailFilterRuleEditor(modelContext: modelContext)
                 .frame(width: 500, height: 500)
         }
-        .onAppear { viewModel.refresh() }
+        .onAppear {
+            viewModel.refresh()
+            guard commandBarViewModel == nil else { return }
+            let account = viewModel.accounts.first(where: { $0.id == viewModel.selectedAccountID })
+                          ?? viewModel.accounts.first
+            guard let account else { return }
+
+            let provider: any EmailProviderProtocol
+            switch account.provider {
+            case .gmail:
+                provider = GmailProvider()
+            case .outlook:
+                provider = OutlookProvider()
+            }
+
+            let accessToken = account.accessTokenData.flatMap { String(data: $0, encoding: .utf8) } ?? ""
+
+            commandBarViewModel = EmailCommandBarViewModel(
+                ledger: EmailActionLedger(modelContext: modelContext),
+                modelContext: modelContext,
+                provider: provider,
+                accessToken: accessToken,
+                accountID: account.id,
+                folderService: viewModel.syncService.folderService,
+                ollamaService: ollamaService,
+                interpreterModelID: UserDefaults.standard.string(forKey: "calibration.bestExecutionModel") ?? "llama3.2:3b"
+            )
+        }
         .onReceive(NotificationCenter.default.publisher(for: .emailSyncDidComplete)) { _ in
             viewModel.refresh()
+        }
+        .onChange(of: viewModel.messages) { _, newMessages in
+            commandBarViewModel?.visibleEmails = newMessages.prefix(50).map {
+                EmailSummaryItem(id: $0.providerMessageID, sender: $0.fromName, subject: $0.subject)
+            }
+            commandBarViewModel?.currentFolderCount = newMessages.count
+        }
+        .onChange(of: viewModel.selectedFilter) { _, filter in
+            commandBarViewModel?.currentFolderName = filter.rawValue
+        }
+        .onChange(of: viewModel.selectedMessage) { _, msg in
+            commandBarViewModel?.selectedEmailID = msg?.providerMessageID
+            commandBarViewModel?.selectedEmailSender = msg?.fromName
+            commandBarViewModel?.selectedEmailSubject = msg?.subject
         }
     }
 }
