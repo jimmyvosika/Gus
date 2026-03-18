@@ -77,7 +77,8 @@ struct GusApp: App {
         CalibrationResponse.self,
         CalibrationEvaluation.self,
         CalibrationTestPrompt.self,
-        CalibrationMatrix.self
+        CalibrationMatrix.self,
+        OutcomeRecord.self
     ])
 
     // MARK: - Migration from ShyftBlox
