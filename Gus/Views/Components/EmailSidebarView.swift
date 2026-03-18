@@ -63,7 +63,7 @@ struct EmailSidebarView: View {
                     selectedGUSFilterID = nil
                     viewModel.refresh()
                 } label: {
-                    HStack {
+                    HStack(spacing: 5) {
                         Image(systemName: account.provider == .gmail ? "envelope.fill" : "envelope.badge.fill")
                             .foregroundStyle(account.provider == .gmail ? .red : .blue)
                             .font(.system(size: 12))
@@ -71,6 +71,13 @@ struct EmailSidebarView: View {
                             .font(.system(size: 12))
                             .lineLimit(1)
                             .fontWeight(viewModel.selectedAccountID == account.id ? .semibold : .regular)
+                        if account.syncStatus == .error {
+                            Spacer()
+                            Image(systemName: "exclamationmark.triangle.fill")
+                                .font(.system(size: 10))
+                                .foregroundStyle(.orange)
+                                .help("Sync failed — reconnect this account in Settings → Email")
+                        }
                     }
                     .padding(.horizontal, 14)
                     .padding(.vertical, 4)
@@ -146,14 +153,28 @@ struct EmailSidebarView: View {
             if let accountID = viewModel.selectedAccountID ?? viewModel.accounts.first?.id {
                 let accountFolders = allFolders.filter { $0.accountID == accountID }
                 if accountFolders.isEmpty {
-                    HStack(spacing: 6) {
-                        ProgressView().controlSize(.mini)
-                        Text("Syncing folders…")
-                            .font(.system(size: 11))
-                            .foregroundStyle(.tertiary)
+                    let accountObj = viewModel.accounts.first(where: { $0.id == accountID })
+                    if accountObj?.syncStatus == .error {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Label("Sync failed", systemImage: "exclamationmark.triangle.fill")
+                                .font(.system(size: 11))
+                                .foregroundStyle(.orange)
+                            Text("Go to Settings → Email to reconnect")
+                                .font(.system(size: 10))
+                                .foregroundStyle(.tertiary)
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 6)
+                    } else {
+                        HStack(spacing: 6) {
+                            ProgressView().controlSize(.mini)
+                            Text("Syncing folders…")
+                                .font(.system(size: 11))
+                                .foregroundStyle(.tertiary)
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 4)
                     }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 4)
                 } else {
                     EmailFolderTreeView(
                         folders: allFolders,
