@@ -50,7 +50,7 @@ enum AuditEventKind: Codable, Sendable, Equatable {
 
     // Role calibration events
     case calibrationStarted(runID: UUID, mode: String, totalPairs: Int)
-    case calibrationPairCompleted(runID: UUID, modelID: String, roleSlug: String, compositeScore: Double)
+    case calibrationPairCompleted(runID: UUID, modelID: String, roleSlug: String, compositeScore: Double, responseID: UUID?)
     case calibrationCompleted(runID: UUID, pairsCompleted: Int)
     case calibrationFailed(runID: UUID, error: String)
     case matrixRebuilt(entriesUpdated: Int)

@@ -14,10 +14,6 @@ final class LocalModelsViewModel: @unchecked Sendable {
     var catalog: [ModelCatalogEntry] = ModelCatalogEntry.catalog
     var installedModels: [OllamaService.InstalledModel] = []
 
-    /// Currently downloading model ID → progress (0.0...1.0)
-    var downloadProgress: [String: Double] = [:]
-    /// Currently downloading model ID → status message
-    var downloadStatus: [String: String] = [:]
     /// Any error message to display
     var errorMessage: String?
 
@@ -55,32 +51,20 @@ final class LocalModelsViewModel: @unchecked Sendable {
     /// Start downloading/installing a model.
     @MainActor
     func install(modelID: String) async {
-        guard downloadProgress[modelID] == nil else { return } // Already downloading
-        downloadProgress[modelID] = 0.0
-        downloadStatus[modelID] = "Starting download..."
+        guard ollamaService.activeDownloads[modelID] == nil else { return } // already in progress
         errorMessage = nil
-
         do {
-            try await ollamaService.pull(model: modelID) { [weak self] progress, status in
-                Task { @MainActor [weak self] in
-                    self?.downloadProgress[modelID] = progress
-                    self?.downloadStatus[modelID] = status
-                }
-            }
-
-            // Download complete
-            downloadProgress.removeValue(forKey: modelID)
-            downloadStatus.removeValue(forKey: modelID)
+            // The no-op closure is intentional: pull() now manages its own activeDownloads
+            // state, so LocalModelsSettingsPane reads progress directly from ollamaService.
+            // The onProgress callback API is kept for other callers (e.g. BitNetService).
+            try await ollamaService.pull(model: modelID) { _, _ in }
+            // pull() manages activeDownloads state; refresh list on completion
             installedModels = ollamaService.installedModels
             logger.info("Successfully installed model: \(modelID)")
-
-            // Auto-run sanity check on newly installed model
             if let checker = sanityChecker {
                 _ = await checker.runCheck(modelId: modelID)
             }
         } catch {
-            downloadProgress.removeValue(forKey: modelID)
-            downloadStatus.removeValue(forKey: modelID)
             errorMessage = "Failed to install \(modelID): \(error.localizedDescription)"
             logger.error("Failed to install model \(modelID): \(error.localizedDescription)")
         }
@@ -111,7 +95,7 @@ final class LocalModelsViewModel: @unchecked Sendable {
 
     /// Check if a model is currently being downloaded.
     func isDownloading(_ modelID: String) -> Bool {
-        downloadProgress[modelID] != nil
+        ollamaService.activeDownloads[modelID] != nil
     }
 
     /// Get the installed size for a model, or nil if not installed.

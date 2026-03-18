@@ -101,6 +101,10 @@ actor RoleCalibrationEngine {
         run.status = "running"
         modelContext.insert(run)
 
+        // Bug 1 fix: refresh model list so we see all currently installed models,
+        // not just what was loaded at startup (polled every 5 min by MenuBarViewModel).
+        try? await ollamaService.refreshInstalledModels()
+
         let roles = fetchActiveRoleSnapshots(projectScope: projectScope)
         let models = ollamaService.installedModels.map { $0.name }
         let prompts = try await testBattery.fetchPromptSnapshots(mode: mode, projectScope: projectScope)
@@ -132,6 +136,9 @@ actor RoleCalibrationEngine {
             models = Array(models.prefix(3))
             roles = Array(roles.shuffled().prefix(2))
         }
+
+        // Bug 1 fix: log discovered models so mismatches are immediately visible in Console.app
+        logger.info("Calibration starting: \(models.count) model(s) — [\(models.joined(separator: ", "))]")
 
         // Determine judge backend label for progress display
         let judgeBackendLabel: String
@@ -168,12 +175,20 @@ actor RoleCalibrationEngine {
                             judgeBackend: judgeBackendLabel
                         )
 
+                        // Bug 2 fix: cap candidate temperature in quick mode to reduce
+                        // extreme score variance caused by high-temperature creative roles (1.0)
+                        // combined with a single-pass evaluation.
+                        let effectiveTemp = mode == .quick ? min(role.temperature, 0.5) : role.temperature
+
                         var pairCompositeScore = 0.0
+                        var lastResponseID: UUID? = nil  // Bug 3: track for audit event
                         do {
                             let response = try await generateResponse(
                                 model: model, role: role, prompt: prompt,
-                                runNumber: runNumber, runID: run.id
+                                runNumber: runNumber, runID: run.id,
+                                effectiveTemperature: effectiveTemp
                             )
+                            lastResponseID = response.id  // Bug 3
 
                             // Only judge if we have a Claude key — no silent Ollama fallback
                             if let apiKey = claudeAPIKey, !apiKey.isEmpty {
@@ -197,7 +212,7 @@ actor RoleCalibrationEngine {
                         try modelContext.save()
 
                         auditLedger?.record(
-                            .calibrationPairCompleted(runID: run.id, modelID: model, roleSlug: role.slug, compositeScore: pairCompositeScore),
+                            .calibrationPairCompleted(runID: run.id, modelID: model, roleSlug: role.slug, compositeScore: pairCompositeScore, responseID: lastResponseID),
                             taskID: nil, personalityID: nil, modelID: model
                         )
 
@@ -224,20 +239,38 @@ actor RoleCalibrationEngine {
 
     // MARK: - Generate Response
 
+    /// Returns a role-category-aware token budget so analytical roles (planning,
+    /// investigation) have room to produce complete output (risk registers, tables,
+    /// component diagrams) while precision roles don't over-generate.
+    private func maxTokensForRole(_ role: AgentRoleSnapshot) -> Int {
+        switch role.category {
+        case "execution":      return 1000   // code-surgeon, api-designer — concise
+        case "review":         return 1500   // skeptical-reviewer, security-auditor
+        case "investigation":  return 2000   // deep-researcher, data-scientist
+        case "planning":       return 2000   // risk-assessor, systems-architect
+        case "communication":  return 1200   // stakeholder-translator, email-drafter
+        case "meta":           return 1500   // brainstorm-engine, devils-advocate
+        default:               return 1200
+        }
+    }
+
     private func generateResponse(
         model: String,
         role: AgentRoleSnapshot,
         prompt: CalibrationPromptSnapshot,
         runNumber: Int,
-        runID: UUID
+        runID: UUID,
+        effectiveTemperature: Double
     ) async throws -> CalibrationResponse {
         let startTime = Date()
+        let tokenBudget = maxTokensForRole(role)
 
         let result = try await ollamaService.generate(
             model: model,
             prompt: prompt.promptText,
             system: role.systemPrompt,
-            temperature: role.temperature
+            temperature: effectiveTemperature,
+            maxTokens: tokenBudget
         )
 
         let elapsedMs = Int(Date().timeIntervalSince(startTime) * 1000)
@@ -253,7 +286,7 @@ actor RoleCalibrationEngine {
         response.responseText = String(result.response.prefix(5000))
         response.responseTokens = result.evalCount   // output tokens from Ollama
         response.responseTimeMs = elapsedMs
-        response.temperature = role.temperature
+        response.temperature = effectiveTemperature
         response.projectScope = prompt.projectScope
         modelContext.insert(response)
 

@@ -1,6 +1,13 @@
 import Foundation
 import os
 
+/// Tracks an in-progress Ollama model download so any view can show live progress
+/// regardless of which ViewModel instance is currently alive.
+struct OllamaDownloadState: Sendable {
+    var progress: Double   // 0.0 … 1.0
+    var status: String
+}
+
 /// Client for the Ollama REST API (http://localhost:11434).
 ///
 /// Provides model management (list, pull, delete) and generation (generate, chat).
@@ -13,6 +20,9 @@ final class OllamaService: @unchecked Sendable {
 
     private(set) var isRunning = false
     private(set) var installedModels: [InstalledModel] = []
+
+    /// Live download state keyed by model ID. Populated by pull(), cleared on completion/error.
+    private(set) var activeDownloads: [String: OllamaDownloadState] = [:]
 
     // MARK: - Types
 
@@ -103,6 +113,9 @@ final class OllamaService: @unchecked Sendable {
     func pull(model: String, onProgress: @escaping @Sendable (Double, String) -> Void) async throws {
         logger.info("Pulling model: \(model)")
 
+        activeDownloads[model] = OllamaDownloadState(progress: 0.0, status: "Starting download…")
+        defer { activeDownloads.removeValue(forKey: model) }
+
         let url = URL(string: "\(baseURL)/api/pull")!
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
@@ -131,8 +144,10 @@ final class OllamaService: @unchecked Sendable {
             if let completed = json["completed"] as? Int64,
                let total = json["total"] as? Int64, total > 0 {
                 let progress = Double(completed) / Double(total)
+                activeDownloads[model] = OllamaDownloadState(progress: progress, status: status)
                 onProgress(progress, status)
             } else {
+                activeDownloads[model] = OllamaDownloadState(progress: 0, status: status)
                 onProgress(0, status)
             }
 
@@ -173,7 +188,7 @@ final class OllamaService: @unchecked Sendable {
     // MARK: - Generate
 
     /// Generate a completion using a local model.
-    func generate(model: String, prompt: String, system: String? = nil, temperature: Double? = nil) async throws -> GenerateResponse {
+    func generate(model: String, prompt: String, system: String? = nil, temperature: Double? = nil, maxTokens: Int? = nil) async throws -> GenerateResponse {
         let url = URL(string: "\(baseURL)/api/generate")!
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
@@ -188,8 +203,11 @@ final class OllamaService: @unchecked Sendable {
         if let system {
             payload["system"] = system
         }
-        if let temperature {
-            payload["options"] = ["temperature": temperature]
+        if temperature != nil || maxTokens != nil {
+            var options: [String: Any] = [:]
+            if let temperature { options["temperature"] = temperature }
+            if let maxTokens { options["num_predict"] = maxTokens }
+            payload["options"] = options
         }
 
         request.httpBody = try JSONSerialization.data(withJSONObject: payload)

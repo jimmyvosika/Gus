@@ -50,7 +50,8 @@ struct CalibrationSettingsPane: View {
                 runID: pair.runID,
                 modelID: pair.model,
                 roleSlug: pair.roleSlug,
-                pairScore: pair.score
+                pairScore: pair.score,
+                responseID: pair.responseID
             )
         }
         .task {
@@ -531,6 +532,7 @@ struct CalibrationSettingsPane: View {
         let model: String
         let roleSlug: String
         let score: Double
+        let responseID: UUID?  // Bug 3: pinpoints which specific response to show in detail sheet
     }
 
     private func pairInfo(from event: AuditEvent) -> PairInfo? {
@@ -543,7 +545,8 @@ struct CalibrationSettingsPane: View {
         let model = (inner["modelID"] as? String) ?? event.modelID ?? "?"
         let runIDString = (inner["runID"] as? String) ?? ""
         let runID = UUID(uuidString: runIDString) ?? UUID()
-        return PairInfo(runID: runID, model: model, roleSlug: roleSlug, score: score)
+        let responseID = (inner["responseID"] as? String).flatMap { UUID(uuidString: $0) }
+        return PairInfo(runID: runID, model: model, roleSlug: roleSlug, score: score, responseID: responseID)
     }
 
     private func scoreColor(_ score: Double) -> Color {

@@ -8,6 +8,9 @@ struct CalibrationPairDetailSheet: View {
     let modelID: String
     let roleSlug: String
     let pairScore: Double
+    /// When set, shows only the single response from the clicked audit log entry.
+    /// When nil (old events pre-dating this field), shows all responses for the pair.
+    var responseID: UUID? = nil
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var modelContext
@@ -16,9 +19,16 @@ struct CalibrationPairDetailSheet: View {
     @Query private var allEvaluations: [CalibrationEvaluation]
     @Query(sort: \CalibrationTestPrompt.createdAt) private var allPrompts: [CalibrationTestPrompt]
 
-    // Filter in-memory since SwiftData #Predicate with multiple UUID conditions is finicky
+    // Filter in-memory since SwiftData #Predicate with multiple UUID conditions is finicky.
+    // If a specific responseID was provided (from the audit event), pin to that response;
+    // otherwise show all responses for this (run × model × role) — backwards-compatible for
+    // older events that pre-date the responseID field.
     private var matchingResponses: [CalibrationResponse] {
-        allResponses.filter { $0.runID == runID && $0.modelID == modelID && $0.roleSlug == roleSlug }
+        let byPair = allResponses.filter { $0.runID == runID && $0.modelID == modelID && $0.roleSlug == roleSlug }
+        if let rid = responseID {
+            return byPair.filter { $0.id == rid }
+        }
+        return byPair
     }
 
     var body: some View {
