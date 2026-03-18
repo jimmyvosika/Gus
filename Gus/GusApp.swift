@@ -79,7 +79,9 @@ struct GusApp: App {
         CalibrationEvaluation.self,
         CalibrationTestPrompt.self,
         CalibrationMatrix.self,
-        OutcomeRecord.self
+        OutcomeRecord.self,
+        GUSEmailFilter.self,
+        EmailActionRecord.self
     ])
 
     // MARK: - Daily Maintenance Gate
@@ -221,6 +223,7 @@ struct GusApp: App {
         let folderContext = ModelContext(container)
         let folderService = EmailFolderService(modelContext: folderContext)
         vm.emailSyncService.folderService = folderService
+        GUSEmailFilter.seedDefaults(in: folderContext)
 
         // Per-model personality calibration — empirically tests which model is best for each personality
         let calibration = PersonalityCalibrationEngine(personalityRegistry: registry, modelRouter: councilRouter)
