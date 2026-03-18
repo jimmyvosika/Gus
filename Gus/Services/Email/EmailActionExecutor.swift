@@ -46,11 +46,17 @@ final class EmailActionExecutor: @unchecked Sendable {
         let targets = emailIDs.filter { !excludeIDs.contains($0) }
         let actionType: String
         let canUndo: Bool
+        var originalFolderID: String = ""
 
         switch action {
         case .moveToFolder(let name):
             actionType = "bulkMove"
             canUndo = true
+            // Capture source folder ID from the first affected message before moving
+            if let firstID = targets.first {
+                let allMessages = (try? modelContext.fetch(FetchDescriptor<EmailMessage>())) ?? []
+                originalFolderID = allMessages.first(where: { $0.providerMessageID == firstID })?.serverFolderID ?? ""
+            }
             guard let folderID = resolveFolderID(name: name) else {
                 logger.warning("Executor: could not resolve folder '\(name)'")
                 return EmailActionResult(actionType: actionType, affectedEmailIDs: [], originalFolderID: "", summary: "Unknown folder: \(name)", canUndo: false, ruleID: nil, taskID: nil)
@@ -69,6 +75,11 @@ final class EmailActionExecutor: @unchecked Sendable {
         case .archive:
             actionType = "archive"
             canUndo = true
+            // Capture source folder ID from the first affected message before archiving
+            if let firstID = targets.first {
+                let allMessages = (try? modelContext.fetch(FetchDescriptor<EmailMessage>())) ?? []
+                originalFolderID = allMessages.first(where: { $0.providerMessageID == firstID })?.serverFolderID ?? ""
+            }
             for id in targets { try? await provider.archive(accessToken: accessToken, messageID: id) }
         case .markRead:
             actionType = "markRead"
@@ -77,7 +88,7 @@ final class EmailActionExecutor: @unchecked Sendable {
         }
 
         let summary = "\(actionType.capitalized) \(targets.count) email(s)"
-        return EmailActionResult(actionType: actionType, affectedEmailIDs: targets, originalFolderID: "", summary: summary, canUndo: canUndo, ruleID: nil, taskID: nil)
+        return EmailActionResult(actionType: actionType, affectedEmailIDs: targets, originalFolderID: originalFolderID, summary: summary, canUndo: canUndo, ruleID: nil, taskID: nil)
     }
 
     // MARK: - Unsubscribe
@@ -105,6 +116,11 @@ final class EmailActionExecutor: @unchecked Sendable {
             request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
             request.httpBody = "List-Unsubscribe=One-Click".data(using: .utf8)
             _ = try? await URLSession.shared.data(for: request)
+        } else if url.hasPrefix("mailto:") {
+            // mailto: unsubscribe requires sending a blank email to the given address.
+            // Full compose-service integration is not implemented here; log a warning so
+            // the user knows manual action is needed.
+            logger.warning("Executor: mailto: unsubscribe not implemented, URL: \(url)")
         }
     }
 

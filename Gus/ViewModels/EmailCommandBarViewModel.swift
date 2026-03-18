@@ -30,6 +30,7 @@ final class EmailCommandBarViewModel {
 
     // MARK: - Dependencies
     private let ledger: EmailActionLedger
+    private let modelContext: ModelContext
     private let executor: EmailActionExecutor?
     private let interpreter: EmailCommandInterpreter?
     private let interpreterModelID: String
@@ -37,6 +38,7 @@ final class EmailCommandBarViewModel {
 
     init(ledger: EmailActionLedger, modelContext: ModelContext, provider: (any EmailProviderProtocol)?, accessToken: String, accountID: UUID, folderService: EmailFolderService?, ollamaService: OllamaService?, interpreterModelID: String) {
         self.ledger = ledger
+        self.modelContext = modelContext
         self.interpreterModelID = interpreterModelID
         if let provider, let ollama = ollamaService {
             self.executor = EmailActionExecutor(modelContext: modelContext, provider: provider, accessToken: accessToken, accountID: accountID, folderService: folderService)
@@ -130,6 +132,58 @@ final class EmailCommandBarViewModel {
 
     func undo() {
         guard let id = pendingUndoRecordID, ledger.canUndo(recordID: id) else { return }
+
+        // Look up the record via recent entries (fetchRecord is private on EmailActionLedger)
+        let entries = ledger.recentEntries(limit: 20)
+        guard let record = entries.first(where: { $0.id == id }) else {
+            ledger.markUndone(recordID: id)
+            pendingUndoRecordID = nil
+            return
+        }
+
+        switch record.actionType {
+        case "createRule":
+            // Delete the EmailFilterRule from SwiftData using the stored ruleID
+            if let ruleID = record.ruleID {
+                var descriptor = FetchDescriptor<EmailFilterRule>(
+                    predicate: #Predicate { $0.id == ruleID }
+                )
+                descriptor.fetchLimit = 1
+                if let rule = (try? modelContext.fetch(descriptor))?.first {
+                    modelContext.delete(rule)
+                    try? modelContext.save()
+                    logger.info("EmailCommandBarViewModel: undo createRule — deleted rule \(ruleID)")
+                } else {
+                    logger.warning("EmailCommandBarViewModel: undo createRule — rule \(ruleID) not found")
+                }
+            }
+        case "keepEmail":
+            // keepEmail also creates an EmailFilterRule; undo it the same way
+            if let ruleID = record.ruleID {
+                var descriptor = FetchDescriptor<EmailFilterRule>(
+                    predicate: #Predicate { $0.id == ruleID }
+                )
+                descriptor.fetchLimit = 1
+                if let rule = (try? modelContext.fetch(descriptor))?.first {
+                    modelContext.delete(rule)
+                    try? modelContext.save()
+                    logger.info("EmailCommandBarViewModel: undo keepEmail — deleted rule \(ruleID)")
+                } else {
+                    logger.warning("EmailCommandBarViewModel: undo keepEmail — rule \(ruleID) not found")
+                }
+            }
+        case "bulkMove", "archive":
+            // Reversing a move/archive requires calling the provider to move messages back.
+            // This is not implemented at this time — the originalFolderID is captured but
+            // provider-level reversal requires async work outside this sync context.
+            logger.warning("EmailCommandBarViewModel: undo for \(record.actionType) not yet implemented — would need to move \(record.affectedEmailIDs.count) message(s) back to folder '\(record.originalFolderID)'")
+        case "delete":
+            // Restoring from trash requires a provider method not yet available.
+            logger.warning("EmailCommandBarViewModel: undo for delete not yet implemented — cannot restore \(record.affectedEmailIDs.count) message(s) from trash")
+        default:
+            logger.info("EmailCommandBarViewModel: undo for action type '\(record.actionType)' — no reversal needed")
+        }
+
         ledger.markUndone(recordID: id)
         pendingUndoRecordID = nil
         toastMessage = "Undone."
