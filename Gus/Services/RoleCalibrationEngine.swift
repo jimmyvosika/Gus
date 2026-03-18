@@ -55,15 +55,15 @@ actor RoleCalibrationEngine {
 
     /// Void-returning entry point for fire-and-forget callers (e.g. AgentScheduler night-shift).
     /// Avoids non-Sendable CalibrationRun crossing actor isolation boundaries.
-    func runCalibrationIfIdle(mode: CalibrationMode) async {
+    func runCalibrationIfIdle(mode: CalibrationMode, selectedModels: [String]? = nil) async {
         guard !isRunning else { return }
-        _ = try? await runCalibration(mode: mode)
+        _ = try? await runCalibration(mode: mode, selectedModels: selectedModels)
     }
 
     /// Throwing, Void-returning entry point for UI callers that want to catch errors
     /// without crossing Sendable boundaries (CalibrationRun is not Sendable).
-    func runCalibrationThrowing(mode: CalibrationMode) async throws {
-        _ = try await runCalibration(mode: mode)
+    func runCalibrationThrowing(mode: CalibrationMode, selectedModels: [String]? = nil) async throws {
+        _ = try await runCalibration(mode: mode, selectedModels: selectedModels)
     }
 
     /// Cancel the active calibration run. Marks the run as "cancelled" in SwiftData.
@@ -83,7 +83,7 @@ actor RoleCalibrationEngine {
         logger.info("Calibration cancelled by user")
     }
 
-    func runCalibration(mode: CalibrationMode, projectScope: String? = nil) async throws -> CalibrationRun {
+    func runCalibration(mode: CalibrationMode, projectScope: String? = nil, selectedModels: [String]? = nil) async throws -> CalibrationRun {
         guard !isRunning else { throw CalibrationError.alreadyRunning }
         isRunning = true
         defer { isRunning = false; progress = nil }
@@ -91,7 +91,7 @@ actor RoleCalibrationEngine {
         // Check for resumable run first
         if let existing = findResumableRun(mode: mode) {
             logger.info("Resuming calibration run \(existing.id) from pair \(existing.completedPairs)/\(existing.totalPairs)")
-            return try await executeRun(existing, mode: mode, projectScope: projectScope, resuming: true)
+            return try await executeRun(existing, mode: mode, projectScope: projectScope, resuming: true, selectedModels: selectedModels)
         }
 
         let run = CalibrationRun()
@@ -102,7 +102,7 @@ actor RoleCalibrationEngine {
         modelContext.insert(run)
 
         let roles = fetchActiveRoleSnapshots(projectScope: projectScope)
-        let models = ollamaService.installedModels.map { $0.name }
+        let models = resolveModels(selected: selectedModels)
         let prompts = try await testBattery.fetchPromptSnapshots(mode: mode, projectScope: projectScope)
         let runsPerPair = mode.runsPerPair
 
@@ -115,23 +115,23 @@ actor RoleCalibrationEngine {
         auditLedger?.record(.calibrationStarted(runID: run.id, mode: mode.rawValue, totalPairs: run.totalPairs),
                             taskID: nil, personalityID: nil, modelID: nil)
 
-        return try await executeRun(run, mode: mode, projectScope: projectScope, resuming: false)
+        return try await executeRun(run, mode: mode, projectScope: projectScope, resuming: false, selectedModels: selectedModels)
     }
 
-    private func executeRun(_ run: CalibrationRun, mode: CalibrationMode, projectScope: String?, resuming: Bool) async throws -> CalibrationRun {
+    private func executeRun(_ run: CalibrationRun, mode: CalibrationMode, projectScope: String?, resuming: Bool, selectedModels: [String]? = nil) async throws -> CalibrationRun {
         var roles = fetchActiveRoleSnapshots(projectScope: projectScope)
-        var models = ollamaService.installedModels.map { $0.name }
+        var models = resolveModels(selected: selectedModels)
         let prompts = try await testBattery.fetchPromptSnapshots(mode: mode, projectScope: projectScope)
         let runsPerPair = mode.runsPerPair
         var pairIndex = 0
 
-        // Quick mode: cap to 3 models and 2 randomly sampled roles so a run
-        // finishes in minutes rather than hours. Prompts are unrestricted so you
-        // see every question type, just for a small model/role slice.
+        // Quick mode: sample 2 roles randomly. Model cap is now the UI's job.
         if mode == .quick {
-            models = Array(models.prefix(3))
+            // models already capped by UI selection (max 2)
             roles = Array(roles.shuffled().prefix(2))
         }
+
+        logger.info("Calibration starting: \(models.count) model(s) — [\(models.joined(separator: ", "))]")
 
         // Determine judge backend label for progress display
         let judgeBackendLabel: String
@@ -440,6 +440,13 @@ actor RoleCalibrationEngine {
         let outputFormat: String
         let temperature: Double
         let negativeConstraints: [String]
+    }
+
+    /// Returns the model list to calibrate against.
+    /// Uses `selected` when it is non-nil and non-empty; falls back to all installed models.
+    private func resolveModels(selected: [String]?) -> [String] {
+        if let sel = selected, !sel.isEmpty { return sel }
+        return ollamaService.installedModels.map { $0.name }
     }
 
     private func fetchActiveRoleSnapshots(projectScope: String?) -> [AgentRoleSnapshot] {
