@@ -312,6 +312,24 @@ final class AgentPipeline: @unchecked Sendable {
         phase = .handoff
         observer?.pipelineDidChangePhase(.handoff, taskID: taskID)
 
+        // Persist the model ID used for this pipeline run so OutcomeTracker can attribute outcomes.
+        let completedTid = taskID
+        let completedTaskDescriptor = FetchDescriptor<ProjectTask>(predicate: #Predicate { $0.id == completedTid })
+        if let completedTask = try? modelContext.fetch(completedTaskDescriptor).first {
+            let completedRaw = AgentStepStatus.completed.rawValue
+            let completedStepsDescriptor = FetchDescriptor<AgentStep>(
+                predicate: #Predicate { $0.taskID == completedTid && $0.statusRaw == completedRaw },
+                sortBy: [SortDescriptor(\AgentStep.stepNumber)]
+            )
+            if let lastStep = (try? modelContext.fetch(completedStepsDescriptor))?.last,
+               !lastStep.providerRaw.isEmpty {
+                completedTask.lastPipelineModelID = "\(lastStep.providerRaw):\(lastStep.model.isEmpty ? "default" : lastStep.model)"
+            } else if let personality = activePersonality {
+                completedTask.lastPipelineModelID = personality.id
+            }
+            try? modelContext.save()
+        }
+
         phase = .completed
         observer?.pipelineDidChangePhase(.completed, taskID: taskID)
     }
@@ -372,6 +390,24 @@ final class AgentPipeline: @unchecked Sendable {
 
         phase = .handoff
         observer?.pipelineDidChangePhase(.handoff, taskID: taskID)
+
+        // Persist the model ID used for this pipeline run so OutcomeTracker can attribute outcomes.
+        let resumedTid = taskID
+        let resumedTaskDescriptor = FetchDescriptor<ProjectTask>(predicate: #Predicate { $0.id == resumedTid })
+        if let resumedTask = try? modelContext.fetch(resumedTaskDescriptor).first {
+            let resumedCompletedRaw = AgentStepStatus.completed.rawValue
+            let resumedStepsDescriptor = FetchDescriptor<AgentStep>(
+                predicate: #Predicate { $0.taskID == resumedTid && $0.statusRaw == resumedCompletedRaw },
+                sortBy: [SortDescriptor(\AgentStep.stepNumber)]
+            )
+            if let lastStep = (try? modelContext.fetch(resumedStepsDescriptor))?.last,
+               !lastStep.providerRaw.isEmpty {
+                resumedTask.lastPipelineModelID = "\(lastStep.providerRaw):\(lastStep.model.isEmpty ? "default" : lastStep.model)"
+            } else if let personality = activePersonality {
+                resumedTask.lastPipelineModelID = personality.id
+            }
+            try? modelContext.save()
+        }
 
         phase = .completed
         observer?.pipelineDidChangePhase(.completed, taskID: taskID)

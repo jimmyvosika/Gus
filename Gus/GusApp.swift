@@ -37,6 +37,7 @@ struct GusApp: App {
     private var roleRecruitmentService: RoleRecruitmentService?
     private var roleCalibrationEngine: RoleCalibrationEngine?
     private var calibratedModelSelector: CalibratedModelSelector?
+    private var outcomeTracker: OutcomeTracker?
 
     private static let schema = Schema([
         Project.self, ProjectRules.self, Week.self,
@@ -275,14 +276,26 @@ struct GusApp: App {
         self.calibratedModelSelector = modelSelector
         vm.agentScheduler.calibratedModelSelector = modelSelector
 
+        // Outcome Tracker — records quality signals and aggregates them into CalibrationMatrix
+        let outcomeContext = ModelContext(container)
+        self.outcomeTracker = OutcomeTracker(modelContext: outcomeContext, auditLedger: auditLedger)
+
         // Dead man's switch check every 30 minutes
         let scheduler = vm.agentScheduler
+        let capturedOutcomeTracker = self.outcomeTracker
+        let capturedContainer = self.container
         self.dmsTimer = Timer.scheduledTimer(withTimeInterval: 1800, repeats: true) { [weak dms, weak budgetService, weak auditLedger, weak scheduler, weak recruitment] _ in
             dms?.checkAndTrip()
             budgetService?.resetIfNewMonth()
             auditLedger?.archiveIfNeeded()
             scheduler?.checkScheduleUnblocks()
             recruitment?.archiveUnusedRoles()
+            Task {
+                await capturedOutcomeTracker?.aggregateOutcomes()
+            }
+            Task { @MainActor in
+                GusApp.runPassiveOutcomeCheck(container: capturedContainer, tracker: capturedOutcomeTracker)
+            }
         }
 
         // Start the local API server for agent integration
@@ -305,6 +318,46 @@ struct GusApp: App {
 
         vm.requestNotificationPermission()
         vm.refreshSuggestions()
+    }
+
+    // MARK: - Passive Outcome Detection
+
+    /// Checks for tasks completed >24h ago that still have no OutcomeRecord.
+    /// Records a passive .accepted signal (weight 0.8) — the assumption that if no one
+    /// complained about the output in 24h, it was probably good enough.
+    /// Static so it can be called from a Timer closure without capturing `self` (GusApp is a struct).
+    @MainActor
+    static func runPassiveOutcomeCheck(container: ModelContainer, tracker: OutcomeTracker?) {
+        guard let tracker else { return }
+        let modelContext = container.mainContext
+        let cutoff = Date().addingTimeInterval(-86400)
+        let descriptor = FetchDescriptor<ProjectTask>(
+            predicate: #Predicate { $0.lastPipelineModelID != "" }
+        )
+        let candidates = (try? modelContext.fetch(descriptor)) ?? []
+        let old = candidates.filter { task in
+            guard let completedDate = task.completedAt else { return false }
+            return completedDate < cutoff
+        }
+        for task in old {
+            let taskID = task.id
+            let existing = (try? modelContext.fetch(
+                FetchDescriptor<OutcomeRecord>(
+                    predicate: #Predicate { $0.taskID == taskID }
+                )
+            )) ?? []
+            guard existing.isEmpty else { continue }
+            let modelID = task.lastPipelineModelID
+            Task {
+                await tracker.recordOutcome(
+                    taskID: taskID,
+                    modelID: modelID,
+                    roleSlug: "",
+                    signal: .accepted,
+                    weight: 0.8
+                )
+            }
+        }
     }
 
     var body: some Scene {
