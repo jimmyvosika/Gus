@@ -143,6 +143,7 @@ struct MorningReviewView: View {
             Spacer()
             Button("Mark Reviewed") {
                 viewModel.markReviewed()
+                viewModel.refresh()
             }
             .buttonStyle(.bordered)
             .controlSize(.small)

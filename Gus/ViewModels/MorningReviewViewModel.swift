@@ -84,7 +84,9 @@ final class MorningReviewViewModel {
 
     // MARK: - Private Fetchers
 
-    /// Needs attention = awaiting human input OR isWaitingOn OR stale in_progress (>48h old).
+    /// Needs attention = awaiting human input OR isWaitingOn (stale >48h via waitingStateSince)
+    /// OR urgent OR reminder due.
+    /// Fields checked in ProjectTask: waitingStateSince: Date?, isUrgent: Bool, isReminderDue: Bool (computed).
     private func fetchNeedsAttention(now: Date) -> [ProjectTask] {
         let staleThreshold = now.addingTimeInterval(-172800) // 48h
         let allTasks = (try? modelContext.fetch(FetchDescriptor<ProjectTask>())) ?? []
@@ -93,11 +95,15 @@ final class MorningReviewViewModel {
             let isWaiting = task.isWaitingOn
             // Awaiting human confirmation/unblock
             let isAwaitingHuman = task.progressRaw == "awaiting_human"
-            // In-progress but not touched in 48h (no updatedAt, use createdAt as proxy)
-            let isStale = task.progressRaw == "in_progress"
-                && task.createdAt < staleThreshold
+            // Waiting state set >48h ago (truly stale waiting task)
+            let isStaleWaiting = task.waitingStateSince != nil
+                && task.waitingStateSince! < staleThreshold
                 && !task.isCompleted
-            return isWaiting || isAwaitingHuman || isStale
+            // Marked urgent by the user or pipeline
+            let isUrgent = task.isUrgent && !task.isCompleted
+            // Reminder is past due
+            let isReminderDue = task.isReminderDue && !task.isCompleted
+            return isWaiting || isAwaitingHuman || isStaleWaiting || isUrgent || isReminderDue
         }
         .sorted { $0.createdAt < $1.createdAt }
     }

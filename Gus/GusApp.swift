@@ -353,7 +353,8 @@ struct GusApp: App {
         let candidates = (try? modelContext.fetch(descriptor)) ?? []
         let old = candidates.filter { task in
             guard let completedDate = task.completedAt else { return false }
-            return completedDate < cutoff
+            // Only process tasks that are still in done state — guards against re-opened tasks
+            return completedDate < cutoff && task.progressRaw == "done"
         }
         for task in old {
             let taskID = task.id
@@ -368,7 +369,7 @@ struct GusApp: App {
                 await tracker.recordOutcome(
                     taskID: taskID,
                     modelID: modelID,
-                    roleSlug: task.staffingPlan?.assignments.last?.roleSlug ?? "",
+                    roleSlug: task.staffingPlan?.assignments.first(where: { $0.phase != "recruitment" })?.roleSlug ?? "",
                     signal: .accepted,
                     weight: 0.8
                 )
