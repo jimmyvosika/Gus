@@ -107,3 +107,77 @@ struct OutcomeTrackerTests {
         #expect(abs(matrix.effectiveScore - 66.0) < 0.01)
     }
 }
+
+@MainActor
+struct OutcomeTrackerActorTests {
+
+    private func makeTracker() -> (OutcomeTracker, ModelContext) {
+        let config = ModelConfiguration(isStoredInMemoryOnly: true)
+        let schema = Schema([OutcomeRecord.self, CalibrationMatrix.self, AuditEvent.self])
+        let container = try! ModelContainer(for: schema, configurations: config)
+        let ctx = ModelContext(container)
+        let ledger = AuditLedgerService(modelContext: ctx)
+        let tracker = OutcomeTracker(modelContext: ctx, auditLedger: ledger)
+        return (tracker, ctx)
+    }
+
+    @Test func recordOutcomeCreatesRecord() async throws {
+        let (tracker, ctx) = makeTracker()
+        await tracker.recordOutcome(
+            taskID: UUID(),
+            modelID: "llama3.2",
+            roleSlug: "software-engineer",
+            signal: .accepted
+        )
+        let records = try ctx.fetch(FetchDescriptor<OutcomeRecord>())
+        #expect(records.count == 1)
+        #expect(records[0].signalRaw == "accepted")
+        #expect(records[0].modelID == "llama3.2")
+        #expect(records[0].isAggregated == false)
+    }
+
+    @Test func aggregateOutcomesUpdatesMatrix() async throws {
+        let (tracker, ctx) = makeTracker()
+        let tid = UUID()
+        await tracker.recordOutcome(taskID: tid, modelID: "gemma3:12b", roleSlug: "product-manager", signal: .accepted)
+        await tracker.recordOutcome(taskID: tid, modelID: "gemma3:12b", roleSlug: "product-manager", signal: .edited)
+
+        await tracker.aggregateOutcomes()
+
+        let matrices = try ctx.fetch(FetchDescriptor<CalibrationMatrix>())
+        #expect(matrices.count == 1)
+        let m = matrices[0]
+        #expect(m.feedbackCount == 2)
+        #expect(m.feedbackScore != nil)
+        // first record: feedbackScore = 100.0
+        // second record: rolling avg = 100 * (1/(1+1)) + 60 * (1/(1+1)) = 50 + 30 = 80.0
+        #expect(abs(m.feedbackScore! - 80.0) < 0.01)
+
+        let records = try ctx.fetch(FetchDescriptor<OutcomeRecord>())
+        #expect(records.allSatisfy { $0.isAggregated == true })
+    }
+
+    @Test func aggregateOutcomesSkipsEmptyModelID() async throws {
+        let (tracker, ctx) = makeTracker()
+        // Record with empty modelID (unknown attribution)
+        await tracker.recordOutcome(taskID: UUID(), modelID: "", roleSlug: "software-engineer", signal: .accepted)
+        await tracker.aggregateOutcomes()
+
+        let matrices = try ctx.fetch(FetchDescriptor<CalibrationMatrix>())
+        #expect(matrices.isEmpty)
+
+        // Record is still marked aggregated (so we don't reprocess)
+        let records = try ctx.fetch(FetchDescriptor<OutcomeRecord>())
+        #expect(records.allSatisfy { $0.isAggregated == true })
+    }
+
+    @Test func aggregateOutcomesIsIdempotent() async throws {
+        let (tracker, ctx) = makeTracker()
+        await tracker.recordOutcome(taskID: UUID(), modelID: "claude-3-5-sonnet", roleSlug: "writer", signal: .accepted)
+        await tracker.aggregateOutcomes()
+        await tracker.aggregateOutcomes() // second call should process nothing new
+
+        let matrices = try ctx.fetch(FetchDescriptor<CalibrationMatrix>())
+        #expect(matrices[0].feedbackCount == 1) // still 1, not 2
+    }
+}
