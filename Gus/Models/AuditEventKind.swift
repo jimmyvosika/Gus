@@ -55,6 +55,9 @@ enum AuditEventKind: Codable, Sendable, Equatable {
     case calibrationFailed(runID: UUID, error: String)
     case matrixRebuilt(entriesUpdated: Int)
 
+    // Role versioning events
+    case agentRoleReverted(slug: String, fromVersion: String, toVersion: String)
+
     /// Stable string discriminator for SwiftData predicate filtering.
     var discriminator: String {
         switch self {
@@ -90,6 +93,7 @@ enum AuditEventKind: Codable, Sendable, Equatable {
         case .calibrationCompleted: "calibrationCompleted"
         case .calibrationFailed: "calibrationFailed"
         case .matrixRebuilt: "matrixRebuilt"
+        case .agentRoleReverted: "agentRoleReverted"
         }
     }
 }
