@@ -124,8 +124,11 @@ struct SettingsView: View {
                     )
                 case .calibration:
                     if let ctx = modelContext {
-                        CalibrationSettingsPane(roleCalibrationEngine: roleCalibrationEngine)
-                            .modelContext(ctx)
+                        CalibrationSettingsPane(
+                            roleCalibrationEngine: roleCalibrationEngine,
+                            ollamaService: ollamaService
+                        )
+                        .modelContext(ctx)
                     }
                 case .skills:
                     if let sps = skillPackageService, let ctx = modelContext {

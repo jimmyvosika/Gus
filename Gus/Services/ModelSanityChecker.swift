@@ -330,12 +330,15 @@ final class ModelSanityChecker: @unchecked Sendable {
     }
 
     private func loadReports() {
-        guard let data = try? Data(contentsOf: storageURL),
-              let decoded = try? JSONDecoder().decode([String: ModelSanityReport].self, from: data) else {
+        guard let data = try? Data(contentsOf: storageURL) else { return }
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601   // match the encoder in saveReports()
+        guard let decoded = try? decoder.decode([String: ModelSanityReport].self, from: data) else {
+            logger.error("Failed to decode sanity reports — file may be corrupt or from an older format")
             return
         }
         reports = decoded
-        logger.info("Loaded \(decoded.count) sanity reports")
+        logger.info("Loaded \(decoded.count) sanity report(s)")
     }
 
     private func saveReport(_ report: ModelSanityReport) {
