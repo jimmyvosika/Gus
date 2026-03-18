@@ -25,6 +25,13 @@ struct EmailSidebarView: View {
             .padding(.vertical, 8)
         }
         .frame(minWidth: 200)
+        .onAppear {
+            // Fallback seed: covers the case where the app-init seed ran on a secondary
+            // context and the @Query (main context) didn't receive the change notification.
+            if gusFilters.isEmpty {
+                GUSEmailFilter.seedDefaults(in: modelContext)
+            }
+        }
         .sheet(isPresented: $showFilterPicker) {
             GUSFilterPickerSheet(existingFilters: gusFilters)
         }
@@ -141,23 +148,35 @@ struct EmailSidebarView: View {
         VStack(alignment: .leading, spacing: 0) {
             sectionLabel("Outlook Folders")
             if let accountID = viewModel.selectedAccountID ?? viewModel.accounts.first?.id {
-                EmailFolderTreeView(
-                    folders: allFolders,
-                    accountID: accountID,
-                    selectedFolderID: Binding(
-                        get: { viewModel.selectedFolder?.folderID },
-                        set: { newID in
-                            viewModel.selectedFolder = allFolders.first { $0.folderID == newID }
-                            viewModel.selectedFilter = .all
-                            viewModel.refresh()
-                        }
-                    ),
-                    onDrop: { providerMessageID, folder in
-                        if let message = viewModel.messages.first(where: { $0.providerMessageID == providerMessageID }) {
-                            viewModel.moveToFolder(message, folder: folder)
-                        }
+                let accountFolders = allFolders.filter { $0.accountID == accountID }
+                if accountFolders.isEmpty {
+                    HStack(spacing: 6) {
+                        ProgressView().controlSize(.mini)
+                        Text("Syncing folders…")
+                            .font(.system(size: 11))
+                            .foregroundStyle(.tertiary)
                     }
-                )
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 4)
+                } else {
+                    EmailFolderTreeView(
+                        folders: allFolders,
+                        accountID: accountID,
+                        selectedFolderID: Binding(
+                            get: { viewModel.selectedFolder?.folderID },
+                            set: { newID in
+                                viewModel.selectedFolder = allFolders.first { $0.folderID == newID }
+                                viewModel.selectedFilter = .all
+                                viewModel.refresh()
+                            }
+                        ),
+                        onDrop: { providerMessageID, folder in
+                            if let message = viewModel.messages.first(where: { $0.providerMessageID == providerMessageID }) {
+                                viewModel.moveToFolder(message, folder: folder)
+                            }
+                        }
+                    )
+                }
             } else {
                 Text("No account connected")
                     .font(.system(size: 12))

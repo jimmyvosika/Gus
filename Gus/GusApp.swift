@@ -223,6 +223,7 @@ struct GusApp: App {
         let folderContext = ModelContext(container)
         let folderService = EmailFolderService(modelContext: folderContext)
         vm.emailSyncService.folderService = folderService
+        GUSEmailFilter.seedDefaults(in: container.mainContext)
         GUSEmailFilter.seedDefaults(in: folderContext)
 
         // Per-model personality calibration — empirically tests which model is best for each personality
