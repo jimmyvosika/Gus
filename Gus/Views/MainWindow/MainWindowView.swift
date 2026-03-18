@@ -8,6 +8,7 @@ struct MainWindowView: View {
     var simulatorAutomationService: SimulatorAutomationService?
     var healthTracker: ProviderHealthTracker?
     var outcomeTracker: OutcomeTracker?
+    var costTrendingService: CostTrendingService?
     @State private var selectedTab: String = "dashboard"
     @State private var pendingAgentTaskID: UUID?
 
@@ -37,9 +38,10 @@ struct MainWindowView: View {
 
             MorningReviewView(
                 modelContext: modelContext,
-                outcomeTracker: outcomeTracker
+                outcomeTracker: outcomeTracker,
+                costTrendingService: costTrendingService
             )
-            .tabItem { Label("Morning Review", systemImage: "sun.horizon") }
+            .tabItem { Label("Morning Review", systemImage: "sun.horizon.fill") }
             .tag("morningReview")
 
             AutopilotView(

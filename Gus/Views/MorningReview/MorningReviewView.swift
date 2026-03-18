@@ -3,17 +3,27 @@ import SwiftData
 
 struct MorningReviewView: View {
     @State private var viewModel: MorningReviewViewModel
+    private let costTrendingService: CostTrendingService?
     @State private var needsAttentionExpanded = true
     @State private var completedExpanded = true
     @State private var inProgressExpanded = false
     @State private var unblockedExpanded = false
     @State private var upcomingExpanded = false
 
-    init(modelContext: ModelContext, outcomeTracker: OutcomeTracker? = nil) {
+    init(modelContext: ModelContext, outcomeTracker: OutcomeTracker? = nil, costTrendingService: CostTrendingService? = nil) {
         _viewModel = State(initialValue: MorningReviewViewModel(
             modelContext: modelContext,
             outcomeTracker: outcomeTracker
         ))
+        self.costTrendingService = costTrendingService
+    }
+
+    private var allSectionsEmpty: Bool {
+        viewModel.needsAttention.isEmpty &&
+        viewModel.completedOvernight.isEmpty &&
+        viewModel.inProgress.isEmpty &&
+        viewModel.unblockedToday.isEmpty &&
+        viewModel.upcomingTasks.isEmpty
     }
 
     var body: some View {
@@ -22,92 +32,89 @@ struct MorningReviewView: View {
                 // Header
                 headerView
 
-                // Section 1: Needs Attention
-                if !viewModel.needsAttention.isEmpty {
-                    CollapsibleSection(
-                        title: "Needs Attention",
-                        count: viewModel.needsAttention.count,
-                        systemImage: "exclamationmark.triangle",
-                        tint: .orange,
-                        isExpanded: $needsAttentionExpanded
-                    ) {
-                        ForEach(viewModel.needsAttention) { task in
-                            MorningTaskRow(task: task, showLooksGood: false)
+                if allSectionsEmpty {
+                    emptyStateView
+                } else {
+                    // Section 1: Needs Attention
+                    if !viewModel.needsAttention.isEmpty {
+                        CollapsibleSection(
+                            title: "Needs Attention",
+                            count: viewModel.needsAttention.count,
+                            systemImage: "exclamationmark.triangle",
+                            tint: .orange,
+                            isExpanded: $needsAttentionExpanded
+                        ) {
+                            ForEach(viewModel.needsAttention) { task in
+                                MorningTaskRow(task: task, showLooksGood: false)
+                            }
                         }
                     }
-                }
 
-                // Section 2: Completed Overnight
-                if !viewModel.completedOvernight.isEmpty {
-                    CollapsibleSection(
-                        title: "Completed Overnight",
-                        count: viewModel.completedOvernight.count,
-                        systemImage: "checkmark.circle",
-                        tint: .green,
-                        isExpanded: $completedExpanded
-                    ) {
-                        ForEach(viewModel.completedOvernight) { task in
-                            MorningTaskRow(task: task, showLooksGood: true) {
-                                viewModel.recordLooksGood(task: task)
+                    // Section 2: Completed Overnight
+                    if !viewModel.completedOvernight.isEmpty {
+                        CollapsibleSection(
+                            title: "Completed Overnight",
+                            count: viewModel.completedOvernight.count,
+                            systemImage: "checkmark.circle",
+                            tint: .green,
+                            isExpanded: $completedExpanded
+                        ) {
+                            ForEach(viewModel.completedOvernight) { task in
+                                MorningTaskRow(task: task, showLooksGood: !task.lastPipelineModelID.isEmpty) {
+                                    viewModel.recordLooksGood(task: task)
+                                }
+                            }
+                        }
+                    }
+
+                    // Section 3: In Progress
+                    if !viewModel.inProgress.isEmpty {
+                        CollapsibleSection(
+                            title: "In Progress",
+                            count: viewModel.inProgress.count,
+                            systemImage: "arrow.clockwise",
+                            tint: .blue,
+                            isExpanded: $inProgressExpanded
+                        ) {
+                            ForEach(viewModel.inProgress) { task in
+                                MorningTaskRow(task: task, showLooksGood: false)
+                            }
+                        }
+                    }
+
+                    // Section 4: Unblocked Today
+                    if !viewModel.unblockedToday.isEmpty {
+                        CollapsibleSection(
+                            title: "Unblocked Today",
+                            count: viewModel.unblockedToday.count,
+                            systemImage: "lock.open",
+                            tint: .purple,
+                            isExpanded: $unblockedExpanded
+                        ) {
+                            ForEach(viewModel.unblockedToday) { task in
+                                MorningTaskRow(task: task, showLooksGood: false)
+                            }
+                        }
+                    }
+
+                    // Section 5: Cost Summary
+                    CostSummaryWidget(costTrendingService: costTrendingService)
+
+                    // Section 6: Upcoming
+                    if !viewModel.upcomingTasks.isEmpty {
+                        CollapsibleSection(
+                            title: "Upcoming",
+                            count: viewModel.upcomingTasks.count,
+                            systemImage: "calendar",
+                            tint: .secondary,
+                            isExpanded: $upcomingExpanded
+                        ) {
+                            ForEach(viewModel.upcomingTasks) { task in
+                                MorningTaskRow(task: task, showLooksGood: false)
                             }
                         }
                     }
                 }
-
-                // Section 3: In Progress
-                if !viewModel.inProgress.isEmpty {
-                    CollapsibleSection(
-                        title: "In Progress",
-                        count: viewModel.inProgress.count,
-                        systemImage: "arrow.clockwise",
-                        tint: .blue,
-                        isExpanded: $inProgressExpanded
-                    ) {
-                        ForEach(viewModel.inProgress) { task in
-                            MorningTaskRow(task: task, showLooksGood: false)
-                        }
-                    }
-                }
-
-                // Section 4: Unblocked Today
-                if !viewModel.unblockedToday.isEmpty {
-                    CollapsibleSection(
-                        title: "Unblocked Today",
-                        count: viewModel.unblockedToday.count,
-                        systemImage: "lock.open",
-                        tint: .purple,
-                        isExpanded: $unblockedExpanded
-                    ) {
-                        ForEach(viewModel.unblockedToday) { task in
-                            MorningTaskRow(task: task, showLooksGood: false)
-                        }
-                    }
-                }
-
-                // Section 5: Cost Summary (always visible)
-                costSummaryView
-
-                // Section 6: Upcoming
-                if !viewModel.upcomingTasks.isEmpty {
-                    CollapsibleSection(
-                        title: "Upcoming",
-                        count: viewModel.upcomingTasks.count,
-                        systemImage: "calendar",
-                        tint: .secondary,
-                        isExpanded: $upcomingExpanded
-                    ) {
-                        ForEach(viewModel.upcomingTasks) { task in
-                            MorningTaskRow(task: task, showLooksGood: false)
-                        }
-                    }
-                }
-
-                // Mark Reviewed button
-                Button("Mark as Reviewed") {
-                    viewModel.markReviewed()
-                }
-                .buttonStyle(.borderedProminent)
-                .padding(.top, 8)
             }
             .padding()
         }
@@ -125,24 +132,36 @@ struct MorningReviewView: View {
     }
 
     private var headerView: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text("Morning Review")
-                .font(.title2.bold())
-            Text("Since \(viewModel.lastReviewedAt.formatted(.relative(presentation: .named)))")
-                .font(.caption)
-                .foregroundStyle(.secondary)
+        HStack {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Morning Review")
+                    .font(.title2.bold())
+                Text("Since \(viewModel.lastReviewedAt.formatted(.relative(presentation: .named)))")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            Spacer()
+            Button("Mark Reviewed") {
+                viewModel.markReviewed()
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
         }
     }
 
-    private var costSummaryView: some View {
-        HStack {
-            Image(systemName: "dollarsign.circle")
-                .foregroundStyle(.secondary)
-            Text(viewModel.costSummary.description)
+    private var emptyStateView: some View {
+        VStack(spacing: 12) {
+            Image(systemName: "checkmark.seal.fill")
+                .font(.system(size: 48))
+                .foregroundStyle(.green)
+            Text("All clear!")
+                .font(.title3.bold())
+            Text("No tasks need your attention right now.")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
         }
-        .padding(.vertical, 8)
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 40)
     }
 }
 
@@ -197,6 +216,7 @@ private struct MorningTaskRow: View {
     let task: ProjectTask
     let showLooksGood: Bool
     var onLooksGood: (() -> Void)? = nil
+    @State private var didTapLooksGood = false
 
     var body: some View {
         HStack {
@@ -212,11 +232,17 @@ private struct MorningTaskRow: View {
             }
             Spacer()
             if showLooksGood, let action = onLooksGood {
-                Button("Looks Good") {
+                Button {
+                    guard !didTapLooksGood else { return }
+                    didTapLooksGood = true
                     action()
+                } label: {
+                    Label(didTapLooksGood ? "Noted" : "Looks Good",
+                          systemImage: didTapLooksGood ? "checkmark" : "hand.thumbsup")
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
+                .disabled(didTapLooksGood)
             }
         }
         .padding(.vertical, 4)

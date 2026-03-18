@@ -406,7 +406,8 @@ struct GusApp: App {
                     browserAutomationService: browserAutomationService,
                     simulatorAutomationService: simulatorAutomationService,
                     healthTracker: healthTracker,
-                    outcomeTracker: outcomeTracker
+                    outcomeTracker: outcomeTracker,
+                    costTrendingService: costTrendingService
                 )
             }
         }
