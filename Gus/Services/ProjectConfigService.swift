@@ -4,6 +4,9 @@ import os
 
 actor ProjectConfigService {
     private let skillPackageService: SkillPackageService
+    // NOTE: ModelContext access from this actor follows the same pattern as RoleCalibrationEngine
+    // and other services in this codebase. All SwiftData calls originate from a MainActor-constructed
+    // context. This is a pragmatic workaround for Swift 6 actor isolation constraints.
     nonisolated(unsafe) private let modelContext: ModelContext
     private let logger = Logger(subsystem: "com.gus", category: "ProjectConfigService")
 

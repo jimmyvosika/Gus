@@ -3,6 +3,9 @@ import SwiftData
 import os
 
 actor SkillPackageService {
+    // NOTE: ModelContext access from this actor follows the same pattern as RoleCalibrationEngine
+    // and other services in this codebase. All SwiftData calls originate from a MainActor-constructed
+    // context. This is a pragmatic workaround for Swift 6 actor isolation constraints.
     nonisolated(unsafe) private let modelContext: ModelContext
     private let logger = Logger(subsystem: "com.gus", category: "SkillPackageService")
 
@@ -115,7 +118,7 @@ actor SkillPackageService {
 
         let packageDir: URL
         if url.pathExtension == "zip" {
-            packageDir = try unzip(url)
+            packageDir = try await unzip(url)
         } else {
             packageDir = url
         }
@@ -205,17 +208,28 @@ actor SkillPackageService {
 
     // MARK: - Private
 
-    private func unzip(_ zipURL: URL) throws -> URL {
+    private func unzip(_ zipURL: URL) async throws -> URL {
         let dest = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: dest, withIntermediateDirectories: true)
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
         p.arguments = ["-xk", zipURL.path, dest.path]
-        try p.run()
-        p.waitUntilExit()
-        guard p.terminationStatus == 0 else {
-            throw SkillPackageError.unzipFailed(zipURL)
+
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            p.terminationHandler = { process in
+                if process.terminationStatus == 0 {
+                    continuation.resume()
+                } else {
+                    continuation.resume(throwing: SkillPackageError.unzipFailed(zipURL))
+                }
+            }
+            do {
+                try p.run()
+            } catch {
+                continuation.resume(throwing: error)
+            }
         }
+
         let contents = (try? FileManager.default.contentsOfDirectory(at: dest, includingPropertiesForKeys: nil)) ?? []
         return contents.first ?? dest
     }

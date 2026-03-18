@@ -30,6 +30,7 @@ struct ProjectSettingsView: View {
     @State private var exportConfigError: String? = nil
     @State private var showImportConfigPicker = false
     @State private var importConfigResult: ProjectImportResult? = nil
+    @State private var importConfigError: String? = nil
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -268,6 +269,9 @@ struct ProjectSettingsView: View {
                     if let result = importConfigResult {
                         Text("✓ Imported '\(result.projectName)': \(result.importResult.rolesImported) roles")
                             .font(.caption).foregroundStyle(.green)
+                    }
+                    if let err = importConfigError {
+                        Text("Error: \(err)").font(.caption).foregroundStyle(.red)
                     }
                 }
                 .padding(.vertical, 8)
@@ -521,12 +525,17 @@ struct ProjectSettingsView: View {
     private func importConfig(from url: URL) {
         guard let service = projectConfigService else { return }
         importConfigResult = nil
+        importConfigError = nil
         Task {
-            let result = try? await service.importProjectConfig(
-                from: url,
-                projectPath: project.localFolderPath
-            )
-            importConfigResult = result
+            do {
+                let result = try await service.importProjectConfig(
+                    from: url,
+                    projectPath: project.localFolderPath
+                )
+                importConfigResult = result
+            } catch {
+                importConfigError = error.localizedDescription
+            }
         }
     }
 }
