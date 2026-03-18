@@ -27,6 +27,7 @@ struct EmailSidebarView: View {
         .frame(minWidth: 200)
         .onAppear {
             seedGUSFiltersIfNeeded()
+            refreshFoldersIfNeeded()
         }
         .sheet(isPresented: $showFilterPicker) {
             GUSFilterPickerSheet(existingFilters: gusFilters)
@@ -204,6 +205,18 @@ struct EmailSidebarView: View {
     }
 
     // MARK: - Helpers
+
+    /// Same cross-context @Query gap as GUSEmailFilter — EmailFolder records are saved by
+    /// EmailFolderService's private ModelContext; container.mainContext may not observe the
+    /// initial write. Touch the newest folder record to post a change notification so @Query
+    /// refreshes. A direct fetch always sees the current store state regardless of context.
+    private func refreshFoldersIfNeeded() {
+        guard allFolders.isEmpty else { return }
+        let stored = (try? modelContext.fetch(FetchDescriptor<EmailFolder>())) ?? []
+        guard let first = stored.first else { return }
+        first.lastSyncAt = first.lastSyncAt   // no-op value change; triggers @Query refresh
+        try? modelContext.save()
+    }
 
     /// Ensures GUS filter chips are visible in the sidebar.
     ///

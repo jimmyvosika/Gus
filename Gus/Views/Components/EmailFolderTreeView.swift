@@ -8,7 +8,7 @@ struct EmailFolderTreeView: View {
     let onDrop: (String, EmailFolder) -> Void   // (providerMessageID, destinationFolder)
 
     var body: some View {
-        ForEach(Self.children(of: "", in: accountFolders), id: \.folderID) { folder in
+        ForEach(Self.rootFolders(in: accountFolders), id: \.folderID) { folder in
             FolderNodeView(
                 folder: folder,
                 allFolders: accountFolders,
@@ -21,6 +21,17 @@ struct EmailFolderTreeView: View {
 
     private var accountFolders: [EmailFolder] {
         folders.filter { $0.accountID == accountID }
+    }
+
+    /// Root folders are those whose parentFolderID is not the folderID of any known folder.
+    /// Exchange always stores a parentFolderId (the hidden MsgFolderRoot), so we cannot
+    /// rely on parentFolderID == "". Instead we treat any folder whose parent is absent
+    /// from the fetched list as a top-level node.
+    static func rootFolders(in folders: [EmailFolder]) -> [EmailFolder] {
+        let knownIDs = Set(folders.map(\.folderID))
+        return folders
+            .filter { !knownIDs.contains($0.parentFolderID) }
+            .sorted { $0.displayName < $1.displayName }
     }
 
     static func children(of parentID: String, in folders: [EmailFolder]) -> [EmailFolder] {
