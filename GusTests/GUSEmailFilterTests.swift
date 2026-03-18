@@ -23,6 +23,12 @@ struct GUSEmailFilterTests {
         #expect(filters[2].name == "Orders")
         #expect(filters[3].name == "Starred")
         #expect(filters[3].filterType == "starred")
+        #expect(filters[0].colorHex == "#4A8FFF")
+        #expect(filters[1].colorHex == "#FF9632")
+        #expect(filters[1].categoryRaw == "newsletters")
+        #expect(filters[2].colorHex == "#50C864")
+        #expect(filters[2].categoryRaw == "orders")
+        #expect(filters[3].colorHex == "#FFD032")
     }
 
     @Test("seedDefaults is idempotent")
