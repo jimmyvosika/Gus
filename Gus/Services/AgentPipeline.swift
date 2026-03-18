@@ -316,17 +316,7 @@ final class AgentPipeline: @unchecked Sendable {
         let completedTid = taskID
         let completedTaskDescriptor = FetchDescriptor<ProjectTask>(predicate: #Predicate { $0.id == completedTid })
         if let completedTask = try? modelContext.fetch(completedTaskDescriptor).first {
-            let completedRaw = AgentStepStatus.completed.rawValue
-            let completedStepsDescriptor = FetchDescriptor<AgentStep>(
-                predicate: #Predicate { $0.taskID == completedTid && $0.statusRaw == completedRaw },
-                sortBy: [SortDescriptor(\AgentStep.stepNumber)]
-            )
-            if let lastStep = (try? modelContext.fetch(completedStepsDescriptor))?.last,
-               !lastStep.providerRaw.isEmpty {
-                completedTask.lastPipelineModelID = "\(lastStep.providerRaw):\(lastStep.model.isEmpty ? "default" : lastStep.model)"
-            } else if let personality = activePersonality {
-                completedTask.lastPipelineModelID = personality.id
-            }
+            persistLastUsedModel(for: completedTask)
             try? modelContext.save()
         }
 
@@ -395,22 +385,34 @@ final class AgentPipeline: @unchecked Sendable {
         let resumedTid = taskID
         let resumedTaskDescriptor = FetchDescriptor<ProjectTask>(predicate: #Predicate { $0.id == resumedTid })
         if let resumedTask = try? modelContext.fetch(resumedTaskDescriptor).first {
-            let resumedCompletedRaw = AgentStepStatus.completed.rawValue
-            let resumedStepsDescriptor = FetchDescriptor<AgentStep>(
-                predicate: #Predicate { $0.taskID == resumedTid && $0.statusRaw == resumedCompletedRaw },
-                sortBy: [SortDescriptor(\AgentStep.stepNumber)]
-            )
-            if let lastStep = (try? modelContext.fetch(resumedStepsDescriptor))?.last,
-               !lastStep.providerRaw.isEmpty {
-                resumedTask.lastPipelineModelID = "\(lastStep.providerRaw):\(lastStep.model.isEmpty ? "default" : lastStep.model)"
-            } else if let personality = activePersonality {
-                resumedTask.lastPipelineModelID = personality.id
-            }
+            persistLastUsedModel(for: resumedTask)
             try? modelContext.save()
         }
 
         phase = .completed
         observer?.pipelineDidChangePhase(.completed, taskID: taskID)
+    }
+
+    // MARK: - Attribution Helper
+
+    /// Fetches the last completed AgentStep for the given task and writes its provider:model
+    /// string to `task.lastPipelineModelID`. If no valid step is found the property is left
+    /// unchanged — we deliberately do NOT fall back to a personality UUID because that would
+    /// create unattributable CalibrationMatrix entries.
+    private func persistLastUsedModel(for task: ProjectTask) {
+        let taskID = task.id
+        let completedRaw = AgentStepStatus.completed.rawValue
+        let stepDescriptor = FetchDescriptor<AgentStep>(
+            predicate: #Predicate { $0.taskID == taskID && $0.statusRaw == completedRaw }
+        )
+        let steps = (try? modelContext.fetch(stepDescriptor)) ?? []
+        let lastStep = steps.sorted { $0.createdAt < $1.createdAt }.last
+
+        if let s = lastStep, !s.providerRaw.isEmpty {
+            task.lastPipelineModelID = "\(s.providerRaw):\(s.model.isEmpty ? "default" : s.model)"
+        }
+        // If no valid step found, leave lastPipelineModelID as "" — do NOT write personality UUID
+        // as model ID since it would create unattributable CalibrationMatrix entries.
     }
 
     // MARK: - Phases

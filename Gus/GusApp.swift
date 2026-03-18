@@ -82,6 +82,20 @@ struct GusApp: App {
         OutcomeRecord.self
     ])
 
+    // MARK: - Daily Maintenance Gate
+
+    /// Returns true (and records today's date) only once per calendar day.
+    /// Prevents `aggregateOutcomes` and the passive outcome check from running
+    /// more than once per day across the 30-minute dmsTimer ticks.
+    private static func shouldRunDailyMaintenance() -> Bool {
+        let key = "outcomeTracker.lastMaintenanceDate"
+        let lastRun = UserDefaults.standard.object(forKey: key) as? Date ?? .distantPast
+        let calendar = Calendar.current
+        guard !calendar.isDateInToday(lastRun) else { return false }
+        UserDefaults.standard.set(Date(), forKey: key)
+        return true
+    }
+
     // MARK: - Migration from ShyftBlox
 
     /// Moves ~/.shyftblox → ~/.gus on first launch after rename
@@ -290,11 +304,13 @@ struct GusApp: App {
             auditLedger?.archiveIfNeeded()
             scheduler?.checkScheduleUnblocks()
             recruitment?.archiveUnusedRoles()
-            Task {
-                await capturedOutcomeTracker?.aggregateOutcomes()
-            }
-            Task { @MainActor in
-                GusApp.runPassiveOutcomeCheck(container: capturedContainer, tracker: capturedOutcomeTracker)
+            if GusApp.shouldRunDailyMaintenance() {
+                Task {
+                    await capturedOutcomeTracker?.aggregateOutcomes()
+                }
+                Task { @MainActor in
+                    GusApp.runPassiveOutcomeCheck(container: capturedContainer, tracker: capturedOutcomeTracker)
+                }
             }
         }
 
