@@ -412,6 +412,8 @@ struct CalibrationSettingsPane: View {
                                     .font(.caption.weight(.medium))
                                 Spacer()
                                 Button("Cancel") {
+                                    calibrationTask?.cancel()
+                                    calibrationTask = nil
                                     Task { await roleCalibrationEngine?.cancelCalibration() }
                                 }
                                 .font(.caption)
