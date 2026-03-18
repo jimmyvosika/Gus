@@ -113,8 +113,14 @@ final class OllamaService: @unchecked Sendable {
     func pull(model: String, onProgress: @escaping @Sendable (Double, String) -> Void) async throws {
         logger.info("Pulling model: \(model)")
 
-        activeDownloads[model] = OllamaDownloadState(progress: 0.0, status: "Starting download…")
-        defer { activeDownloads.removeValue(forKey: model) }
+        await MainActor.run {
+            activeDownloads[model] = OllamaDownloadState(progress: 0.0, status: "Starting download…")
+        }
+        defer {
+            Task { @MainActor in
+                activeDownloads.removeValue(forKey: model)
+            }
+        }
 
         let url = URL(string: "\(baseURL)/api/pull")!
         var request = URLRequest(url: url)
@@ -144,10 +150,14 @@ final class OllamaService: @unchecked Sendable {
             if let completed = json["completed"] as? Int64,
                let total = json["total"] as? Int64, total > 0 {
                 let progress = Double(completed) / Double(total)
-                activeDownloads[model] = OllamaDownloadState(progress: progress, status: status)
+                await MainActor.run {
+                    activeDownloads[model] = OllamaDownloadState(progress: progress, status: status)
+                }
                 onProgress(progress, status)
             } else {
-                activeDownloads[model] = OllamaDownloadState(progress: 0, status: status)
+                await MainActor.run {
+                    activeDownloads[model] = OllamaDownloadState(progress: 0, status: status)
+                }
                 onProgress(0, status)
             }
 
