@@ -1,0 +1,204 @@
+// Gus/Views/Email/EmailCommandBar.swift
+import SwiftUI
+
+struct EmailCommandBar: View {
+    @Bindable var viewModel: EmailCommandBarViewModel
+
+    var body: some View {
+        VStack(spacing: 0) {
+            // Inline response area — only shown when there's something to display
+            if let resp = viewModel.response {
+                responseArea(resp)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+
+            Divider()
+            inputRow
+        }
+        .background(.regularMaterial)
+        .overlay(alignment: .bottomTrailing) {
+            if let msg = viewModel.toastMessage {
+                toastView(message: msg)
+                    .padding()
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+        }
+        .animation(.easeInOut(duration: 0.2), value: viewModel.response != nil)
+        .animation(.easeInOut(duration: 0.2), value: viewModel.toastMessage)
+    }
+
+    // MARK: - Input Row
+
+    private var inputRow: some View {
+        HStack(spacing: 8) {
+            contextChip
+            TextField("Triage, search, or ask anything about your email…", text: $viewModel.inputText)
+                .textFieldStyle(.plain)
+                .font(.system(size: 12.5))
+                .onSubmit { viewModel.submit() }
+            if viewModel.isProcessing {
+                ProgressView().scaleEffect(0.7)
+            } else {
+                Button(action: viewModel.submit) {
+                    Image(systemName: "arrow.up.circle.fill")
+                        .font(.system(size: 20))
+                        .foregroundStyle(viewModel.inputText.isEmpty ? Color.secondary.opacity(0.3) : Color.accentColor)
+                }
+                .buttonStyle(.plain)
+                .disabled(viewModel.inputText.isEmpty)
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 9)
+    }
+
+    private var contextChip: some View {
+        HStack(spacing: 4) {
+            Image(systemName: "folder.fill")
+                .font(.system(size: 10))
+            Text(chipLabel)
+                .font(.system(size: 11))
+        }
+        .foregroundStyle(.secondary)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 4)
+        .background(.quaternary, in: Capsule())
+    }
+
+    private var chipLabel: String {
+        var parts = [viewModel.currentFolderName]
+        if let sender = viewModel.selectedEmailSender {
+            parts.append(sender)
+        }
+        return parts.joined(separator: " · ")
+    }
+
+    // MARK: - Response Area
+
+    @ViewBuilder
+    private func responseArea(_ resp: EmailCommandResponse) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .top, spacing: 10) {
+                Image(systemName: "sparkles")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(Color.accentColor)
+                    .frame(width: 20)
+
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(resp.summary)
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(.primary)
+
+                    // Clarify: tap-to-answer options
+                    if let question = resp.followUpQuestion {
+                        let intents = resp.intents
+                        if case .clarify(_, let options) = intents.first, !options.isEmpty {
+                            clarifyOptions(question: question, options: options)
+                        }
+                    }
+
+                    // Confirm mode: show action breakdown + confirm button
+                    if viewModel.confirmBeforeActing && resp.followUpQuestion == nil {
+                        HStack(spacing: 8) {
+                            Button("Do it") { viewModel.confirmAndExecute() }
+                                .buttonStyle(.borderedProminent)
+                                .controlSize(.small)
+                            Button("Cancel") { viewModel.response = nil }
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
+                        }
+                    }
+
+                    // Log link for history queries
+                    if let _ = resp.ledgerAnswer, !resp.ledgerRecordIDs.isEmpty {
+                        Button("See \(resp.ledgerRecordIDs.count) entry(s) in log →") {
+                            viewModel.showLogPanel = true
+                        }
+                        .font(.system(size: 11))
+                        .buttonStyle(.plain)
+                        .foregroundStyle(Color.accentColor)
+                    }
+                }
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color(nsColor: .controlBackgroundColor).opacity(0.6))
+    }
+
+    @ViewBuilder
+    private func clarifyOptions(question: String, options: [String]) -> some View {
+        EmailCommandFlowLayout(spacing: 6) {
+            ForEach(options, id: \.self) { option in
+                Button(option) {
+                    viewModel.inputText = option
+                    viewModel.submit()
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .font(.system(size: 11.5))
+            }
+        }
+    }
+
+    // MARK: - Toast
+
+    private func toastView(message: String) -> some View {
+        HStack(spacing: 10) {
+            Text(message)
+                .font(.system(size: 12))
+                .foregroundStyle(.primary)
+            Spacer()
+            if viewModel.pendingUndoRecordID != nil {
+                Button("Undo") { viewModel.undo() }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .font(.system(size: 11))
+            }
+            Button(action: viewModel.dismissToast) {
+                Image(systemName: "xmark")
+                    .font(.system(size: 10))
+                    .foregroundStyle(.secondary)
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10))
+        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(.separator, lineWidth: 0.5))
+        .frame(maxWidth: 380)
+        .shadow(color: .black.opacity(0.15), radius: 8, y: 2)
+        .task(id: message) {
+            try? await Task.sleep(for: .seconds(8))
+            withAnimation { viewModel.dismissToast() }
+        }
+    }
+}
+
+// Simple flow layout for clarify options
+// Renamed to EmailCommandFlowLayout to avoid potential name conflicts
+struct EmailCommandFlowLayout: Layout {
+    var spacing: CGFloat = 8
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout Void) -> CGSize {
+        let maxWidth = proposal.width ?? .infinity
+        var x: CGFloat = 0, y: CGFloat = 0, rowH: CGFloat = 0
+        for view in subviews {
+            let size = view.sizeThatFits(.unspecified)
+            if x + size.width > maxWidth && x > 0 { y += rowH + spacing; x = 0; rowH = 0 }
+            rowH = max(rowH, size.height)
+            x += size.width + spacing
+        }
+        return CGSize(width: maxWidth, height: y + rowH)
+    }
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout Void) {
+        var x = bounds.minX, y = bounds.minY, rowH: CGFloat = 0
+        for view in subviews {
+            let size = view.sizeThatFits(.unspecified)
+            if x + size.width > bounds.maxX && x > bounds.minX { y += rowH + spacing; x = bounds.minX; rowH = 0 }
+            view.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(size))
+            rowH = max(rowH, size.height)
+            x += size.width + spacing
+        }
+    }
+}
