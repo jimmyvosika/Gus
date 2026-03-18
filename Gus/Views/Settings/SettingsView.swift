@@ -15,6 +15,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
     case safety = "Safety"
     case budgets = "Budgets"
     case calibration = "Calibration"
+    case skills = "Skills"
 
     var id: String { rawValue }
 
@@ -33,6 +34,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
         case .safety: "shield.fill"
         case .budgets: "dollarsign.arrow.circlepath"
         case .calibration: "chart.bar.xaxis"
+        case .skills: "puzzlepiece.extension"
         }
     }
 }
@@ -53,6 +55,7 @@ struct SettingsView: View {
     var tokenBudgetMonitor: TokenBudgetMonitor?
     var budgetEnforcementService: BudgetEnforcementService?
     var roleCalibrationEngine: RoleCalibrationEngine?
+    var skillPackageService: SkillPackageService?
     var modelContext: ModelContext?
 
     private var selectedSection: Binding<SettingsSection> {
@@ -123,6 +126,12 @@ struct SettingsView: View {
                     if let ctx = modelContext {
                         CalibrationSettingsPane(roleCalibrationEngine: roleCalibrationEngine)
                             .modelContext(ctx)
+                    }
+                case .skills:
+                    if let sps = skillPackageService, let ctx = modelContext {
+                        SkillsSettingsPane(skillPackageService: sps, modelContext: ctx)
+                    } else {
+                        Text("Skills unavailable").foregroundStyle(.secondary)
                     }
                 }
             }

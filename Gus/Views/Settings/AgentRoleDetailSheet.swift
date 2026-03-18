@@ -7,6 +7,8 @@ struct AgentRoleDetailSheet: View {
     var onDuplicate: () -> Void
     var onToggleActive: () -> Void
     var onReset: (() -> Void)?
+    var onRevert: ((AgentRole) -> Void)?
+    @State private var diffingVersion: AgentRole? = nil
 
     var body: some View {
         ScrollView {
@@ -156,25 +158,64 @@ struct AgentRoleDetailSheet: View {
 
                 // Version History
                 if versionHistory.count > 1 {
-                    section("Version History") {
+                    section("Version History (\(versionHistory.count) versions)") {
                         ForEach(versionHistory) { version in
-                            HStack {
-                                Text(version.versionTag)
-                                    .font(.subheadline.monospaced())
-                                if version.isActive {
-                                    Text("active")
-                                        .font(.caption2)
-                                        .foregroundStyle(.green)
+                            VStack(spacing: 0) {
+                                HStack(alignment: .top) {
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        HStack(spacing: 6) {
+                                            Text(version.versionTag)
+                                                .font(.subheadline.monospaced())
+                                            if version.isActive {
+                                                Text("active")
+                                                    .font(.caption2).bold()
+                                                    .foregroundStyle(.green)
+                                            }
+                                            if version.isBuiltin {
+                                                Text("builtin")
+                                                    .font(.caption2)
+                                                    .foregroundStyle(.blue)
+                                            }
+                                        }
+                                        if !version.isActive {
+                                            let summary = diffSummaryLines(version)
+                                            ForEach(summary, id: \.self) { line in
+                                                Text(line)
+                                                    .font(.caption)
+                                                    .foregroundStyle(.secondary)
+                                            }
+                                        }
+                                        Text(version.createdAt, style: .date)
+                                            .font(.caption2)
+                                            .foregroundStyle(.tertiary)
+                                    }
+
+                                    Spacer()
+
+                                    if !version.isActive {
+                                        HStack(spacing: 6) {
+                                            Button("Diff") {
+                                                diffingVersion = version
+                                            }
+                                            .buttonStyle(.bordered)
+                                            .controlSize(.small)
+
+                                            if let onRevert {
+                                                Button("Revert") {
+                                                    onRevert(version)
+                                                }
+                                                .buttonStyle(.borderedProminent)
+                                                .controlSize(.small)
+                                                .tint(.orange)
+                                            }
+                                        }
+                                    }
                                 }
-                                if version.isBuiltin {
-                                    Text("builtin")
-                                        .font(.caption2)
-                                        .foregroundStyle(.blue)
+                                .padding(.vertical, 4)
+
+                                if version.id != versionHistory.last?.id {
+                                    Divider()
                                 }
-                                Spacer()
-                                Text(version.createdAt, style: .date)
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
                             }
                         }
                     }
@@ -183,6 +224,9 @@ struct AgentRoleDetailSheet: View {
             .padding()
         }
         .frame(minWidth: 450, minHeight: 400)
+        .sheet(item: $diffingVersion) { oldVersion in
+            AgentRoleDiffView(from: oldVersion, to: role)
+        }
     }
 
     @ViewBuilder
@@ -193,5 +237,17 @@ struct AgentRoleDetailSheet: View {
                 .foregroundStyle(.secondary)
             content()
         }
+    }
+
+    private func diffSummaryLines(_ version: AgentRole) -> [String] {
+        var changes: [String] = []
+        if version.promptHash != role.promptHash { changes.append("System prompt changed") }
+        if version.temperature != role.temperature {
+            changes.append("Temp: \(String(format: "%.1f", version.temperature)) → \(String(format: "%.1f", role.temperature))")
+        }
+        if version.negativeConstraintsData != role.negativeConstraintsData { changes.append("Constraints changed") }
+        if version.pipelinePhasesData != role.pipelinePhasesData { changes.append("Phases changed") }
+        if version.category != role.category { changes.append("Category changed") }
+        return changes.isEmpty ? ["Metadata only"] : changes
     }
 }

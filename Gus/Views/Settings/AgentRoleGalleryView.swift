@@ -81,7 +81,11 @@ struct AgentRoleGalleryView: View {
                 onReset: viewModel.versionHistory(for: role.slug).contains(where: { $0.isBuiltin && $0.versionTag == "v1" }) && !(role.isBuiltin && role.versionTag == "v1") ? {
                     viewModel.resetToBuiltin(role)
                     selectedRole = nil
-                } : nil
+                } : nil,
+                onRevert: { versionToRestore in
+                    viewModel.revertToVersion(versionToRestore, auditLedger: nil)
+                    selectedRole = nil
+                }
             )
         }
         .sheet(item: $editingRole) { role in

@@ -155,6 +155,49 @@ final class AgentRoleGalleryViewModel: @unchecked Sendable {
             .sorted { $0.createdAt > $1.createdAt }
     }
 
+    // MARK: - Diff
+
+    func diffSummary(old: AgentRole, new: AgentRole) -> [String] {
+        var changes: [String] = []
+        if old.promptHash != new.promptHash {
+            changes.append("System prompt changed")
+        }
+        if old.temperature != new.temperature {
+            changes.append("Temperature: \(String(format: "%.1f", old.temperature)) → \(String(format: "%.1f", new.temperature))")
+        }
+        if old.negativeConstraintsData != new.negativeConstraintsData {
+            changes.append("Negative constraints changed")
+        }
+        if old.pipelinePhasesData != new.pipelinePhasesData {
+            changes.append("Pipeline phases changed")
+        }
+        if old.category != new.category {
+            changes.append("Category: \(old.category) → \(new.category)")
+        }
+        return changes.isEmpty ? ["No field changes (metadata only)"] : changes
+    }
+
+    // MARK: - Revert
+
+    func revertToVersion(_ target: AgentRole, auditLedger: AuditLedgerService?) {
+        let slug = target.slug
+        let currentActive = roles.first(where: { $0.slug == slug && $0.isActive })
+        let fromTag = currentActive?.versionTag ?? "unknown"
+
+        for v in roles.filter({ $0.slug == slug }) {
+            v.isActive = false
+        }
+        target.isActive = true
+        try? modelContext.save()
+        loadRoles()
+
+        auditLedger?.record(
+            .agentRoleReverted(slug: slug, fromVersion: fromTag, toVersion: target.versionTag),
+            taskID: nil, personalityID: nil, modelID: nil
+        )
+        logger.info("Reverted \(slug) from \(fromTag) to \(target.versionTag)")
+    }
+
     // MARK: - Private
 
     private func pruneOldVersions(slug: String) {
@@ -170,5 +213,15 @@ final class AgentRoleGalleryViewModel: @unchecked Sendable {
                 modelContext.delete(old)
             }
         }
+    }
+}
+
+// MARK: - Testing
+
+extension AgentRoleGalleryViewModel {
+    static func __testMake() -> AgentRoleGalleryViewModel {
+        let config = ModelConfiguration(isStoredInMemoryOnly: true)
+        let container = try! ModelContainer(for: AgentRole.self, configurations: config)
+        return AgentRoleGalleryViewModel(modelContext: ModelContext(container))
     }
 }
