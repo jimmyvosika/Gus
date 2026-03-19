@@ -130,6 +130,50 @@ struct GmailProvider: EmailProviderProtocol, Sendable {
         throw EmailProviderError.apiError(501, "Gmail folder creation not yet supported")
     }
 
+    func fetchAttachmentMetadata(accessToken: String, messageID: String) async throws -> [AttachmentDTO] {
+        let urlString = "\(Self.baseURL)/messages/\(messageID)?format=full"
+        let data = try await apiRequest(url: urlString, accessToken: accessToken)
+        let message = try JSONDecoder().decode(GmailMessage.self, from: data)
+        var attachments: [AttachmentDTO] = []
+        collectAttachments(from: message.payload, into: &attachments)
+        return attachments
+    }
+
+    func downloadAttachment(accessToken: String, messageID: String, attachmentID: String) async throws -> Data {
+        let urlString = "\(Self.baseURL)/messages/\(messageID)/attachments/\(attachmentID)"
+        let data = try await apiRequest(url: urlString, accessToken: accessToken)
+        guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let base64Data = json["data"] as? String else {
+            throw EmailProviderError.invalidResponse
+        }
+        var base64 = base64Data
+            .replacingOccurrences(of: "-", with: "+")
+            .replacingOccurrences(of: "_", with: "/")
+        let remainder = base64.count % 4
+        if remainder > 0 { base64 += String(repeating: "=", count: 4 - remainder) }
+        guard let decoded = Data(base64Encoded: base64) else {
+            throw EmailProviderError.invalidResponse
+        }
+        return decoded
+    }
+
+    private func collectAttachments(from payload: GmailPayload?, into results: inout [AttachmentDTO]) {
+        guard let payload = payload else { return }
+        if let filename = payload.filename, !filename.isEmpty,
+           let attachmentId = payload.body?.attachmentId, !attachmentId.isEmpty {
+            results.append(AttachmentDTO(
+                id: attachmentId,
+                filename: filename,
+                contentType: payload.mimeType ?? "application/octet-stream",
+                fileSize: payload.body?.size ?? 0,
+                isInline: false
+            ))
+        }
+        for part in payload.parts ?? [] {
+            collectAttachments(from: part, into: &results)
+        }
+    }
+
     // MARK: - Private
 
     private func apiRequest(url: String, accessToken: String) async throws -> Data {
@@ -238,7 +282,9 @@ private struct GmailMessage: Codable {
             receivedAt = Date(timeIntervalSince1970: ms / 1000)
         }
 
-        return EmailMessageDTO(
+        let hasAttachments = hasAttachmentParts(payload: payload)
+
+        var dto = EmailMessageDTO(
             id: id,
             threadID: threadId ?? "",
             fromAddress: address,
@@ -256,6 +302,18 @@ private struct GmailMessage: Codable {
             unsubscribeURL: listUnsubscribe.isEmpty ? nil : listUnsubscribe,
             parentFolderID: ""
         )
+        dto.hasAttachments = hasAttachments
+        return dto
+    }
+
+    private func hasAttachmentParts(payload: GmailPayload?) -> Bool {
+        guard let payload = payload else { return false }
+        if let attachmentId = payload.body?.attachmentId, !attachmentId.isEmpty { return true }
+        for part in payload.parts ?? [] {
+            if let filename = part.filename, !filename.isEmpty { return true }
+            if hasAttachmentParts(payload: part) { return true }
+        }
+        return false
     }
 
     private func header(_ name: String, in headers: [GmailHeader]) -> String {
@@ -311,6 +369,7 @@ private struct GmailPayload: Codable {
     let headers: [GmailHeader]?
     let body: GmailBody?
     let parts: [GmailPayload]?
+    let filename: String?
 }
 
 private struct GmailHeader: Codable {
@@ -321,6 +380,7 @@ private struct GmailHeader: Codable {
 private struct GmailBody: Codable {
     let data: String?
     let size: Int?
+    let attachmentId: String?
 }
 
 // MARK: - Error
