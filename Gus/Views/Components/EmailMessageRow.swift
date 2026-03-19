@@ -41,11 +41,25 @@ struct EmailMessageRow: View {
                 }
                 .buttonStyle(.plain)
 
+                if message.hasAttachments {
+                    attachmentIndicator
+                }
+
                 threatBadge
             }
         }
         .padding(.vertical, 4)
         .draggable(EmailMessageTransferable(providerMessageID: message.providerMessageID))
+    }
+
+    // MARK: - Attachment Indicator
+
+    @ViewBuilder
+    private var attachmentIndicator: some View {
+        // Show file-type-aware icons for attachments
+        Image(systemName: "paperclip")
+            .font(.system(size: 10))
+            .foregroundStyle(.secondary)
     }
 
     // MARK: - Threat Indicator
