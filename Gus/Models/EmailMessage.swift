@@ -21,6 +21,7 @@ final class EmailMessage {
     var isRead: Bool = false
     var isStarred: Bool = false
     var isArchived: Bool = false
+    var hasAttachments: Bool = false
     var emailTypeRaw: String = ""
     var toneRaw: String = ""
     var urgencyRaw: String = ""
