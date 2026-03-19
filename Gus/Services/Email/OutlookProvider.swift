@@ -8,7 +8,7 @@ struct OutlookProvider: EmailProviderProtocol, Sendable {
 
     func fetchMessages(accessToken: String, since: Date?, pageToken: String?) async throws -> EmailFetchResult {
         var urlString = "\(Self.baseURL)/messages?$top=50&$orderby=receivedDateTime desc"
-        urlString += "&$select=id,conversationId,from,toRecipients,ccRecipients,subject,bodyPreview,body,isRead,flag,receivedDateTime,internetMessageHeaders,parentFolderId"
+        urlString += "&$select=id,conversationId,from,toRecipients,ccRecipients,subject,bodyPreview,body,isRead,flag,receivedDateTime,internetMessageHeaders,parentFolderId,hasAttachments"
 
         if let since = since {
             let iso = ISO8601DateFormatter().string(from: since)
@@ -193,7 +193,7 @@ struct OutlookProvider: EmailProviderProtocol, Sendable {
             urlString = deltaLink
         } else {
             // Initial sync — full fetch with $select and $top
-            urlString = "\(Self.baseURL)/mailFolders/\(folderID)/messages/delta?$top=200&$select=id,conversationId,from,toRecipients,ccRecipients,subject,bodyPreview,body,isRead,flag,receivedDateTime,internetMessageHeaders,parentFolderId"
+            urlString = "\(Self.baseURL)/mailFolders/\(folderID)/messages/delta?$top=200&$select=id,conversationId,from,toRecipients,ccRecipients,subject,bodyPreview,body,isRead,flag,receivedDateTime,internetMessageHeaders,parentFolderId,hasAttachments"
         }
 
         let data = try await apiRequest(url: urlString, accessToken: accessToken)
@@ -216,6 +216,37 @@ struct OutlookProvider: EmailProviderProtocol, Sendable {
             deltaLink: response.deltaLink ?? "",
             nextPageLink: response.nextLink
         )
+    }
+
+    func fetchAttachmentMetadata(accessToken: String, messageID: String) async throws -> [AttachmentDTO] {
+        let urlString = "\(Self.baseURL)/messages/\(messageID)/attachments?$select=id,name,contentType,size,isInline"
+        let data = try await apiRequest(url: urlString, accessToken: accessToken)
+        guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let values = json["value"] as? [[String: Any]] else {
+            return []
+        }
+        return values.compactMap { item in
+            guard let id = item["id"] as? String,
+                  let name = item["name"] as? String else { return nil }
+            return AttachmentDTO(
+                id: id,
+                filename: name,
+                contentType: item["contentType"] as? String ?? "application/octet-stream",
+                fileSize: item["size"] as? Int ?? 0,
+                isInline: item["isInline"] as? Bool ?? false
+            )
+        }
+    }
+
+    func downloadAttachment(accessToken: String, messageID: String, attachmentID: String) async throws -> Data {
+        let urlString = "\(Self.baseURL)/messages/\(messageID)/attachments/\(attachmentID)"
+        let data = try await apiRequest(url: urlString, accessToken: accessToken)
+        guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let contentBytes = json["contentBytes"] as? String,
+              let decoded = Data(base64Encoded: contentBytes) else {
+            throw EmailProviderError.invalidResponse
+        }
+        return decoded
     }
 
     // MARK: - Private
@@ -355,6 +386,7 @@ private struct OutlookMessage: Codable {
     let receivedDateTime: String?
     let internetMessageHeaders: [OutlookHeader]?
     let parentFolderId: String?
+    let hasAttachments: Bool?
 
     func toDTO() -> EmailMessageDTO {
         let fromAddr = from?.emailAddress?.address ?? ""
@@ -371,7 +403,7 @@ private struct OutlookMessage: Codable {
 
         let listUnsubscribe = internetMessageHeaders?.first(where: { $0.name?.lowercased() == "list-unsubscribe" })?.value ?? ""
 
-        return EmailMessageDTO(
+        var dto = EmailMessageDTO(
             id: id,
             threadID: conversationId ?? "",
             fromAddress: fromAddr,
@@ -389,6 +421,8 @@ private struct OutlookMessage: Codable {
             unsubscribeURL: listUnsubscribe.isEmpty ? nil : listUnsubscribe,
             parentFolderID: parentFolderId ?? ""
         )
+        dto.hasAttachments = hasAttachments ?? false
+        return dto
     }
 }
 
@@ -444,6 +478,7 @@ private struct OutlookDeltaItem: Codable {
     let receivedDateTime: String?
     let internetMessageHeaders: [OutlookHeader]?
     let parentFolderId: String?
+    let hasAttachments: Bool?
 
     // Removal marker (present when message was removed from folder)
     let removed: OutlookRemovedMarker?
@@ -453,7 +488,7 @@ private struct OutlookDeltaItem: Codable {
     enum CodingKeys: String, CodingKey {
         case id, conversationId, from, toRecipients, ccRecipients
         case subject, bodyPreview, body, isRead, flag
-        case receivedDateTime, internetMessageHeaders, parentFolderId
+        case receivedDateTime, internetMessageHeaders, parentFolderId, hasAttachments
         case removed = "@removed"
     }
 
@@ -473,7 +508,7 @@ private struct OutlookDeltaItem: Codable {
 
         let listUnsubscribe = internetMessageHeaders?.first(where: { $0.name?.lowercased() == "list-unsubscribe" })?.value ?? ""
 
-        return EmailMessageDTO(
+        var dto = EmailMessageDTO(
             id: id,
             threadID: conversationId ?? "",
             fromAddress: fromAddr,
@@ -491,6 +526,8 @@ private struct OutlookDeltaItem: Codable {
             unsubscribeURL: listUnsubscribe.isEmpty ? nil : listUnsubscribe,
             parentFolderID: parentFolderId ?? ""
         )
+        dto.hasAttachments = hasAttachments ?? false
+        return dto
     }
 }
 

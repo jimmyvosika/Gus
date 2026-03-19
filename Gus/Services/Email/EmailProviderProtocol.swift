@@ -18,6 +18,15 @@ struct EmailMessageDTO: Sendable {
     let hasUnsubscribeLink: Bool
     let unsubscribeURL: String?
     let parentFolderID: String
+    var hasAttachments: Bool = false
+}
+
+struct AttachmentDTO: Sendable {
+    let id: String
+    let filename: String
+    let contentType: String
+    let fileSize: Int
+    let isInline: Bool
 }
 
 /// Data for composing/sending an email.
@@ -119,6 +128,12 @@ protocol EmailProviderProtocol: Sendable {
 
     /// Create a new mail folder. Returns the created folder.
     func createFolder(accessToken: String, displayName: String, parentFolderID: String?) async throws -> EmailFolderDTO
+
+    /// Fetch attachment metadata for a message.
+    func fetchAttachmentMetadata(accessToken: String, messageID: String) async throws -> [AttachmentDTO]
+
+    /// Download attachment bytes.
+    func downloadAttachment(accessToken: String, messageID: String, attachmentID: String) async throws -> Data
 }
 
 extension EmailProviderProtocol {
@@ -126,5 +141,11 @@ extension EmailProviderProtocol {
 
     func fetchDelta(accessToken: String, folderID: String, deltaLink: String?) async throws -> DeltaSyncResult {
         throw EmailProviderError.apiError(501, "Delta sync not supported by this provider")
+    }
+
+    func fetchAttachmentMetadata(accessToken: String, messageID: String) async throws -> [AttachmentDTO] { [] }
+
+    func downloadAttachment(accessToken: String, messageID: String, attachmentID: String) async throws -> Data {
+        throw EmailProviderError.apiError(501, "Attachment download not supported")
     }
 }

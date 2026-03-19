@@ -11,6 +11,7 @@ struct EmailMessageDetailView: View {
     var onBlockSender: (() -> Void)? = nil
 
     @State private var showThreatDetails = false
+    @State private var showAttachmentDrawer = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -93,6 +94,21 @@ struct EmailMessageDetailView: View {
                             .help("User confirmed classification")
                     }
 
+                    if message.hasAttachments {
+                        Button {
+                            withAnimation { showAttachmentDrawer.toggle() }
+                        } label: {
+                            Label("Attachments", systemImage: "paperclip")
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundStyle(.blue)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3)
+                                .background(Color.blue.opacity(0.12))
+                                .clipShape(Capsule())
+                        }
+                        .buttonStyle(.plain)
+                    }
+
                     Spacer()
 
                     HStack(spacing: 8) {
@@ -161,6 +177,13 @@ struct EmailMessageDetailView: View {
             .padding()
 
             Divider()
+
+            // Attachment Drawer
+            if message.hasAttachments && showAttachmentDrawer {
+                EmailAttachmentDrawer(messageID: message.id)
+                    .transition(.move(edge: .top).combined(with: .opacity))
+                Divider()
+            }
 
             // Body
             if !message.bodyHTML.isEmpty {

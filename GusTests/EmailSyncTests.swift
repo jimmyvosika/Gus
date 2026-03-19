@@ -125,6 +125,19 @@ final class MockEmailProvider: EmailProviderProtocol, @unchecked Sendable {
         guard let result = createFolderResult else { throw EmailProviderError.invalidResponse }
         return result
     }
+
+    var fetchAttachmentMetadataResult: [AttachmentDTO] = []
+    var downloadAttachmentResult: Data = Data()
+
+    func fetchAttachmentMetadata(accessToken: String, messageID: String) async throws -> [AttachmentDTO] {
+        if let error = shouldThrow { throw error }
+        return fetchAttachmentMetadataResult
+    }
+
+    func downloadAttachment(accessToken: String, messageID: String, attachmentID: String) async throws -> Data {
+        if let error = shouldThrow { throw error }
+        return downloadAttachmentResult
+    }
 }
 
 final class EmailSyncTests: XCTestCase {

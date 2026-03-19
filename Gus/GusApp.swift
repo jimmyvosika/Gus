@@ -81,7 +81,8 @@ struct GusApp: App {
         CalibrationMatrix.self,
         OutcomeRecord.self,
         GUSEmailFilter.self,
-        EmailActionRecord.self
+        EmailActionRecord.self,
+        EmailAttachment.self
     ])
 
     // MARK: - Daily Maintenance Gate

@@ -31,6 +31,15 @@ final class EmailSyncService: @unchecked Sendable {
     /// Confirmation pattern service for progressive autonomy
     var confirmationPatternService: ConfirmationPatternService?
 
+    /// Attachment service for downloading and managing email attachments
+    nonisolated(unsafe) private var _attachmentService: EmailAttachmentService?
+    @MainActor private var attachmentService: EmailAttachmentService {
+        if let svc = _attachmentService { return svc }
+        let svc = EmailAttachmentService(modelContext: modelContext)
+        _attachmentService = svc
+        return svc
+    }
+
     /// Queue of failed server actions awaiting retry
     private var pendingActions: [PendingEmailAction] = []
     /// Provider message IDs of messages GUS just moved — suppress @removed events for these
@@ -276,6 +285,52 @@ final class EmailSyncService: @unchecked Sendable {
                         }
 
                         msg.assignGusCategory()
+
+                        // Attachment sync: fetch metadata and apply download policy
+                        if dto.hasAttachments {
+                            msg.hasAttachments = true
+                            let msgID = msg.id
+                            let msgProviderID = dto.id
+                            let senderAddr = dto.fromAddress.lowercased()
+                            let msgThreatCategory = msg.threatCategory
+                            let capturedToken = token
+                            let capturedAccountID = account.id
+                            Task { @MainActor [weak self] in
+                                guard let self else { return }
+                                do {
+                                    let attachmentMeta = try await provider.fetchAttachmentMetadata(
+                                        accessToken: capturedToken,
+                                        messageID: msgProviderID
+                                    )
+                                    guard !attachmentMeta.isEmpty else { return }
+
+                                    let contactDescriptor = FetchDescriptor<EmailContact>(
+                                        predicate: #Predicate { $0.emailAddress == senderAddr }
+                                    )
+                                    let senderContact = try? self.modelContext.fetch(contactDescriptor).first
+                                    let trust = senderContact?.userTrustLevel ?? .neutral
+                                    let hasAutoRule = self.findFullyAutonomousRule(senderAddress: senderAddr, accountID: capturedAccountID)
+
+                                    let msgDesc = FetchDescriptor<EmailMessage>(
+                                        predicate: #Predicate { $0.id == msgID }
+                                    )
+                                    guard let currentMsg = try? self.modelContext.fetch(msgDesc).first else { return }
+
+                                    await self.attachmentService.processNewAttachments(
+                                        message: currentMsg,
+                                        metadataList: attachmentMeta,
+                                        threatCategory: msgThreatCategory,
+                                        senderTrust: trust,
+                                        hasAutomationRule: hasAutoRule,
+                                        provider: provider,
+                                        accessToken: capturedToken,
+                                        accountID: capturedAccountID
+                                    )
+                                } catch {
+                                    self.logger.warning("Failed to fetch attachment metadata for \(msgProviderID): \(error.localizedDescription)")
+                                }
+                            }
+                        }
                     }
                 }
 
@@ -474,6 +529,50 @@ final class EmailSyncService: @unchecked Sendable {
                                 )
                             }
                             msg.assignGusCategory()
+
+                            // Attachment sync: fetch metadata and apply download policy
+                            if dto.hasAttachments {
+                                msg.hasAttachments = true
+                                let msgID = msg.id
+                                let msgProviderID = dto.id
+                                let senderAddr = dto.fromAddress.lowercased()
+                                let msgThreatCategory = msg.threatCategory
+                                Task { @MainActor [weak self] in
+                                    guard let self else { return }
+                                    do {
+                                        let attachmentMeta = try await provider.fetchAttachmentMetadata(
+                                            accessToken: accessToken,
+                                            messageID: msgProviderID
+                                        )
+                                        guard !attachmentMeta.isEmpty else { return }
+
+                                        let contactDescriptor = FetchDescriptor<EmailContact>(
+                                            predicate: #Predicate { $0.emailAddress == senderAddr }
+                                        )
+                                        let senderContact = try? self.modelContext.fetch(contactDescriptor).first
+                                        let trust = senderContact?.userTrustLevel ?? .neutral
+                                        let hasAutoRule = self.findFullyAutonomousRule(senderAddress: senderAddr, accountID: accountID)
+
+                                        let msgDesc = FetchDescriptor<EmailMessage>(
+                                            predicate: #Predicate { $0.id == msgID }
+                                        )
+                                        guard let currentMsg = try? self.modelContext.fetch(msgDesc).first else { return }
+
+                                        await self.attachmentService.processNewAttachments(
+                                            message: currentMsg,
+                                            metadataList: attachmentMeta,
+                                            threatCategory: msgThreatCategory,
+                                            senderTrust: trust,
+                                            hasAutomationRule: hasAutoRule,
+                                            provider: provider,
+                                            accessToken: accessToken,
+                                            accountID: accountID
+                                        )
+                                    } catch {
+                                        self.logger.warning("Failed to fetch attachment metadata for \(msgProviderID): \(error.localizedDescription)")
+                                    }
+                                }
+                            }
 
                             // Auto-move: check trusted sender override, then move to GUS folder
                             if let folderSvc = folderService, var category = msg.gusCategory {
@@ -953,6 +1052,17 @@ final class EmailSyncService: @unchecked Sendable {
         )
         guard let rules = try? modelContext.fetch(desc) else { return nil }
         return rules.first(where: { $0.matches(senderAddress: addr) })?.gusCategory
+    }
+
+    @MainActor
+    private func findFullyAutonomousRule(senderAddress: String, accountID: UUID) -> Bool {
+        let desc = FetchDescriptor<EmailAutoRule>(
+            predicate: #Predicate<EmailAutoRule> { $0.accountID == accountID && $0.isEnabled == true && $0.isFullyAutonomous == true }
+        )
+        guard let rules = try? modelContext.fetch(desc) else { return false }
+        return rules.contains { (rule: EmailAutoRule) in
+            rule.matches(senderAddress: senderAddress)
+        }
     }
 
     // MARK: - Private Push Helpers
