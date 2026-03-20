@@ -771,14 +771,123 @@ final class CognitiveLayerTests: XCTestCase {
         )
         XCTAssertEqual(record.initiator, "task_pipeline")
         XCTAssertTrue(
-            record.selectionReasoning.contains("Cognitive path replaced") || record.selectionReasoning.contains("Legacy preferred"),
-            "Comparison context should mention cognitive vs legacy routing; got: \(record.selectionReasoning)"
+            record.selectionReasoning.contains("smart-path") || record.selectionReasoning.contains("Would-have-used first call"),
+            "Comparison context should mention smart path and would-have-used; got: \(record.selectionReasoning)"
         )
         if record.executionOutcome == .succeeded, !record.reasoningSummary.isEmpty {
             XCTAssertTrue(
-                record.reasoningSummary.contains("FallbackChainExecutor first-call skipped") || record.reasoningSummary.contains("step 1"),
-                "Success path should document executor skip or step; got: \(record.reasoningSummary)"
+                record.reasoningSummary.contains("Smart path:") || record.reasoningSummary.contains("step 1"),
+                "Success path should document smart-path skip or step; got: \(record.reasoningSummary)"
             )
         }
+    }
+
+    @MainActor
+    func testProcessTaskPipelineStepExecutionLegacyPathWording() async {
+        let config = ModelConfiguration(isStoredInMemoryOnly: true)
+        let container = try! ModelContainer(for: DecisionRecordEntity.self, configurations: config)
+        let ctx = ModelContext(container)
+        let mockOllama = OllamaService()
+        let orchestrator = ModelOrchestrator(
+            ollamaService: mockOllama,
+            modelRouter: nil,
+            fallbackExecutor: nil
+        )
+        let engine = CognitiveEngine(
+            modelOrchestrator: orchestrator,
+            safetyGateway: SafetyGateway(policyEngine: nil),
+            skillEngine: SkillEngine(skillRouter: EmailSkillRouter()),
+            verifierLayer: VerifierLayer(modelOrchestrator: orchestrator),
+            decisionPersistence: DecisionPersistence(modelContext: ctx)
+        )
+        let cognitiveCtx = ContextBuilder.buildFromStepExecution(
+            taskTitle: "T",
+            projectName: nil,
+            projectID: nil,
+            stepTitle: "S",
+            stepInstruction: "i",
+            stepNumber: 1,
+            executionType: "api",
+            previousStepSummaries: [],
+            taskSpecSummary: nil,
+            taskSuccessCriteria: [],
+            recentTaskMessages: [],
+            attachmentSummaries: [],
+            projectIntelSnippets: []
+        )
+        let (_, record) = await engine.processTaskPipelineStepExecution(
+            prompt: "x",
+            context: cognitiveCtx,
+            stepNumber: 1,
+            stepTitle: "S",
+            legacyPreferredProvider: "openai",
+            legacyPreferredModel: "gpt-4",
+            firstCallRuntimePath: .legacyProviderLoop
+        )
+        XCTAssertTrue(
+            record.selectionReasoning.contains("legacy-path") || record.selectionReasoning.contains("legacy path"),
+            "Expected legacy-path comparison wording; got: \(record.selectionReasoning)"
+        )
+    }
+
+    // MARK: - v1.6 Milestone 2: DecisionPersistence volume for step runtime
+
+    @MainActor
+    func testShouldPersist_routineStepGenerationSuccessEphemeral() {
+        let persistence = DecisionPersistence(modelContext: context)
+        let routine = DecisionRecord(
+            initiator: "task_pipeline",
+            sourceCommand: "long prompt",
+            chosenProvider: "ollama",
+            chosenModel: "llama3",
+            escalationOccurred: false,
+            confidence: 0.85,
+            reasoningSummary: "Step ok",
+            fallbackUsed: false,
+            safetyOutcome: .bypassed,
+            executionOutcome: .succeeded,
+            affectedResourceIDs: ["task:\(UUID().uuidString)", "step:\(UUID().uuidString)"]
+        )
+        XCTAssertFalse(
+            persistence.shouldPersist(routine),
+            "Routine step generation success should stay ephemeral to limit volume"
+        )
+    }
+
+    @MainActor
+    func testShouldPersist_stepGenerationFallbackStillPersists() {
+        let persistence = DecisionPersistence(modelContext: context)
+        let rec = DecisionRecord(
+            initiator: "task_pipeline",
+            sourceCommand: "p",
+            chosenProvider: "ollama",
+            chosenModel: "m",
+            confidence: 0.85,
+            reasoningSummary: "fallback",
+            fallbackUsed: true,
+            safetyOutcome: .bypassed,
+            executionOutcome: .succeeded,
+            affectedResourceIDs: ["step:\(UUID().uuidString)"]
+        )
+        XCTAssertTrue(persistence.shouldPersist(rec))
+    }
+
+    @MainActor
+    func testShouldPersist_escalationPersistsEvenWhenRoutineShape() {
+        let persistence = DecisionPersistence(modelContext: context)
+        let rec = DecisionRecord(
+            initiator: "task_pipeline",
+            sourceCommand: "p",
+            chosenProvider: "openai",
+            chosenModel: "m",
+            escalationOccurred: true,
+            confidence: 0.85,
+            reasoningSummary: "escalated",
+            fallbackUsed: false,
+            safetyOutcome: .bypassed,
+            executionOutcome: .succeeded,
+            affectedResourceIDs: ["step:\(UUID().uuidString)"]
+        )
+        XCTAssertTrue(persistence.shouldPersist(rec))
     }
 }
