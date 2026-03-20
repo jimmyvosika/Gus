@@ -266,6 +266,17 @@ struct GusApp: App {
         council.calibrationEngine = calibration
         vm.agentScheduler.calibrationEngine = calibration
         self.calibrationEngine = calibration
+        
+        // Brain unification Phase A: Wire ModelOrchestrator and DecisionPersistence for council routing
+        let councilDecisionContext = ModelContext(container)
+        let councilOrchestratorService = ModelOrchestrator(
+            ollamaService: vm.ollamaService,
+            modelRouter: councilRouter,
+            fallbackExecutor: councilRouter.fallbackExecutor
+        )
+        let councilDecisionPersistence = DecisionPersistence(modelContext: councilDecisionContext)
+        council.modelOrchestrator = councilOrchestratorService
+        council.decisionPersistence = councilDecisionPersistence
 
         // Enhanced Circuit Breakers
         let circuitBreakerContext = ModelContext(container)

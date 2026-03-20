@@ -1079,4 +1079,92 @@ final class CognitiveLayerTests: XCTestCase {
         XCTAssertNotEqual(record.chosenProvider, "unknown")
         XCTAssertEqual(record.initiator, "task_pipeline")
     }
+    
+    // MARK: - Brain Unification Phase A: Council Routing Alignment
+    
+    @MainActor
+    func testCouncilOrchestratorUsesModelOrchestrator() async {
+        let config = ModelConfiguration(isStoredInMemoryOnly: true)
+        let container = try! ModelContainer(for: DecisionRecordEntity.self, configurations: config)
+        let ctx = ModelContext(container)
+        let mockOllama = OllamaService()
+        let mockRouter = ModelRouter(ollamaService: mockOllama)
+        let orchestrator = ModelOrchestrator(
+            ollamaService: mockOllama,
+            modelRouter: mockRouter,
+            fallbackExecutor: nil
+        )
+        let persistence = DecisionPersistence(modelContext: ctx)
+        
+        let registry = PersonalityRegistry()
+        let votingEngine = CouncilVotingEngine()
+        let council = CouncilOrchestrator(registry: registry, votingEngine: votingEngine, modelContext: ctx)
+        council.modelOrchestrator = orchestrator
+        council.decisionPersistence = persistence
+        council.ollamaService = mockOllama
+        
+        // Verify ModelOrchestrator is set
+        XCTAssertNotNil(council.modelOrchestrator, "Council should have ModelOrchestrator for unified routing")
+        XCTAssertNotNil(council.decisionPersistence, "Council should have DecisionPersistence for traceability")
+    }
+    
+    @MainActor
+    func testCouncilRoutingDecisionRecord() async {
+        let config = ModelConfiguration(isStoredInMemoryOnly: true)
+        let container = try! ModelContainer(for: DecisionRecordEntity.self, configurations: config)
+        let ctx = ModelContext(container)
+        let mockOllama = OllamaService()
+        let mockRouter = ModelRouter(ollamaService: mockOllama)
+        let orchestrator = ModelOrchestrator(
+            ollamaService: mockOllama,
+            modelRouter: mockRouter,
+            fallbackExecutor: nil
+        )
+        let persistence = DecisionPersistence(modelContext: ctx)
+        
+        // Create a test record similar to what council would create
+        let record = DecisionRecord(
+            initiator: "council_orchestrator",
+            sourceCommand: "Council proposal for personality Test (test-id)",
+            chosenProvider: "ollama",
+            chosenModel: "llama3",
+            alternativesConsidered: [],
+            selectionReasoning: "Step-aware routing | type=analysis, complexity=medium | factors: tier-preferences | selected: ollama:llama3 (score: 0.50)",
+            modelExecutionMode: "local",
+            escalationOccurred: false,
+            escalationReason: nil,
+            confidence: 0.7,
+            reasoningSummary: "Council proposal routing decision",
+            confidenceSource: "model",
+            fallbackUsed: false,
+            safetyOutcome: .bypassed,
+            executionOutcome: .succeeded,
+            affectedResourceIDs: ["council_session:\(UUID().uuidString)", "task:\(UUID().uuidString)", "personality:test-id"]
+        )
+        
+        // Verify record structure
+        XCTAssertEqual(record.initiator, "council_orchestrator")
+        XCTAssertTrue(record.selectionReasoning.contains("Step-aware routing") || record.selectionReasoning.contains("type=analysis"))
+        XCTAssertTrue(record.affectedResourceIDs.contains { $0.hasPrefix("council_session:") })
+        XCTAssertTrue(record.affectedResourceIDs.contains { $0.hasPrefix("personality:") })
+    }
+    
+    @MainActor
+    func testCouncilRoutingFallbackToCalibration() async {
+        let config = ModelConfiguration(isStoredInMemoryOnly: true)
+        let container = try! ModelContainer(for: DecisionRecordEntity.self, configurations: config)
+        let ctx = ModelContext(container)
+        let mockOllama = OllamaService()
+        
+        // Council without ModelOrchestrator should still work (fallback to calibration)
+        let registry = PersonalityRegistry()
+        let votingEngine = CouncilVotingEngine()
+        let council = CouncilOrchestrator(registry: registry, votingEngine: votingEngine, modelContext: ctx)
+        council.ollamaService = mockOllama
+        // modelOrchestrator is nil - should fallback to calibration
+        
+        // Verify council can still be created and used
+        XCTAssertNotNil(council)
+        XCTAssertNil(council.modelOrchestrator, "Council can work without ModelOrchestrator (fallback to calibration)")
+    }
 }

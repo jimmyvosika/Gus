@@ -14,6 +14,8 @@ final class CouncilOrchestrator: @unchecked Sendable {
     var questionRouter: QuestionRouter?
     var calibrationEngine: PersonalityCalibrationEngine?
     var auditLedger: AuditLedgerService?
+    var modelOrchestrator: ModelOrchestrator?  // Brain unification Phase A: unified routing
+    var decisionPersistence: DecisionPersistence?  // Brain unification Phase A: routing traceability
 
     // Active session state
     private(set) var activeSession: CouncilSession?
@@ -155,6 +157,18 @@ final class CouncilOrchestrator: @unchecked Sendable {
                 id: "consensus-builder", name: "Consensus Builder", category: .strategy,
                 mission: "Merge proposals", thinkingStyle: "Integrative", priorities: ["synthesis"]
             )) {
+                // Brain unification Phase A: Record routing decision
+                await recordCouncilRoutingDecision(
+                    personalityID: "consensus-builder",
+                    personalityName: "Consensus Builder",
+                    provider: mergeResult.provider,
+                    model: mergeResult.model,
+                    routingReasoning: mergeResult.routingReasoning,
+                    councilSessionID: session.id,
+                    taskID: taskID,
+                    purpose: "council_merge"
+                )
+                
                 let mergeMsg = TaskMessage(taskID: taskID, content: mergeResult.output, sender: .ai, messageType: .text)
                 mergeMsg.timelineEventTypeRaw = TimelineEventType.councilDecision.rawValue
                 mergeMsg.isCollapsible = true
@@ -260,6 +274,18 @@ final class CouncilOrchestrator: @unchecked Sendable {
 
         guard let result = await callLLM(prompt: prompt, personality: personality) else { return }
 
+        // Brain unification Phase A: Record routing decision
+        await recordCouncilRoutingDecision(
+            personalityID: personality.id,
+            personalityName: personality.name,
+            provider: result.provider,
+            model: result.model,
+            routingReasoning: result.routingReasoning,
+            councilSessionID: session.id,
+            taskID: session.taskID,
+            purpose: "council_proposal"
+        )
+
         let msg = TaskMessage(taskID: session.taskID, content: result.output, sender: .ai, messageType: .text)
         msg.timelineEventTypeRaw = TimelineEventType.councilProposal.rawValue
         msg.isCollapsible = true
@@ -343,6 +369,18 @@ final class CouncilOrchestrator: @unchecked Sendable {
         """
 
         guard let result = await callLLM(prompt: prompt, personality: personality) else { return }
+
+        // Brain unification Phase A: Record routing decision
+        await recordCouncilRoutingDecision(
+            personalityID: personality.id,
+            personalityName: personality.name,
+            provider: result.provider,
+            model: result.model,
+            routingReasoning: result.routingReasoning,
+            councilSessionID: session.id,
+            taskID: session.taskID,
+            purpose: "council_critique"
+        )
 
         let msg = TaskMessage(taskID: session.taskID, content: result.output, sender: .ai, messageType: .text)
         msg.timelineEventTypeRaw = TimelineEventType.councilCritique.rawValue
@@ -441,6 +479,18 @@ final class CouncilOrchestrator: @unchecked Sendable {
         """
 
         guard let result = await callLLM(prompt: prompt, personality: voter) else { return [] }
+        
+        // Brain unification Phase A: Record routing decision for voting
+        await recordCouncilRoutingDecision(
+            personalityID: voter.id,
+            personalityName: voter.name,
+            provider: result.provider,
+            model: result.model,
+            routingReasoning: result.routingReasoning,
+            councilSessionID: session.id,
+            taskID: session.taskID,
+            purpose: "council_vote"
+        )
 
         // Parse JSON votes from response
         return parseVotes(from: result.output, voterID: voter.id, sessionID: session.id, proposalAuthors: proposalAuthors)
@@ -488,13 +538,51 @@ final class CouncilOrchestrator: @unchecked Sendable {
         let output: String
         let provider: String
         let model: String
+        let routingReasoning: String?  // Brain unification Phase A: trace routing decisions
     }
 
     private func callLLM(prompt: String, personality: AgentPersonality) async -> LLMResult? {
-        // Build preferred model from calibration scores (if available)
+        // Brain unification Phase A: Use ModelOrchestrator for routing decisions
+        var selectedProvider: String?
+        var selectedModel: String?
+        var routingReasoning: String?
+        
+        if let orchestrator = modelOrchestrator {
+            // Use step-aware routing for council calls (analysis type, medium complexity)
+            let selection = await orchestrator.selectModelForStepExecution(
+                stepType: .analysis,
+                complexity: .medium,
+                personalityID: personality.id,
+                preferredModelID: personality.bestModelID,
+                forceLocal: false
+            )
+            
+            if selection.provider != "none" {
+                selectedProvider = selection.provider
+                selectedModel = selection.model
+                routingReasoning = selection.reasoning
+                logger.info("Council routing (personality=\(personality.id)): \(selection.provider):\(selection.model) | \(selection.reasoning)")
+            }
+        }
+        
+        // Build preferred model tuple for FallbackChainExecutor (execution adapter)
         var preferred: (provider: LLMProvider, model: String, apiKey: String)?
-        if let calibration = calibrationEngine,
-           let bestOption = calibration.bestModel(for: personality.id) {
+        if let providerStr = selectedProvider,
+           let provider = LLMProvider(rawValue: providerStr),
+           let model = selectedModel {
+            let apiKey: String
+            if provider == .ollama || provider == .bitnet {
+                apiKey = ""
+            } else if let keychainKey = provider.apiKeychainKey,
+                      let key = KeychainHelper.load(key: keychainKey) {
+                apiKey = key
+            } else {
+                apiKey = ""
+            }
+            preferred = (provider, model, apiKey)
+        } else if let calibration = calibrationEngine,
+                  let bestOption = calibration.bestModel(for: personality.id) {
+            // Fallback to calibration if ModelOrchestrator unavailable
             let apiKey: String
             if bestOption.provider == .ollama || bestOption.provider == .bitnet {
                 apiKey = ""
@@ -505,10 +593,10 @@ final class CouncilOrchestrator: @unchecked Sendable {
                 apiKey = ""
             }
             preferred = (bestOption.provider, bestOption.model, apiKey)
-            logger.info("Calibration: using \(bestOption.provider.rawValue):\(bestOption.model) for \(personality.id)")
+            logger.info("Calibration fallback: using \(bestOption.provider.rawValue):\(bestOption.model) for \(personality.id)")
         }
 
-        // Try FallbackChainExecutor first (with calibrated model preference)
+        // Try FallbackChainExecutor first (with unified routing decision)
         if let executor = fallbackExecutor {
             if let result = try? await executor.execute(
                 prompt: prompt,
@@ -517,18 +605,33 @@ final class CouncilOrchestrator: @unchecked Sendable {
                 label: personality.id,
                 skipQualityGate: true
             ) {
-                let llmResult = LLMResult(output: result.output, provider: result.provider.rawValue, model: result.model)
+                let llmResult = LLMResult(
+                    output: result.output,
+                    provider: result.provider.rawValue,
+                    model: result.model,
+                    routingReasoning: routingReasoning
+                )
                 accumulateCost(promptChars: prompt.count, outputChars: result.output.count)
                 return llmResult
             }
         }
 
-        // Fallback to Ollama (use calibrated bestModelID if set)
+        // Fallback to Ollama (use routing decision or calibrated bestModelID)
         if let ollama = ollamaService, ollama.isRunning {
             let models = ollama.installedModels
-            let modelName = personality.bestModelID ?? models.first?.name ?? "llama3"
+            let modelName: String
+            if let selected = selectedModel, selectedProvider == "ollama" {
+                modelName = selected
+            } else {
+                modelName = personality.bestModelID ?? models.first?.name ?? "llama3"
+            }
             if let response = try? await ollama.generate(model: modelName, prompt: prompt, system: personality.systemPrompt) {
-                let llmResult = LLMResult(output: response.response, provider: "ollama", model: modelName)
+                let llmResult = LLMResult(
+                    output: response.response,
+                    provider: "ollama",
+                    model: modelName,
+                    routingReasoning: routingReasoning
+                )
                 accumulateCost(promptChars: prompt.count, outputChars: response.response.count)
                 return llmResult
             }
@@ -669,6 +772,46 @@ final class CouncilOrchestrator: @unchecked Sendable {
             isSimilar: isSimilar,
             shouldTriggerDiscovery: isShallow && isSimilar
         )
+    }
+
+    // MARK: - Brain Unification Phase A: Routing Traceability
+    
+    @MainActor
+    private func recordCouncilRoutingDecision(
+        personalityID: String,
+        personalityName: String,
+        provider: String,
+        model: String,
+        routingReasoning: String?,
+        councilSessionID: UUID,
+        taskID: UUID,
+        purpose: String
+    ) async {
+        guard let persistence = decisionPersistence else { return }
+        
+        let reasoning = routingReasoning ?? "Council routing (personality=\(personalityID))"
+        let record = DecisionRecord(
+            initiator: "council_orchestrator",
+            sourceCommand: "Council \(purpose) for personality \(personalityName) (\(personalityID))",
+            chosenProvider: provider,
+            chosenModel: model,
+            alternativesConsidered: [],
+            selectionReasoning: reasoning,
+            modelExecutionMode: provider == "ollama" || provider == "bitnet" ? "local" : "cloud",
+            escalationOccurred: false,
+            escalationReason: nil,
+            confidence: 0.7,
+            reasoningSummary: "Council \(purpose) routing decision",
+            confidenceSource: "model",
+            fallbackUsed: false,
+            safetyOutcome: .bypassed,
+            executionOutcome: .succeeded,
+            affectedResourceIDs: ["council_session:\(councilSessionID.uuidString)", "task:\(taskID.uuidString)", "personality:\(personalityID)"]
+        )
+        
+        let shouldPersist = persistence.shouldPersist(record)
+        let recordWithPersist = record.with(shouldPersist: shouldPersist)
+        await persistence.persist(recordWithPersist)
     }
 
     // MARK: - Helpers
