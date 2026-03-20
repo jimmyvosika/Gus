@@ -1427,23 +1427,27 @@ final class AgentScheduler: @unchecked Sendable {
         pipeline.calibratedModelSelector = calibratedModelSelector
         
         // Wire cognitive engine for investigation/decomposition phases
+        // Cognitive engine components require MainActor isolation.
+        // Constructed asynchronously; investigate() has fallback if not yet available.
         if let ollama = ollamaService {
-            let orchestrator = ModelOrchestrator(
-                ollamaService: ollama,
-                modelRouter: pipeline.modelRouter,
-                fallbackExecutor: pipeline.fallbackExecutor
-            )
-            let safetyGateway = SafetyGateway(policyEngine: policyEngine)
-            let skillEngine = SkillEngine(skillRouter: EmailSkillRouter())
-            let verifierLayer = VerifierLayer(modelOrchestrator: orchestrator)
-            let persistence = DecisionPersistence(modelContext: modelContext)
-            pipeline.cognitiveEngine = CognitiveEngine(
-                modelOrchestrator: orchestrator,
-                safetyGateway: safetyGateway,
-                skillEngine: skillEngine,
-                verifierLayer: verifierLayer,
-                decisionPersistence: persistence
-            )
+            Task { @MainActor in
+                let orchestrator = ModelOrchestrator(
+                    ollamaService: ollama,
+                    modelRouter: pipeline.modelRouter,
+                    fallbackExecutor: pipeline.fallbackExecutor
+                )
+                let safetyGateway = SafetyGateway(policyEngine: policyEngine)
+                let skillEngine = SkillEngine(skillRouter: EmailSkillRouter())
+                let verifierLayer = VerifierLayer(modelOrchestrator: orchestrator)
+                let persistence = DecisionPersistence(modelContext: modelContext)
+                pipeline.cognitiveEngine = CognitiveEngine(
+                    modelOrchestrator: orchestrator,
+                    safetyGateway: safetyGateway,
+                    skillEngine: skillEngine,
+                    verifierLayer: verifierLayer,
+                    decisionPersistence: persistence
+                )
+            }
         }
     }
 

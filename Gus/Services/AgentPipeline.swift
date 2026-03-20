@@ -2428,8 +2428,9 @@ final class AgentPipeline: @unchecked Sendable {
     /// Builds cognitive context for task pipeline phases.
     private func buildCognitiveContext(for task: ProjectTask) -> CognitiveContext {
         // Extract recent task messages
+        let taskID = task.id
         let msgDescriptor = FetchDescriptor<TaskMessage>(
-            predicate: #Predicate { $0.taskID == task.id },
+            predicate: #Predicate { $0.taskID == taskID },
             sortBy: [SortDescriptor(\TaskMessage.createdAt, order: .reverse)]
         )
         let recentMessages = (try? modelContext.fetch(msgDescriptor))?.prefix(6).map { "[\($0.sender.rawValue)] \($0.content)" } ?? []
