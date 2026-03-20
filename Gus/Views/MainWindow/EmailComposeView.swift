@@ -7,6 +7,8 @@ struct EmailComposeView: View {
     let composeService: EmailComposeService
     let accounts: [EmailAccount]
     var replyToMessage: EmailMessage?
+    var isReplyAll: Bool = false
+    var isForward: Bool = false
     let onDismiss: () -> Void
 
     @State private var selectedAccountID: UUID?
@@ -50,7 +52,7 @@ struct EmailComposeView: View {
         VStack(spacing: 0) {
             // Header
             HStack {
-                Text(replyToMessage != nil ? "Reply" : "New Email")
+                Text(headerTitle)
                     .font(.headline)
                 Spacer()
                 Button("Cancel") {
@@ -174,8 +176,23 @@ struct EmailComposeView: View {
         .onAppear {
             selectedAccountID = accounts.first?.id
             if let reply = replyToMessage {
-                toField = reply.fromAddress
-                subject = reply.subject.hasPrefix("Re:") ? reply.subject : "Re: \(reply.subject)"
+                if isForward {
+                    toField = ""
+                    subject = reply.subject.hasPrefix("Fwd:") ? reply.subject : "Fwd: \(reply.subject)"
+                    let fwdHeader = "\n\n---------- Forwarded message ----------\nFrom: \(reply.fromName) <\(reply.fromAddress)>\nSubject: \(reply.subject)\n\n"
+                    bodyText = fwdHeader + reply.bodyText
+                } else {
+                    toField = reply.fromAddress
+                    if isReplyAll {
+                        // Add all To/CC recipients except yourself
+                        let myAddr = accounts.first?.emailAddress.lowercased() ?? ""
+                        let allRecipients = (reply.toAddresses + reply.ccAddresses)
+                            .filter { $0.lowercased() != myAddr && $0.lowercased() != reply.fromAddress.lowercased() }
+                        ccField = allRecipients.joined(separator: ", ")
+                        if !ccField.isEmpty { showCC = true }
+                    }
+                    subject = reply.subject.hasPrefix("Re:") ? reply.subject : "Re: \(reply.subject)"
+                }
             }
         }
         .onChange(of: composeAttachments) {
@@ -184,6 +201,13 @@ struct EmailComposeView: View {
         .onChange(of: selectedAccountID) {
             updateSizeWarning()
         }
+    }
+
+    private var headerTitle: String {
+        if isForward { return "Forward" }
+        if isReplyAll { return "Reply All" }
+        if replyToMessage != nil { return "Reply" }
+        return "New Email"
     }
 
     // MARK: - Size Validation

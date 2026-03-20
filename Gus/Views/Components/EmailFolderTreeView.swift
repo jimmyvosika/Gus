@@ -7,12 +7,16 @@ struct EmailFolderTreeView: View {
     @Binding var selectedFolderID: String?
     let onDrop: (String, EmailFolder) -> Void   // (providerMessageID, destinationFolder)
 
+    /// Expansion state lifted out of FolderNodeView so it persists across re-renders
+    @State private var expandedFolderIDs: Set<String> = []
+
     var body: some View {
         ForEach(Self.rootFolders(in: accountFolders), id: \.folderID) { folder in
             FolderNodeView(
                 folder: folder,
                 allFolders: accountFolders,
                 selectedFolderID: $selectedFolderID,
+                expandedFolderIDs: $expandedFolderIDs,
                 depth: 0,
                 onDrop: onDrop
             )
@@ -45,11 +49,15 @@ private struct FolderNodeView: View {
     let folder: EmailFolder
     let allFolders: [EmailFolder]
     @Binding var selectedFolderID: String?
+    @Binding var expandedFolderIDs: Set<String>
     let depth: Int
     let onDrop: (String, EmailFolder) -> Void
 
-    @State private var isExpanded = false
     @State private var isDropTargeted = false
+
+    private var isExpanded: Bool {
+        expandedFolderIDs.contains(folder.folderID)
+    }
 
     private var children: [EmailFolder] {
         EmailFolderTreeView.children(of: folder.folderID, in: allFolders)
@@ -66,7 +74,13 @@ private struct FolderNodeView: View {
                         .foregroundStyle(.secondary)
                         .rotationEffect(.degrees(isExpanded ? 90 : 0))
                         .animation(.easeInOut(duration: 0.15), value: isExpanded)
-                        .onTapGesture { isExpanded.toggle() }
+                        .onTapGesture {
+                            if expandedFolderIDs.contains(folder.folderID) {
+                                expandedFolderIDs.remove(folder.folderID)
+                            } else {
+                                expandedFolderIDs.insert(folder.folderID)
+                            }
+                        }
                 } else {
                     Spacer().frame(width: 13)
                 }
@@ -104,7 +118,7 @@ private struct FolderNodeView: View {
             .contentShape(Rectangle())
             .simultaneousGesture(TapGesture().onEnded {
                 selectedFolderID = folder.folderID
-                if !children.isEmpty { isExpanded.toggle() }
+                // Expand/collapse is handled exclusively by the chevron tap gesture above
             })
             .dropDestination(for: EmailMessageTransferable.self) { items, _ in
                 guard let item = items.first else { return false }
@@ -120,6 +134,7 @@ private struct FolderNodeView: View {
                         folder: child,
                         allFolders: allFolders,
                         selectedFolderID: $selectedFolderID,
+                        expandedFolderIDs: $expandedFolderIDs,
                         depth: depth + 1,
                         onDrop: onDrop
                     )

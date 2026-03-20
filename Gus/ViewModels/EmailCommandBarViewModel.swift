@@ -34,12 +34,18 @@ final class EmailCommandBarViewModel {
     private let executor: EmailActionExecutor?
     private let interpreter: EmailCommandInterpreter?
     private let interpreterModelID: String
+    private let skillRouter: EmailSkillRouter
     private let logger = Logger(subsystem: "com.gus", category: "EmailCommandBarViewModel")
+    private var lastOllamaErrorAt: Date?
+    private var lastExecutedCommand: String?
+    private var lastExecutedIntents: [EmailCommandIntent]?
+    private var learnTask: Task<Void, Never>?
 
     init(ledger: EmailActionLedger, modelContext: ModelContext, provider: (any EmailProviderProtocol)?, accessToken: String, accountID: UUID, folderService: EmailFolderService?, ollamaService: OllamaService?, interpreterModelID: String) {
         self.ledger = ledger
         self.modelContext = modelContext
         self.interpreterModelID = interpreterModelID
+        self.skillRouter = EmailSkillRouter()
         if let provider, let ollama = ollamaService {
             self.executor = EmailActionExecutor(modelContext: modelContext, provider: provider, accessToken: accessToken, accountID: accountID, folderService: folderService)
             self.interpreter = EmailCommandInterpreter(ollamaService: ollama)
@@ -64,7 +70,30 @@ final class EmailCommandBarViewModel {
     }
 
     private func process(command: String) async {
-        guard let interpreter, let executor else {
+        guard let executor else {
+            response = EmailCommandResponse(intents: [.clarify(question: "Email executor not available.", options: [])], summary: "Email executor not available.", ledgerAnswer: nil, ledgerRecordIDs: [], followUpQuestion: nil)
+            return
+        }
+
+        // FAST PATH: Try skill router first (instant, no LLM needed)
+        let emailIDs = visibleEmails.map(\.id)
+        logger.info("Process command: '\(command)' | selectedEmail=\(self.selectedEmailID ?? "nil") | visibleCount=\(emailIDs.count)")
+        if let routeResult = skillRouter.routeWithDetails(command: command, selectedEmailID: selectedEmailID, visibleEmailIDs: emailIDs) {
+            let summaryParts = routeResult.intents.compactMap { intentSummary($0) }
+            let summary = summaryParts.joined(separator: " · ")
+            logger.info("Skill router handled command instantly: \(command)")
+
+            if confirmBeforeActing {
+                response = EmailCommandResponse(intents: routeResult.intents, summary: summary, ledgerAnswer: nil, ledgerRecordIDs: [], followUpQuestion: nil)
+            } else {
+                let source = routeResult.source == .builtIn ? "skill-router (built-in)" : "skill-router (learned)"
+                await executeAll(intents: routeResult.intents, command: command, summary: summary, routingMethod: source, skillPattern: routeResult.matchedPattern)
+            }
+            return
+        }
+
+        // SLOW PATH: Use LLM interpreter
+        guard let interpreter else {
             response = EmailCommandResponse(intents: [.clarify(question: "Local model not available.", options: [])], summary: "Local model not available.", ledgerAnswer: nil, ledgerRecordIDs: [], followUpQuestion: nil)
             return
         }
@@ -76,8 +105,26 @@ final class EmailCommandBarViewModel {
 
         // Handle clarify — show the question, don't execute
         if intents.count == 1, case .clarify(let q, let opts) = intents[0] {
+            // Throttle repeated Ollama-unreachable errors to avoid spamming the user
+            if q.contains("couldn't reach the local model") {
+                if let lastError = lastOllamaErrorAt, Date().timeIntervalSince(lastError) < 30 {
+                    return // suppress duplicate error within 30 seconds
+                }
+                lastOllamaErrorAt = Date()
+            }
             response = EmailCommandResponse(intents: intents, summary: q, ledgerAnswer: nil, ledgerRecordIDs: [], followUpQuestion: q)
-            _ = opts
+            // Auto-dismiss error-style clarify messages (no options = not actionable)
+            if opts.isEmpty {
+                let isOllamaError = q.contains("couldn't reach the local model")
+                Task { @MainActor [weak self] in
+                    try? await Task.sleep(for: .seconds(isOllamaError ? 4 : 8))
+                    guard let self else { return }
+                    // Only clear if the same no-option clarify is still showing (don't clobber new responses)
+                    if case .clarify(_, let currentOpts)? = self.response?.intents.first, currentOpts.isEmpty {
+                        self.response = nil
+                    }
+                }
+            }
             return
         }
 
@@ -104,7 +151,7 @@ final class EmailCommandBarViewModel {
             response = EmailCommandResponse(intents: intents, summary: summary, ledgerAnswer: nil, ledgerRecordIDs: [], followUpQuestion: nil)
             // Execution waits for user to call confirmAndExecute()
         } else {
-            await executeAll(intents: intents, command: command, summary: summary)
+            await executeAll(intents: intents, command: command, summary: summary, routingMethod: "llm (\(interpreterModelID))")
         }
 
     }
@@ -118,19 +165,54 @@ final class EmailCommandBarViewModel {
         }
     }
 
-    private func executeAll(intents: [EmailCommandIntent], command: String, summary: String) async {
+    private func executeAll(intents: [EmailCommandIntent], command: String, summary: String, routingMethod: String = "", skillPattern: String = "") async {
         guard let executor else { return }
+        var anySuccess = false
         for intent in intents {
             let result = await executor.execute(intent, folderContext: currentFolderName)
-            ledger.record(result, triggerDescription: command, modelID: interpreterModelID, folderContext: currentFolderName)
+            ledger.record(
+                result,
+                triggerDescription: command,
+                modelID: interpreterModelID,
+                folderContext: currentFolderName,
+                routingMethod: routingMethod,
+                skillPatternMatched: skillPattern
+            )
+            if !result.affectedEmailIDs.isEmpty {
+                anySuccess = true
+            }
         }
-        let toastText = summary.isEmpty ? "Done." : summary
-        toastMessage = toastText
+
+        if anySuccess {
+            toastMessage = summary.isEmpty ? "Done." : summary
+        } else {
+            toastMessage = "Action failed — no emails were affected."
+            logger.warning("executeAll: all intents produced 0 affected emails for command '\(command)'")
+        }
         pendingUndoRecordID = ledger.recentEntries(limit: 1).first?.id
         response = nil
+
+        // Notify inbox to refresh immediately so actioned emails disappear from the list
+        NotificationCenter.default.post(name: .emailCommandDidExecute, object: nil)
+
+        // Schedule learning ONLY if at least one action succeeded — don't learn failures
+        if anySuccess {
+            let cmd = command
+            let learnIntents = intents
+            learnTask?.cancel()
+            learnTask = Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .seconds(10))
+                guard let self, !Task.isCancelled else { return }
+                self.skillRouter.learn(command: cmd, intents: learnIntents)
+            }
+        }
     }
 
     func undo() {
+        // Cancel the learning task — user explicitly reversed the action, so don't teach it
+        learnTask?.cancel()
+        learnTask = nil
+
         guard let id = pendingUndoRecordID, ledger.canUndo(recordID: id) else { return }
 
         // Look up the record via recent entries (fetchRecord is private on EmailActionLedger)
@@ -191,6 +273,11 @@ final class EmailCommandBarViewModel {
     }
 
     func dismissToast() { toastMessage = nil }
+
+    func clearActivityLog() {
+        ledger.clearAll()
+        toastMessage = "Activity log cleared."
+    }
 
     // MARK: - Context
 

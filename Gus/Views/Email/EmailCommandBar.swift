@@ -12,10 +12,11 @@ struct EmailCommandBar: View {
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
 
-            Divider()
             inputRow
         }
         .background(.regularMaterial)
+        .clipShape(RoundedRectangle(cornerRadius: 22))
+        .overlay(RoundedRectangle(cornerRadius: 22).strokeBorder(.separator, lineWidth: 0.5))
         .overlay(alignment: .bottomTrailing) {
             if let msg = viewModel.toastMessage {
                 toastView(message: msg)
@@ -30,18 +31,29 @@ struct EmailCommandBar: View {
     // MARK: - Input Row
 
     private var inputRow: some View {
-        HStack(spacing: 8) {
+        HStack(alignment: .bottom, spacing: 8) {
             contextChip
-            TextField("Triage, search, or ask anything about your email…", text: $viewModel.inputText)
+            TextField("Triage, search, or ask anything about your email…", text: $viewModel.inputText, axis: .vertical)
                 .textFieldStyle(.plain)
-                .font(.system(size: 12.5))
+                .font(.system(size: 13))
+                .lineLimit(1...5)
                 .onSubmit { viewModel.submit() }
+            // Activity log toggle
+            Button {
+                withAnimation { viewModel.showLogPanel.toggle() }
+            } label: {
+                Image(systemName: viewModel.showLogPanel ? "clock.fill" : "clock")
+                    .font(.system(size: 14))
+                    .foregroundStyle(viewModel.showLogPanel ? Color.accentColor : Color.secondary.opacity(0.5))
+            }
+            .buttonStyle(.plain)
+            .help("Activity Log")
             if viewModel.isProcessing {
                 ProgressView().scaleEffect(0.7)
             } else {
                 Button(action: viewModel.submit) {
                     Image(systemName: "arrow.up.circle.fill")
-                        .font(.system(size: 20))
+                        .font(.system(size: 22))
                         .foregroundStyle(viewModel.inputText.isEmpty ? Color.secondary.opacity(0.3) : Color.accentColor)
                 }
                 .buttonStyle(.plain)
@@ -49,7 +61,7 @@ struct EmailCommandBar: View {
             }
         }
         .padding(.horizontal, 14)
-        .padding(.vertical, 9)
+        .padding(.vertical, 10)
     }
 
     private var contextChip: some View {
@@ -58,6 +70,20 @@ struct EmailCommandBar: View {
                 .font(.system(size: 10))
             Text(chipLabel)
                 .font(.system(size: 11))
+
+            // X button to clear selected email context
+            if viewModel.selectedEmailSender != nil {
+                Button {
+                    viewModel.selectedEmailSender = nil
+                    viewModel.selectedEmailID = nil
+                    viewModel.selectedEmailSubject = nil
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 10))
+                        .foregroundStyle(.tertiary)
+                }
+                .buttonStyle(.plain)
+            }
         }
         .foregroundStyle(.secondary)
         .padding(.horizontal, 8)
@@ -88,6 +114,7 @@ struct EmailCommandBar: View {
                     Text(resp.summary)
                         .font(.system(size: 12.5))
                         .foregroundStyle(.primary)
+                        .fixedSize(horizontal: false, vertical: true)
 
                     // Clarify: tap-to-answer options
                     if let question = resp.followUpQuestion {
@@ -119,6 +146,18 @@ struct EmailCommandBar: View {
                         .foregroundStyle(Color.accentColor)
                     }
                 }
+
+                Spacer(minLength: 4)
+
+                // Dismiss button — always visible so user can clear the response
+                Button {
+                    withAnimation { viewModel.response = nil }
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 14))
+                        .foregroundStyle(.tertiary)
+                }
+                .buttonStyle(.plain)
             }
         }
         .padding(.horizontal, 14)
@@ -150,6 +189,12 @@ struct EmailCommandBar: View {
                 .font(.system(size: 12))
                 .foregroundStyle(.primary)
             Spacer()
+            Button("Details") {
+                withAnimation { viewModel.showLogPanel = true }
+            }
+            .buttonStyle(.plain)
+            .font(.system(size: 11))
+            .foregroundStyle(Color.accentColor)
             if viewModel.pendingUndoRecordID != nil {
                 Button("Undo") { viewModel.undo() }
                     .buttonStyle(.bordered)

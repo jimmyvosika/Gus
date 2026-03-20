@@ -43,7 +43,7 @@ final class EmailInboxViewModel {
     var selectedFilter: EmailInboxFilter = .all
     var selectedFolder: EmailFolder? = nil
     var searchQuery: String = ""
-    var selectedMessageID: UUID?
+    var selectedMessageIDs: Set<UUID> = []
     var messages: [EmailMessage] = []
 
     var unreadCount: Int {
@@ -100,10 +100,19 @@ final class EmailInboxViewModel {
                 predicate = #Predicate { !$0.isArchived }
             }
         case .inbox:
-            if let accountID = selectedAccountID {
-                predicate = #Predicate { $0.accountID == accountID && $0.gusCategoryRaw == "inbox" && !$0.isArchived }
+            if let folderID = inboxFolderID() {
+                if let accountID = selectedAccountID {
+                    let acctID = accountID
+                    predicate = #Predicate { $0.accountID == acctID && $0.serverFolderID == folderID && !$0.isArchived }
+                } else {
+                    predicate = #Predicate { $0.serverFolderID == folderID && !$0.isArchived }
+                }
             } else {
-                predicate = #Predicate { ($0.gusCategoryRaw == "inbox" || $0.gusCategoryRaw == "") && !$0.isArchived }
+                if let accountID = selectedAccountID {
+                    predicate = #Predicate { $0.accountID == accountID && $0.gusCategoryRaw == "inbox" && !$0.isArchived }
+                } else {
+                    predicate = #Predicate { $0.gusCategoryRaw == "inbox" && !$0.isArchived }
+                }
             }
         case .newsletters:
             if let accountID = selectedAccountID {
@@ -169,8 +178,12 @@ final class EmailInboxViewModel {
     }
 
     var selectedMessage: EmailMessage? {
-        guard let id = selectedMessageID else { return nil }
+        guard selectedMessageIDs.count == 1, let id = selectedMessageIDs.first else { return nil }
         return messages.first(where: { $0.id == id })
+    }
+
+    func selectAll() {
+        selectedMessageIDs = Set(messages.map(\.id))
     }
 
     // MARK: - Actions
@@ -195,9 +208,7 @@ final class EmailInboxViewModel {
     @MainActor
     func archive(_ message: EmailMessage) {
         message.isArchived = true
-        if selectedMessageID == message.id {
-            selectedMessageID = nil
-        }
+        selectedMessageIDs.remove(message.id)
         try? modelContext.save()
         let svc = syncService
         Task { await svc.pushArchive(message: message) }
@@ -209,9 +220,7 @@ final class EmailInboxViewModel {
         let svc = syncService
         Task { await svc.pushDelete(message: message) }
         modelContext.delete(message)
-        if selectedMessageID == message.id {
-            selectedMessageID = nil
-        }
+        selectedMessageIDs.remove(message.id)
         try? modelContext.save()
         refresh()
     }
@@ -244,9 +253,7 @@ final class EmailInboxViewModel {
     func confirmJunk(_ message: EmailMessage) {
         let svc = syncService
         Task { await svc.confirmJunk(message: message) }
-        if selectedMessageID == message.id {
-            selectedMessageID = nil
-        }
+        selectedMessageIDs.remove(message.id)
         refresh()
     }
 
@@ -261,9 +268,7 @@ final class EmailInboxViewModel {
     func confirmPhishing(_ message: EmailMessage) {
         let svc = syncService
         Task { await svc.confirmPhishing(message: message) }
-        if selectedMessageID == message.id {
-            selectedMessageID = nil
-        }
+        selectedMessageIDs.remove(message.id)
         refresh()
     }
 
@@ -271,9 +276,7 @@ final class EmailInboxViewModel {
     func blockSender(_ message: EmailMessage) {
         let svc = syncService
         Task { await svc.blockSender(message: message) }
-        if selectedMessageID == message.id {
-            selectedMessageID = nil
-        }
+        selectedMessageIDs.remove(message.id)
         refresh()
     }
 
@@ -346,11 +349,30 @@ final class EmailInboxViewModel {
         }
     }
 
+    // MARK: - Inbox Folder Helpers
+
+    /// Resolves the Exchange folder ID for the "inbox" well-known folder.
+    /// Used to scope the Inbox Smart Folder count to messages physically in the Inbox,
+    /// rather than all unclassified messages from any folder (deleted, junk, etc.).
+    private func inboxFolderID() -> String? {
+        var descriptor = FetchDescriptor<EmailFolder>(
+            predicate: #Predicate { $0.wellKnownName == "inbox" }
+        )
+        descriptor.fetchLimit = 1
+        return (try? modelContext.fetch(descriptor))?.first?.folderID
+    }
+
     func unreadCountFor(filter: EmailInboxFilter) -> Int {
         let predicate: Predicate<EmailMessage>
         switch filter {
-        case .all: predicate = #Predicate { !$0.isRead && !$0.isArchived }
-        case .inbox: predicate = #Predicate { !$0.isRead && ($0.gusCategoryRaw == "inbox" || $0.gusCategoryRaw == "") && !$0.isArchived }
+        case .all:
+            predicate = #Predicate { !$0.isRead && !$0.isArchived }
+        case .inbox:
+            if let folderID = inboxFolderID() {
+                predicate = #Predicate { !$0.isRead && $0.serverFolderID == folderID && !$0.isArchived }
+            } else {
+                predicate = #Predicate { !$0.isRead && $0.gusCategoryRaw == "inbox" && !$0.isArchived }
+            }
         case .newsletters: predicate = #Predicate { !$0.isRead && $0.gusCategoryRaw == "newsletters" }
         case .orders: predicate = #Predicate { !$0.isRead && $0.gusCategoryRaw == "orders" }
         case .offers: predicate = #Predicate { !$0.isRead && $0.gusCategoryRaw == "offers" }
@@ -358,6 +380,23 @@ final class EmailInboxViewModel {
         case .phishing: predicate = #Predicate { !$0.isRead && $0.gusCategoryRaw == "phishing" }
         case .unread: predicate = #Predicate { !$0.isRead && !$0.isArchived }
         case .starred: predicate = #Predicate { !$0.isRead && $0.isStarred && !$0.isArchived }
+        }
+        let descriptor = FetchDescriptor<EmailMessage>(predicate: predicate)
+        return (try? modelContext.fetchCount(descriptor)) ?? 0
+    }
+
+    /// Total message count (read + unread) for the Inbox smart folder dual-count display
+    func totalCountFor(filter: EmailInboxFilter) -> Int {
+        let predicate: Predicate<EmailMessage>
+        switch filter {
+        case .inbox:
+            if let folderID = inboxFolderID() {
+                predicate = #Predicate { $0.serverFolderID == folderID && !$0.isArchived }
+            } else {
+                predicate = #Predicate { $0.gusCategoryRaw == "inbox" && !$0.isArchived }
+            }
+        default:
+            return 0 // only used for inbox
         }
         let descriptor = FetchDescriptor<EmailMessage>(predicate: predicate)
         return (try? modelContext.fetchCount(descriptor)) ?? 0

@@ -28,6 +28,14 @@ struct EmailSidebarView: View {
         .onAppear {
             loadFolders()
             seedGUSFiltersIfNeeded()
+
+            // Default to Inbox smart folder on first launch
+            if selectedGUSFilterID == nil, viewModel.selectedFolder == nil {
+                if let inboxFilter = gusFilters.first(where: { $0.name == "Inbox" }) {
+                    selectedGUSFilterID = inboxFilter.id
+                    applyGUSFilterSelection(inboxFilter)
+                }
+            }
         }
         .onReceive(NotificationCenter.default.publisher(for: .emailFoldersSynced)) { _ in
             loadFolders()
@@ -91,18 +99,75 @@ struct EmailSidebarView: View {
         }
     }
 
-    // MARK: - GUS Filter Chips
+    // MARK: - GUS Smart Folders
 
     private var gusFiltersSection: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            sectionLabel("Smart Filters")
-            FlowLayout(spacing: 6) {
+        VStack(alignment: .leading, spacing: 0) {
+            // Section header with + button
+            HStack {
+                sectionLabel("Smart Folders")
+                Spacer()
+                Button {
+                    showFilterPicker = true
+                } label: {
+                    Image(systemName: "plus")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .padding(.trailing, 14)
+                        .padding(.bottom, 4)
+                }
+                .buttonStyle(.plain)
+            }
+
+            // Vertical list rows
+            VStack(spacing: 0) {
                 ForEach(gusFilters) { filter in
-                    GUSFilterChip(
-                        filter: filter,
-                        isSelected: viewModel.selectedFolder == nil && selectedGUSFilterID == filter.id,
-                        unreadCount: unreadCount(for: filter)
+                    let isSelected = viewModel.selectedFolder == nil && selectedGUSFilterID == filter.id
+                    let tint = Color(hex: filter.colorHex)
+                    let count = unreadCount(for: filter)
+
+                    HStack(spacing: 8) {
+                        Circle()
+                            .fill(tint)
+                            .frame(width: 8, height: 8)
+
+                        Image(systemName: filter.icon)
+                            .font(.system(size: 12))
+                            .foregroundStyle(isSelected ? tint : .secondary)
+
+                        Text(filter.name)
+                            .font(.system(size: 13))
+                            .fontWeight(isSelected ? .semibold : .regular)
+                            .foregroundStyle(isSelected ? Color.primary : Color.secondary)
+
+                        Spacer()
+
+                        // Inbox smart folder: show total + unread in blue
+                        if filter.name == "Inbox" {
+                            let totalCount = totalInboxCount
+                            if totalCount > 0 {
+                                Text("\(totalCount)")
+                                    .font(.system(size: 11, weight: .medium))
+                                    .foregroundStyle(.secondary)
+                            }
+                            if count > 0 {
+                                Text("\(count)")
+                                    .font(.system(size: 11, weight: .bold))
+                                    .foregroundStyle(.blue)
+                            }
+                        } else if count > 0 {
+                            Text("\(count)")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 5)
+                    .background(
+                        RoundedRectangle(cornerRadius: 5)
+                            .fill(isSelected ? tint.opacity(0.12) : Color.clear)
                     )
+                    .contentShape(Rectangle())
                     .onTapGesture {
                         viewModel.selectedFolder = nil
                         selectedGUSFilterID = filter.id
@@ -116,19 +181,7 @@ struct EmailSidebarView: View {
                         return true
                     }
                 }
-                Button {
-                    showFilterPicker = true
-                } label: {
-                    Label("Add", systemImage: "plus")
-                        .font(.system(size: 11))
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 5)
-                        .foregroundStyle(.tertiary)
-                        .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color.secondary.opacity(0.3)))
-                }
-                .buttonStyle(.plain)
             }
-            .padding(.horizontal, 10)
         }
         .sheet(isPresented: $showLearnSheet) {
             if let msgID = pendingLearnMessageID,
@@ -155,7 +208,7 @@ struct EmailSidebarView: View {
         VStack(alignment: .leading, spacing: 0) {
             sectionLabel("Outlook Folders")
             if let accountID = viewModel.selectedAccountID ?? viewModel.accounts.first?.id {
-                let accountFolders = allFolders.filter { $0.accountID == accountID }
+                let accountFolders = allFolders.filter { $0.accountID == accountID && !$0.isGusManaged }
                 if accountFolders.isEmpty {
                     let accountObj = viewModel.accounts.first(where: { $0.id == accountID })
                     if accountObj?.syncStatus == .error {
@@ -265,6 +318,11 @@ struct EmailSidebarView: View {
         viewModel.refresh()
     }
 
+    /// Total messages in the inbox (for the dual-count display on Inbox smart folder)
+    private var totalInboxCount: Int {
+        viewModel.totalCountFor(filter: .inbox)
+    }
+
     private func unreadCount(for filter: GUSEmailFilter) -> Int {
         switch filter.filterType {
         case "wellKnown" where filter.name == "Inbox":
@@ -283,38 +341,6 @@ struct EmailSidebarView: View {
     }
 }
 
-// MARK: - GUSFilterChip
-
-private struct GUSFilterChip: View {
-    let filter: GUSEmailFilter
-    let isSelected: Bool
-    let unreadCount: Int
-
-    private var tint: Color {
-        Color(hex: filter.colorHex)
-    }
-
-    var body: some View {
-        HStack(spacing: 5) {
-            Image(systemName: filter.icon)
-                .font(.system(size: 11))
-            Text(filter.name)
-                .font(.system(size: 12, weight: .medium))
-            if unreadCount > 0 {
-                Text("\(unreadCount)")
-                    .font(.system(size: 10, weight: .bold))
-                    .opacity(0.8)
-            }
-        }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 5)
-        .foregroundStyle(isSelected ? .white : tint)
-        .background(tint.opacity(isSelected ? 0.25 : 0.12))
-        .clipShape(Capsule())
-        .overlay(Capsule().stroke(tint.opacity(isSelected ? 1.0 : 0.35), lineWidth: 1.5))
-    }
-}
-
 // MARK: - GUSFilterPickerSheet
 
 struct GUSFilterPickerSheet: View {
@@ -322,41 +348,73 @@ struct GUSFilterPickerSheet: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(\.dismiss) private var dismiss
 
-    private let available: [(name: String, icon: String, colorHex: String, filterType: String, categoryRaw: String)] = [
+    @State private var customName: String = ""
+
+    private let presets: [(name: String, icon: String, colorHex: String, filterType: String, categoryRaw: String)] = [
         ("Offers",   "tag",                    "#FF6432", "gusCategory", "offers"),
         ("Junk",     "xmark.bin",              "#FF4444", "gusCategory", "junk"),
         ("Phishing", "exclamationmark.shield", "#CC2222", "gusCategory", "phishing"),
         ("Unread",   "envelope.badge",         "#888888", "unread",      ""),
     ]
 
+    private var availablePresets: [(name: String, icon: String, colorHex: String, filterType: String, categoryRaw: String)] {
+        presets.filter { a in !existingFilters.contains(where: { $0.name == a.name }) }
+    }
+
+    private func addFilter(name: String, icon: String, colorHex: String, filterType: String, categoryRaw: String) {
+        let nextOrder = (existingFilters.map(\.sortOrder).max() ?? 0) + 1
+        let filter = GUSEmailFilter(
+            name: name, icon: icon,
+            colorHex: colorHex, filterType: filterType,
+            categoryRaw: categoryRaw, sortOrder: nextOrder
+        )
+        modelContext.insert(filter)
+        try? modelContext.save()
+        dismiss()
+    }
+
     var body: some View {
         NavigationStack {
-            List(
-                available.filter { a in !existingFilters.contains(where: { $0.name == a.name }) },
-                id: \.name
-            ) { option in
-                Button {
-                    let nextOrder = (existingFilters.map(\.sortOrder).max() ?? 0) + 1
-                    let filter = GUSEmailFilter(
-                        name: option.name, icon: option.icon,
-                        colorHex: option.colorHex, filterType: option.filterType,
-                        categoryRaw: option.categoryRaw, sortOrder: nextOrder
-                    )
-                    modelContext.insert(filter)
-                    try? modelContext.save()
-                    dismiss()
-                } label: {
-                    Label(option.name, systemImage: option.icon)
+            List {
+                Section("Custom Folder") {
+                    HStack {
+                        TextField("Folder name (e.g. Travel)", text: $customName)
+                            .textFieldStyle(.plain)
+                        Button("Add") {
+                            let trimmed = customName.trimmingCharacters(in: .whitespaces)
+                            guard !trimmed.isEmpty else { return }
+                            addFilter(name: trimmed, icon: "folder", colorHex: "#6B7280",
+                                      filterType: "gusCategory", categoryRaw: trimmed.lowercased())
+                        }
+                        .disabled(customName.trimmingCharacters(in: .whitespaces).isEmpty)
+                    }
+                    Text("Creates a \"GUS - \(customName.isEmpty ? "..." : customName)\" folder on Exchange and adds it as a Smart Folder.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+
+                if !availablePresets.isEmpty {
+                    Section("Suggestions") {
+                        ForEach(availablePresets, id: \.name) { option in
+                            Button {
+                                addFilter(name: option.name, icon: option.icon,
+                                          colorHex: option.colorHex, filterType: option.filterType,
+                                          categoryRaw: option.categoryRaw)
+                            } label: {
+                                Label(option.name, systemImage: option.icon)
+                            }
+                        }
+                    }
                 }
             }
-            .navigationTitle("Add Filter")
+            .navigationTitle("Add Smart Folder")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") { dismiss() }
                 }
             }
         }
-        .frame(width: 300, height: 300)
+        .frame(width: 320, height: 340)
     }
 }
 
