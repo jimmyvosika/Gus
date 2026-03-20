@@ -3008,22 +3008,36 @@ final class AgentPipeline: @unchecked Sendable {
                 }
 
                 // Policy check (after allowlist, before execution)
-                if let policyEngine = policyEngine {
+                // Coordination: Skip PolicyEngine if BlastRadiusGuard already blocked or paused this step
+                // (BlastRadiusGuard runs earlier on commandTemplate; PolicyEngine runs here on parsed commands)
+                let shouldEvaluatePolicy = policyEngine != nil
+                    && step.status != .failed  // BlastRadiusGuard score >= 5 sets status to .failed
+                    && step.status != .pending  // BlastRadiusGuard score >= 4 sets status to .pending
+                    && !step.blockedReason.hasPrefix("Blast radius")  // BlastRadiusGuard sets this prefix
+                
+                if shouldEvaluatePolicy, let policyEngine = policyEngine {
                     let policyRequest = buildPolicyRequestForCommand(command: command, projectFolder: projectFolder)
                     let policyDecision = policyEngine.evaluate(request: policyRequest)
                     
                     switch policyDecision.decision {
                     case "deny":
                         // Block command, create DecisionRecord, continue to next command
+                        let reason = policyDecision.reason ?? "policy denied"
+                        let ruleInfo = policyDecision.ruleID != nil ? " (rule: \(policyDecision.ruleID!))" : ""
+                        let riskInfo = policyDecision.riskLevel != nil ? " [\(policyDecision.riskLevel!)]" : ""
+                        
                         let blocked = CommandResult(
                             command: command,
                             description: description,
-                            output: "Blocked by policy: \(policyDecision.reason ?? "policy denied")",
+                            output: "Blocked by policy: \(reason)\(ruleInfo)",
                             exitCode: -1
                         )
                         result.commandResults.append(blocked)
-                        logger.warning("Policy denied command: \(command) — \(policyDecision.reason ?? "")")
-                        postMessage(content: "🚫 Blocked by policy: \(policyDecision.reason ?? "policy denied"). Command: `\(command)`", type: .status)
+                        logger.warning("Policy denied command: \(command) — \(reason)\(ruleInfo)")
+                        
+                        // Clear, actionable user message
+                        let userMessage = "🚫 Command blocked by policy\(riskInfo): \(reason)\(ruleInfo)\nCommand: `\(command)`\nStep \(step.stepNumber): \(step.title)"
+                        postMessage(content: userMessage, type: .error)
                         
                         // Create DecisionRecord for policy denial
                         await createPolicyDecisionRecord(
@@ -3032,20 +3046,43 @@ final class AgentPipeline: @unchecked Sendable {
                             policyDecision: policyDecision,
                             outcome: .failed
                         )
+                        
+                        // Record audit event for policy denial
+                        auditLedger?.recordPolicy(
+                            .policyDecision(
+                                action: "Bash",
+                                riskLevel: policyDecision.riskLevel ?? "unknown",
+                                approved: false,
+                                ruleID: policyDecision.ruleID
+                            ),
+                            taskID: taskID
+                        )
                         continue
                         
                     case "ask":
                         // Pause pipeline, set step pending, create DecisionRecord, return
+                        let reason = policyDecision.reason ?? "approval required"
+                        let ruleInfo = policyDecision.ruleID != nil ? " (rule: \(policyDecision.ruleID!))" : ""
+                        let riskInfo = policyDecision.riskLevel != nil ? " [\(policyDecision.riskLevel!)]" : ""
+                        
                         isPaused = true
                         step.status = .pending
-                        step.blockedReason = "Policy ask: \(policyDecision.reason ?? "approval required")"
+                        step.blockedReason = "Policy approval required\(riskInfo): \(reason)\(ruleInfo)"
                         try? modelContext.save()
                         
-                        logger.warning("Policy asks for approval: \(command) — \(policyDecision.reason ?? "")")
-                        postMessage(
-                            content: "⏸️ Paused: Policy requires approval. \(policyDecision.reason ?? "approval required"). Command: `\(command)`",
-                            type: .status
-                        )
+                        logger.warning("Policy asks for approval: \(command) — \(reason)\(ruleInfo)")
+                        
+                        // Clear, actionable user message explaining pause
+                        let userMessage = """
+                        ⏸️ Pipeline paused: Policy requires approval\(riskInfo)
+                        
+                        Reason: \(reason)\(ruleInfo)
+                        Command: `\(command)`
+                        Step \(step.stepNumber): \(step.title)
+                        
+                        The pipeline will remain paused until this command is approved or the task is resumed.
+                        """
+                        postMessage(content: userMessage, type: .status)
                         
                         // Create DecisionRecord for policy ask
                         await createPolicyDecisionRecord(
@@ -3055,7 +3092,7 @@ final class AgentPipeline: @unchecked Sendable {
                             outcome: .cancelled
                         )
                         
-                        // Record audit event
+                        // Record audit events: both policyDecision and stepPaused for traceability
                         auditLedger?.recordPolicy(
                             .policyDecision(
                                 action: "Bash",
@@ -3064,6 +3101,12 @@ final class AgentPipeline: @unchecked Sendable {
                                 ruleID: policyDecision.ruleID
                             ),
                             taskID: taskID
+                        )
+                        auditLedger?.recordStep(
+                            .stepPaused(stepID: step.id, reason: "policy_approval_required"),
+                            taskID: taskID,
+                            personalityID: activePersonality?.id ?? "unknown",
+                            modelID: ""
                         )
                         
                         // Return early - pipeline is paused
