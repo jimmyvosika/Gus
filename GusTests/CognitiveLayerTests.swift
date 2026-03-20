@@ -406,4 +406,214 @@ final class CognitiveLayerTests: XCTestCase {
         XCTAssertEqual(llmRecord.chosenProvider, "ollama", "LLM path should be marked")
         XCTAssertTrue(llmRecord.reasoningSummary.contains("LLM INTERPRETATION"), "LLM path should be in reasoning")
     }
+    
+    // MARK: - Ordering and Duplicate Prevention Tests
+    
+    @MainActor
+    func testQueryAllRecent_ordersDescendingAcrossPersistedAndEphemeral() async {
+        let persistence = DecisionPersistence(modelContext: context)
+        
+        // Create records with different timestamps
+        let now = Date()
+        let record1 = DecisionRecord(
+            id: UUID(),
+            timestamp: now.addingTimeInterval(-10),
+            initiator: "email_command",
+            sourceCommand: "command 1",
+            chosenProvider: "skill",
+            chosenModel: "pattern",
+            confidence: 1.0,
+            reasoningSummary: "Test 1",
+            safetyOutcome: .bypassed,
+            executionOutcome: .succeeded,
+            affectedResourceIDs: []
+        )
+        
+        let record2 = DecisionRecord(
+            id: UUID(),
+            timestamp: now.addingTimeInterval(-5),
+            initiator: "email_command",
+            sourceCommand: "command 2",
+            chosenProvider: "skill",
+            chosenModel: "pattern",
+            confidence: 1.0,
+            reasoningSummary: "Test 2",
+            safetyOutcome: .bypassed,
+            executionOutcome: .succeeded,
+            affectedResourceIDs: []
+        )
+        
+        let record3 = DecisionRecord(
+            id: UUID(),
+            timestamp: now,
+            initiator: "email_command",
+            sourceCommand: "command 3",
+            chosenProvider: "skill",
+            chosenModel: "pattern",
+            confidence: 1.0,
+            reasoningSummary: "Test 3",
+            safetyOutcome: .bypassed,
+            executionOutcome: .succeeded,
+            affectedResourceIDs: []
+        )
+        
+        await persistence.persist(record1)
+        await persistence.persist(record2)
+        await persistence.persist(record3)
+        
+        let allRecords = persistence.queryAllRecent(limit: 10)
+        XCTAssertEqual(allRecords.count, 3, "Should have 3 records")
+        
+        // Should be ordered newest first
+        XCTAssertEqual(allRecords[0].sourceCommand, "command 3", "Newest should be first")
+        XCTAssertEqual(allRecords[1].sourceCommand, "command 2", "Middle should be second")
+        XCTAssertEqual(allRecords[2].sourceCommand, "command 1", "Oldest should be last")
+    }
+    
+    @MainActor
+    func testQueryAllRecent_isStableWhenTimestampsTie() async {
+        let persistence = DecisionPersistence(modelContext: context)
+        
+        // Create records with same timestamp (should tie-break by ID)
+        let sameTime = Date()
+        let id1 = UUID()
+        let id2 = UUID()
+        let id3 = UUID()
+        
+        // Ensure deterministic ordering by making IDs sortable
+        let record1 = DecisionRecord(
+            id: id1,
+            timestamp: sameTime,
+            initiator: "email_command",
+            sourceCommand: "command 1",
+            chosenProvider: "skill",
+            chosenModel: "pattern",
+            confidence: 1.0,
+            reasoningSummary: "Test 1",
+            safetyOutcome: .bypassed,
+            executionOutcome: .succeeded,
+            affectedResourceIDs: []
+        )
+        
+        let record2 = DecisionRecord(
+            id: id2,
+            timestamp: sameTime,
+            initiator: "email_command",
+            sourceCommand: "command 2",
+            chosenProvider: "skill",
+            chosenModel: "pattern",
+            confidence: 1.0,
+            reasoningSummary: "Test 2",
+            safetyOutcome: .bypassed,
+            executionOutcome: .succeeded,
+            affectedResourceIDs: []
+        )
+        
+        await persistence.persist(record1)
+        await persistence.persist(record2)
+        
+        // Query multiple times - should be stable
+        let query1 = persistence.queryAllRecent(limit: 10)
+        let query2 = persistence.queryAllRecent(limit: 10)
+        
+        XCTAssertEqual(query1.count, query2.count, "Query count should be stable")
+        XCTAssertEqual(query1.map(\.id), query2.map(\.id), "Record order should be stable across queries")
+    }
+    
+    @MainActor
+    func testPersist_doesNotDuplicateSameRecordIDAcrossStores() async {
+        let persistence = DecisionPersistence(modelContext: context)
+        
+        let recordID = UUID()
+        let record = DecisionRecord(
+            id: recordID,
+            initiator: "email_command",
+            sourceCommand: "test command",
+            chosenProvider: "skill",
+            chosenModel: "pattern",
+            confidence: 1.0,
+            reasoningSummary: "Test",
+            safetyOutcome: .bypassed,
+            executionOutcome: .succeeded,
+            affectedResourceIDs: []
+        )
+        
+        // Persist same record multiple times
+        await persistence.persist(record)
+        await persistence.persist(record)
+        await persistence.persist(record)
+        
+        let allRecords = persistence.queryAllRecent(limit: 10)
+        let recordsWithSameID = allRecords.filter { $0.id == recordID }
+        
+        // Should appear only once (deduplicated)
+        XCTAssertEqual(recordsWithSameID.count, 1, "Same record ID should appear only once")
+    }
+    
+    // MARK: - Lifecycle Truth Tests
+    
+    @MainActor
+    func testDecisionRecordLifecycle_plannedVsExecuted() async {
+        let persistence = DecisionPersistence(modelContext: context)
+        
+        // Planned record (not yet executed, shouldPersist = false)
+        let plannedRecord = DecisionRecord(
+            initiator: "email_command",
+            sourceCommand: "archive",
+            chosenProvider: "ollama",
+            chosenModel: "llama3",
+            confidence: 0.7,
+            reasoningSummary: "LLM INTERPRETATION",
+            safetyOutcome: .approved,
+            executionOutcome: .succeeded, // This is pre-execution, will be updated
+            affectedResourceIDs: [],
+            shouldPersist: false
+        )
+        
+        XCTAssertFalse(plannedRecord.shouldPersist, "Planned record should not be persisted yet")
+        XCTAssertTrue(plannedRecord.affectedResourceIDs.isEmpty, "Planned record should have no affected resources")
+        
+        // After execution: update with actual outcome and resources
+        let executedRecord = plannedRecord.with(
+            executionOutcome: .succeeded,
+            affectedResourceIDs: ["email1", "email2"]
+        )
+        
+        // Re-evaluate persistence with execution results
+        let shouldPersistAfterExecution = persistence.shouldPersist(executedRecord)
+        XCTAssertTrue(shouldPersistAfterExecution, "Executed record with affected resources should be persisted")
+        
+        await persistence.persist(executedRecord)
+        
+        // Verify it was persisted
+        let persisted = persistence.queryRecent(limit: 10)
+        XCTAssertTrue(persisted.contains(where: { $0.id == executedRecord.id }), "Executed record should be persisted")
+        XCTAssertEqual(persisted.first(where: { $0.id == executedRecord.id })?.affectedResourceIDs.count, 2, "Persisted record should have affected resources")
+    }
+    
+    @MainActor
+    func testDecisionRecordLifecycle_safetyDeniedPersistsImmediately() async {
+        let persistence = DecisionPersistence(modelContext: context)
+        
+        // Safety-denied record (should persist immediately, no execution will occur)
+        let deniedRecord = DecisionRecord(
+            initiator: "email_command",
+            sourceCommand: "delete all",
+            chosenProvider: "ollama",
+            chosenModel: "llama3",
+            confidence: 0.7,
+            reasoningSummary: "Safety denied",
+            safetyOutcome: .denied,
+            executionOutcome: .cancelled,
+            errorDetail: "Safety denied: destructive action blocked"
+        )
+        
+        XCTAssertTrue(persistence.shouldPersist(deniedRecord), "Safety-denied record should be persisted")
+        await persistence.persist(deniedRecord)
+        
+        // Should be in persisted store, not ephemeral
+        let persisted = persistence.queryRecent(limit: 10)
+        XCTAssertTrue(persisted.contains(where: { $0.id == deniedRecord.id }), "Denied record should be persisted immediately")
+        XCTAssertEqual(persistence.ephemeralCount, 0, "Denied record should not be in ephemeral buffer")
+    }
 }
