@@ -62,18 +62,63 @@ struct OutlookProvider: EmailProviderProtocol, Sendable {
     }
 
     func send(accessToken: String, data: EmailComposeData) async throws {
-        let urlString = "\(Self.baseURL)/sendMail"
-        let message = buildOutlookMessage(data: data)
-        let body: [String: Any] = ["message": message]
-        try await apiPost(url: urlString, accessToken: accessToken, json: body)
+        let largeAttachments = data.attachments.filter { $0.fileSize > OutlookAttachmentUploader.simpleUploadLimit }
+
+        if largeAttachments.isEmpty {
+            // Simple send
+            let urlString = "\(Self.baseURL)/sendMail"
+            let message = buildOutlookMessage(data: data)
+            let body: [String: Any] = ["message": message]
+            try await apiPost(url: urlString, accessToken: accessToken, json: body)
+        } else {
+            // Draft-based send for large files
+            let draftURL = "\(Self.baseURL)/messages"
+            let message = buildOutlookMessage(data: data)
+            let draftData = try await apiPostReturningData(url: draftURL, accessToken: accessToken, json: message)
+            guard let draftJSON = try? JSONSerialization.jsonObject(with: draftData) as? [String: Any],
+                  let draftID = draftJSON["id"] as? String else {
+                throw EmailProviderError.invalidResponse
+            }
+
+            for attachment in largeAttachments {
+                try await OutlookAttachmentUploader.uploadLargeAttachment(
+                    accessToken: accessToken, draftMessageID: draftID, attachment: attachment
+                )
+            }
+
+            let sendURL = "\(Self.baseURL)/messages/\(draftID)/send"
+            try await apiPost(url: sendURL, accessToken: accessToken, json: [:] as [String: String])
+        }
     }
 
     func reply(accessToken: String, messageID: String, data: EmailComposeData) async throws {
-        let urlString = "\(Self.baseURL)/messages/\(messageID)/reply"
-        let body: [String: Any] = [
-            "comment": data.bodyText
-        ]
-        try await apiPost(url: urlString, accessToken: accessToken, json: body)
+        let hasAttachments = !data.attachments.isEmpty || !data.inlineImages.isEmpty
+        if !hasAttachments {
+            let urlString = "\(Self.baseURL)/messages/\(messageID)/reply"
+            let body: [String: Any] = ["comment": data.bodyText]
+            try await apiPost(url: urlString, accessToken: accessToken, json: body)
+        } else {
+            let urlString = "\(Self.baseURL)/messages/\(messageID)/createReply"
+            let replyData = try await apiPostReturningData(url: urlString, accessToken: accessToken, json: [:] as [String: String])
+            guard let replyJSON = try? JSONSerialization.jsonObject(with: replyData) as? [String: Any],
+                  let draftID = replyJSON["id"] as? String else {
+                throw EmailProviderError.invalidResponse
+            }
+
+            let updateURL = "\(Self.baseURL)/messages/\(draftID)"
+            let updateBody = buildOutlookMessage(data: data)
+            try await apiPatch(url: updateURL, accessToken: accessToken, json: updateBody)
+
+            let largeAttachments = data.attachments.filter { $0.fileSize > OutlookAttachmentUploader.simpleUploadLimit }
+            for attachment in largeAttachments {
+                try await OutlookAttachmentUploader.uploadLargeAttachment(
+                    accessToken: accessToken, draftMessageID: draftID, attachment: attachment
+                )
+            }
+
+            let sendURL = "\(Self.baseURL)/messages/\(draftID)/send"
+            try await apiPost(url: sendURL, accessToken: accessToken, json: [:] as [String: String])
+        }
     }
 
     func getUserProfile(accessToken: String) async throws -> EmailUserProfile {
@@ -350,7 +395,59 @@ struct OutlookProvider: EmailProviderProtocol, Sendable {
                 ["emailAddress": ["address": $0]]
             }
         }
+
+        var attachmentArray: [[String: Any]] = []
+
+        // Small attachments (≤3 MB) inline as base64
+        let smallAttachments = data.attachments.filter { $0.fileSize <= OutlookAttachmentUploader.simpleUploadLimit }
+        for attachment in smallAttachments {
+            if let fileData = try? Data(contentsOf: attachment.fileURL) {
+                attachmentArray.append([
+                    "@odata.type": "#microsoft.graph.fileAttachment",
+                    "name": attachment.filename,
+                    "contentType": attachment.contentType,
+                    "contentBytes": fileData.base64EncodedString(),
+                ])
+            }
+        }
+
+        // Inline images
+        for image in data.inlineImages {
+            if let imageData = try? Data(contentsOf: image.fileURL) {
+                attachmentArray.append([
+                    "@odata.type": "#microsoft.graph.fileAttachment",
+                    "name": image.filename,
+                    "contentType": image.contentType,
+                    "contentBytes": imageData.base64EncodedString(),
+                    "isInline": true,
+                    "contentId": image.contentID,
+                ])
+            }
+        }
+
+        if !attachmentArray.isEmpty {
+            msg["attachments"] = attachmentArray
+        }
+
         return msg
+    }
+
+    @discardableResult
+    private func apiPostReturningData(url: String, accessToken: String, json: Any) async throws -> Data {
+        guard let url = URL(string: url) else { throw EmailProviderError.invalidResponse }
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONSerialization.data(withJSONObject: json)
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard let http = response as? HTTPURLResponse else { throw EmailProviderError.invalidResponse }
+        if http.statusCode == 401 { throw EmailProviderError.unauthorized }
+        guard (200...299).contains(http.statusCode) else {
+            let body = String(data: data, encoding: .utf8) ?? ""
+            throw EmailProviderError.apiError(http.statusCode, body)
+        }
+        return data
     }
 }
 
