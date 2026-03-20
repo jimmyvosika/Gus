@@ -9,15 +9,23 @@ final class CognitiveSettings {
     
     /// Use cognitive layer for email command processing (feature flag)
     var useCognitiveLayerForEmail: Bool {
-        get {
-            UserDefaults.standard.bool(forKey: "email.useCognitiveLayer")
-        }
-        set {
-            UserDefaults.standard.set(newValue, forKey: "email.useCognitiveLayer")
+        didSet {
+            UserDefaults.standard.set(useCognitiveLayerForEmail, forKey: Self.emailCognitiveKey)
+            NotificationCenter.default.post(
+                name: .emailCognitiveLayerSettingDidChange,
+                object: nil,
+                userInfo: ["enabled": useCognitiveLayerForEmail]
+            )
         }
     }
     
+    private static let emailCognitiveKey = "email.useCognitiveLayer"
+    
     private init() {
-        // Singleton - use shared instance
+        self.useCognitiveLayerForEmail = UserDefaults.standard.bool(forKey: Self.emailCognitiveKey)
     }
+}
+
+extension Notification.Name {
+    static let emailCognitiveLayerSettingDidChange = Notification.Name("com.gus.cognitive.emailSettingDidChange")
 }

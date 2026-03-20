@@ -12,6 +12,7 @@ struct EmailSettingsPane: View {
     @State private var isLoaded: Bool = false
     @State private var connectingProvider: EmailProvider? = nil
     @State private var connectError: String? = nil
+    @State private var cognitiveSettings = CognitiveSettings.shared
 
     @Environment(\.modelContext) private var modelContext
     @Query private var accounts: [EmailAccount]
@@ -109,10 +110,7 @@ struct EmailSettingsPane: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 
-                Toggle("Use Cognitive Layer", isOn: Binding(
-                    get: { CognitiveSettings.shared.useCognitiveLayerForEmail },
-                    set: { CognitiveSettings.shared.useCognitiveLayerForEmail = $0 }
-                ))
+                Toggle("Use Cognitive Layer", isOn: $cognitiveSettings.useCognitiveLayerForEmail)
                 Text("When on, email commands use the unified cognitive layer (model orchestration, safety gateway, decision records). When off, uses the legacy direct routing path.")
                     .font(.caption)
                     .foregroundStyle(.secondary)

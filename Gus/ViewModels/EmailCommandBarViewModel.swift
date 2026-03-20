@@ -16,6 +16,7 @@ final class EmailCommandBarViewModel {
     var pendingUndoRecordID: UUID? = nil
     var lastRouteType: EmailExecutionRouteType = .manual
     var lastConfidence: Double = 1.0
+    var cognitiveToggleVersion: Int = 0
     var activeAccountID: UUID?
     var activeAccountDisplayName: String = ""
 
@@ -38,7 +39,8 @@ final class EmailCommandBarViewModel {
     
     /// Feature flag: Use cognitive layer for email command processing
     var useCognitiveLayer: Bool {
-        cognitiveSettings.useCognitiveLayerForEmail
+        _ = cognitiveToggleVersion
+        return cognitiveSettings.useCognitiveLayerForEmail
     }
 
     // MARK: - Dependencies
@@ -53,6 +55,10 @@ final class EmailCommandBarViewModel {
     private var lastExecutedCommand: String?
     private var lastExecutedIntents: [EmailCommandIntent]?
     private var learnTask: Task<Void, Never>?
+    private var settingsWatchTask: Task<Void, Never>?
+    private var pendingDecisionRecord: DecisionRecord?
+    private var pendingRouteType: EmailExecutionRouteType?
+    private var pendingActorType: EmailExecutionActorType?
     
     // Cognitive layer (optional, created on demand, can be recreated at runtime)
     private var cognitiveEngine: CognitiveEngine?
@@ -90,8 +96,7 @@ final class EmailCommandBarViewModel {
                 safetyGateway: safetyGateway,
                 skillEngine: skillEngine,
                 verifierLayer: verifierLayer,
-                decisionPersistence: sharedPersistence,
-                emailInterpreter: interpreter
+                decisionPersistence: sharedPersistence
             )
         } else if !cognitiveSettings.useCognitiveLayerForEmail {
             // Clear cognitive engine when disabled
@@ -142,6 +147,14 @@ final class EmailCommandBarViewModel {
             self.executor = nil
             self.interpreter = nil
         }
+
+        settingsWatchTask = Task { [weak self] in
+            for await _ in NotificationCenter.default.notifications(named: .emailCognitiveLayerSettingDidChange) {
+                guard let self else { return }
+                self.ensureCognitiveEngine()
+                self.cognitiveToggleVersion += 1
+            }
+        }
     }
 
     // MARK: - Submit
@@ -163,6 +176,10 @@ final class EmailCommandBarViewModel {
             response = EmailCommandResponse(intents: [.clarify(question: "Email executor not available.", options: [])], summary: "Email executor not available.", ledgerAnswer: nil, ledgerRecordIDs: [], followUpQuestion: nil)
             return
         }
+        _ = executor
+        pendingDecisionRecord = nil
+        pendingRouteType = nil
+        pendingActorType = nil
         
         // Store original command for confirm flow
         lastExecutedCommand = command
@@ -335,24 +352,32 @@ final class EmailCommandBarViewModel {
             )
             return
         }
+
+        // Block execution when verifier explicitly failed.
+        if decisionRecord.verifierOutcome == .failed {
+            let reason = decisionRecord.errorDetail ?? "Verifier blocked this action."
+            response = EmailCommandResponse(
+                intents: [.clarify(question: reason, options: [])],
+                summary: reason,
+                ledgerAnswer: nil,
+                ledgerRecordIDs: [],
+                followUpQuestion: nil
+            )
+            return
+        }
         
         let summaryParts = plan.intents.compactMap { intentSummary($0) }
         let summary = summaryParts.joined(separator: " · ")
+
+        let routeType: EmailExecutionRouteType = decisionRecord.chosenProvider == "skill" ? .skill : .model
+        let actorType: EmailExecutionActorType = decisionRecord.chosenProvider == "skill" ? .aiSkill : .aiModel
         
         if confirmBeforeActing || decisionRecord.safetyOutcome == .asked {
+            pendingDecisionRecord = decisionRecord
+            pendingRouteType = routeType
+            pendingActorType = actorType
             response = EmailCommandResponse(intents: plan.intents, summary: summary, ledgerAnswer: nil, ledgerRecordIDs: [], followUpQuestion: nil)
         } else {
-            // Determine explicit route type from decision record
-            let routeType: EmailExecutionRouteType
-            let actorType: EmailExecutionActorType
-            if decisionRecord.chosenProvider == "skill" {
-                routeType = .skill
-                actorType = .aiSkill
-            } else {
-                routeType = .model
-                actorType = .aiModel
-            }
-            
             await executeAll(
                 intents: plan.intents,
                 command: command,
@@ -371,8 +396,21 @@ final class EmailCommandBarViewModel {
         // Store original command in response if available, otherwise use summary as fallback
         let originalCommand = lastExecutedCommand ?? pending.summary
         let intents = pending.intents
+        let pendingRecord = pendingDecisionRecord
+        let pendingRoute = pendingRouteType
+        let pendingActor = pendingActorType
+        pendingDecisionRecord = nil
+        pendingRouteType = nil
+        pendingActorType = nil
         Task {
-            await executeAll(intents: intents, command: originalCommand, summary: pending.summary)
+            await executeAll(
+                intents: intents,
+                command: originalCommand,
+                summary: pending.summary,
+                explicitRouteType: pendingRoute,
+                explicitActorType: pendingActor,
+                decisionRecord: pendingRecord
+            )
         }
     }
 
@@ -453,7 +491,7 @@ final class EmailCommandBarViewModel {
                 try? await Task.sleep(for: .seconds(10))
                 guard let self, !Task.isCancelled else { return }
                 // Use cognitive layer skill engine if available, otherwise legacy router
-                if self.cognitiveSettings.useCognitiveLayerForEmail, let cognitive = self.cognitiveEngine {
+                if self.cognitiveSettings.useCognitiveLayerForEmail, self.cognitiveEngine != nil {
                     // SkillEngine learning is handled internally
                 } else {
                     self.skillRouter.learn(command: cmd, intents: learnIntents)
