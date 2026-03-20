@@ -2759,6 +2759,52 @@ final class AgentPipeline: @unchecked Sendable {
             projectIntelSnippets: intelSnippets
         )
 
+        // Classify step for step-aware routing (brain unification Phase A)
+        let stepType: ModelRouter.StepType? = {
+            let title = step.title.lowercased()
+            let instruction = step.instruction.lowercased()
+            let combined = "\(title) \(instruction)"
+            if combined.contains("write") || combined.contains("draft") || combined.contains("article") || combined.contains("content") || combined.contains("document") {
+                return .writing
+            }
+            if combined.contains("research") || combined.contains("analyz") || combined.contains("review") || combined.contains("investigat") || combined.contains("evaluat") {
+                return .analysis
+            }
+            if combined.contains("code") || combined.contains("implement") || combined.contains("build") || combined.contains("script") || combined.contains("function") || combined.contains("class") {
+                return .code
+            }
+            if combined.contains("data") || combined.contains("download") || combined.contains("fetch") || combined.contains("image") || combined.contains("graphic") || combined.contains("file") {
+                return .data
+            }
+            return .simple
+        }()
+        
+        let stepComplexity: ModelRouter.StepComplexity? = {
+            let instructionLength = step.instruction.count
+            let hasMultipleParts = step.instruction.components(separatedBy: ".").count > 3
+            let hasComplexKeywords = step.instruction.lowercased().contains("complex") || 
+                                     step.instruction.lowercased().contains("multiple") ||
+                                     step.instruction.lowercased().contains("integrate") ||
+                                     step.instruction.lowercased().contains("refactor")
+            
+            if instructionLength > 500 || hasComplexKeywords {
+                return .high
+            } else if instructionLength > 200 || hasMultipleParts {
+                return .medium
+            } else {
+                return .low
+            }
+        }()
+        
+        // Get personality ID if available
+        let personalityID: String? = {
+            let tid = taskID
+            let taskDescriptor = FetchDescriptor<ProjectTask>(predicate: #Predicate { $0.id == tid })
+            guard let task = try? modelContext.fetch(taskDescriptor).first,
+                  let personality = task.personality else { return nil }
+            return personality.id
+        }()
+        
         let (output, record) = await cognitiveEngine.processTaskPipelineStepExecution(
             prompt: prompt,
             context: stepContext,
@@ -2770,7 +2816,10 @@ final class AgentPipeline: @unchecked Sendable {
             affectedStepID: step.id,
             legacyPreferredProvider: preferredProvider,
             legacyPreferredModel: preferredModel,
-            firstCallRuntimePath: runtimePath
+            firstCallRuntimePath: runtimePath,
+            stepType: stepType,
+            stepComplexity: stepComplexity,
+            personalityID: personalityID
         )
         guard !output.isEmpty else { return nil }
 

@@ -344,6 +344,21 @@ final class ModelRouter: @unchecked Sendable {
         }
     }
 
+    /// Select best model for a step classification (public API for ModelOrchestrator integration).
+    /// Checks calibration scores first, then learned skill ratings, then step-type tier preferences.
+    func bestModelForClassification(
+        classification: StepClassification,
+        from models: [ModelOption],
+        personalityID: String? = nil
+    ) -> ModelOption? {
+        return bestModel(for: classification, from: models, personalityID: personalityID)
+    }
+    
+    /// Check if a model has skill rating for a step type (for routing reasoning).
+    func hasSkillRating(for modelKey: String, stepType: String) -> Bool {
+        return (skillRatings.ratings[modelKey]?.taskTypeScores[stepType] ?? 0) > 0.8
+    }
+    
     /// Pick the best model for a given classification.
     /// Checks calibration scores first, then learned skill ratings, then step-type tier preferences.
     private func bestModel(

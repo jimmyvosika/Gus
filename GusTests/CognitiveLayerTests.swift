@@ -890,4 +890,193 @@ final class CognitiveLayerTests: XCTestCase {
         )
         XCTAssertTrue(persistence.shouldPersist(rec))
     }
+    
+    // MARK: - Brain Unification Phase A: Step-Aware Routing
+    
+    @MainActor
+    func testModelOrchestratorStepAwareRouting() async {
+        let mockOllama = OllamaService()
+        let mockRouter = ModelRouter(ollamaService: mockOllama)
+        let orchestrator = ModelOrchestrator(
+            ollamaService: mockOllama,
+            modelRouter: mockRouter,
+            fallbackExecutor: nil
+        )
+        
+        // Test step-aware routing with code step
+        let selection = await orchestrator.selectModelForStepExecution(
+            stepType: .code,
+            complexity: .medium,
+            personalityID: nil,
+            preferredModelID: nil,
+            forceLocal: false
+        )
+        
+        XCTAssertNotEqual(selection.provider, "none", "Should select a model")
+        XCTAssertTrue(
+            selection.reasoning.contains("Step-aware routing") || 
+            selection.reasoning.contains("step-aware") ||
+            selection.reasoning.contains("type=code"),
+            "Reasoning should mention step-aware routing; got: \(selection.reasoning)"
+        )
+    }
+    
+    @MainActor
+    func testModelOrchestratorStepAwareRoutingWithPersonality() async {
+        let mockOllama = OllamaService()
+        let mockRouter = ModelRouter(ollamaService: mockOllama)
+        let orchestrator = ModelOrchestrator(
+            ollamaService: mockOllama,
+            modelRouter: mockRouter,
+            fallbackExecutor: nil
+        )
+        
+        // Test step-aware routing with personality
+        let selection = await orchestrator.selectModelForStepExecution(
+            stepType: .writing,
+            complexity: .high,
+            personalityID: "test-personality",
+            preferredModelID: nil,
+            forceLocal: false
+        )
+        
+        XCTAssertNotEqual(selection.provider, "none", "Should select a model")
+        // Personality may influence selection if calibration exists
+        XCTAssertTrue(
+            selection.reasoning.contains("Step-aware routing") ||
+            selection.reasoning.contains("type=writing") ||
+            selection.reasoning.contains("complexity=high"),
+            "Reasoning should mention step-aware routing; got: \(selection.reasoning)"
+        )
+    }
+    
+    @MainActor
+    func testModelOrchestratorStepAwareRoutingFallbackToSimple() async {
+        let mockOllama = OllamaService()
+        // No ModelRouter - should fallback to simple routing
+        let orchestrator = ModelOrchestrator(
+            ollamaService: mockOllama,
+            modelRouter: nil,
+            fallbackExecutor: nil
+        )
+        
+        let selection = await orchestrator.selectModelForStepExecution(
+            stepType: .code,
+            complexity: .medium,
+            personalityID: nil,
+            preferredModelID: nil,
+            forceLocal: false
+        )
+        
+        // Should still work, just using simple routing
+        XCTAssertNotNil(selection.provider)
+    }
+    
+    @MainActor
+    func testCognitiveEngineStepAwareRoutingInDecisionRecord() async {
+        let config = ModelConfiguration(isStoredInMemoryOnly: true)
+        let container = try! ModelContainer(for: DecisionRecordEntity.self, configurations: config)
+        let ctx = ModelContext(container)
+        let mockOllama = OllamaService()
+        let mockRouter = ModelRouter(ollamaService: mockOllama)
+        let orchestrator = ModelOrchestrator(
+            ollamaService: mockOllama,
+            modelRouter: mockRouter,
+            fallbackExecutor: nil
+        )
+        let engine = CognitiveEngine(
+            modelOrchestrator: orchestrator,
+            safetyGateway: SafetyGateway(policyEngine: nil),
+            skillEngine: SkillEngine(skillRouter: EmailSkillRouter()),
+            verifierLayer: VerifierLayer(modelOrchestrator: orchestrator),
+            decisionPersistence: DecisionPersistence(modelContext: ctx)
+        )
+        let cognitiveCtx = ContextBuilder.buildFromStepExecution(
+            taskTitle: "Test Task",
+            projectName: nil,
+            projectID: nil,
+            stepTitle: "Write code",
+            stepInstruction: "Implement a function",
+            stepNumber: 1,
+            executionType: "api",
+            previousStepSummaries: [],
+            taskSpecSummary: nil,
+            taskSuccessCriteria: [],
+            recentTaskMessages: [],
+            attachmentSummaries: [],
+            projectIntelSnippets: []
+        )
+        
+        // Test with step-aware routing
+        let (_, record) = await engine.processTaskPipelineStepExecution(
+            prompt: "test prompt",
+            context: cognitiveCtx,
+            stepNumber: 1,
+            stepTitle: "Write code",
+            stepType: .code,
+            stepComplexity: .medium,
+            personalityID: nil,
+            firstCallRuntimePath: .smartFallbackChain
+        )
+        
+        // DecisionRecord should capture step-aware routing reasoning
+        XCTAssertTrue(
+            record.selectionReasoning.contains("Step-aware routing") ||
+            record.selectionReasoning.contains("type=code") ||
+            record.selectionReasoning.contains("complexity=medium") ||
+            record.selectionReasoning.contains("step-aware"),
+            "DecisionRecord should capture step-aware routing context; got: \(record.selectionReasoning)"
+        )
+    }
+    
+    @MainActor
+    func testCognitiveEngineStepAwareRoutingBackwardCompatible() async {
+        let config = ModelConfiguration(isStoredInMemoryOnly: true)
+        let container = try! ModelContainer(for: DecisionRecordEntity.self, configurations: config)
+        let ctx = ModelContext(container)
+        let mockOllama = OllamaService()
+        let orchestrator = ModelOrchestrator(
+            ollamaService: mockOllama,
+            modelRouter: nil,
+            fallbackExecutor: nil
+        )
+        let engine = CognitiveEngine(
+            modelOrchestrator: orchestrator,
+            safetyGateway: SafetyGateway(policyEngine: nil),
+            skillEngine: SkillEngine(skillRouter: EmailSkillRouter()),
+            verifierLayer: VerifierLayer(modelOrchestrator: orchestrator),
+            decisionPersistence: DecisionPersistence(modelContext: ctx)
+        )
+        let cognitiveCtx = ContextBuilder.buildFromStepExecution(
+            taskTitle: "Test",
+            projectName: nil,
+            projectID: nil,
+            stepTitle: "Step",
+            stepInstruction: "Do something",
+            stepNumber: 1,
+            executionType: "api",
+            previousStepSummaries: [],
+            taskSpecSummary: nil,
+            taskSuccessCriteria: [],
+            recentTaskMessages: [],
+            attachmentSummaries: [],
+            projectIntelSnippets: []
+        )
+        
+        // Test without step type/complexity (backward compatibility)
+        let (_, record) = await engine.processTaskPipelineStepExecution(
+            prompt: "test",
+            context: cognitiveCtx,
+            stepNumber: 1,
+            stepTitle: "Step",
+            stepType: nil,
+            stepComplexity: nil,
+            personalityID: nil,
+            firstCallRuntimePath: .smartFallbackChain
+        )
+        
+        // Should still work, using simple routing
+        XCTAssertNotEqual(record.chosenProvider, "unknown")
+        XCTAssertEqual(record.initiator, "task_pipeline")
+    }
 }

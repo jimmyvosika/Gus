@@ -709,7 +709,10 @@ final class CognitiveEngine: @unchecked Sendable {
         affectedStepID: UUID? = nil,
         legacyPreferredProvider: String? = nil,
         legacyPreferredModel: String? = nil,
-        firstCallRuntimePath: StepExecutionRuntimeFirstCallPath = .smartFallbackChain
+        firstCallRuntimePath: StepExecutionRuntimeFirstCallPath = .smartFallbackChain,
+        stepType: ModelRouter.StepType? = nil,
+        stepComplexity: ModelRouter.StepComplexity? = nil,
+        personalityID: String? = nil
     ) async -> (output: String, record: DecisionRecord) {
         var decisionRecord = DecisionRecord(
             initiator: "task_pipeline",
@@ -740,15 +743,47 @@ final class CognitiveEngine: @unchecked Sendable {
         if let prefProv = preferredProvider, let prefMod = preferredModel {
             comparisonContext.append("Orchestrator preferred hint: \(prefProv):\(prefMod)")
         }
+        
+        // Add step-aware routing context (brain unification Phase A)
+        var routingContext: [String] = []
+        if let stepType = stepType, let stepComplexity = stepComplexity {
+            routingContext.append("Step-aware routing: type=\(stepType.rawValue), complexity=\(stepComplexity.rawValue)")
+        }
+        if let personalityID = personalityID {
+            routingContext.append("personality=\(personalityID)")
+        }
 
-        let modelSelection = await modelOrchestrator.selectModelForTaskInterpretation(
-            preferredModelID: preferredModel
-        )
+        // Use step-aware routing if step type/complexity are provided (brain unification Phase A)
+        let modelSelection: ModelOrchestrator.ModelSelection
+        if let stepType = stepType, let stepComplexity = stepComplexity {
+            modelSelection = await modelOrchestrator.selectModelForStepExecution(
+                stepType: stepType,
+                complexity: stepComplexity,
+                personalityID: personalityID,
+                preferredModelID: preferredModel,
+                forceLocal: false
+            )
+        } else {
+            // Fallback to simple routing for backward compatibility
+            modelSelection = await modelOrchestrator.selectModelForTaskInterpretation(
+                preferredModelID: preferredModel
+            )
+        }
+        // Build comprehensive routing reasoning
+        var reasoningParts: [String] = []
+        reasoningParts.append(modelSelection.reasoning)
+        if !routingContext.isEmpty {
+            reasoningParts.append(routingContext.joined(separator: "; "))
+        }
+        if !comparisonContext.isEmpty {
+            reasoningParts.append("Comparison: \(comparisonContext.joined(separator: "; "))")
+        }
+        
         decisionRecord = decisionRecord.with(
             chosenProvider: modelSelection.provider,
             chosenModel: modelSelection.model,
             alternativesConsidered: modelSelection.alternatives,
-            selectionReasoning: modelSelection.reasoning + (comparisonContext.isEmpty ? "" : " | Comparison: \(comparisonContext.joined(separator: "; "))"),
+            selectionReasoning: reasoningParts.joined(separator: " | "),
             modelExecutionMode: modelSelection.mode,
             escalationOccurred: modelSelection.escalationReason != nil,
             escalationReason: modelSelection.escalationReason,
@@ -797,6 +832,9 @@ final class CognitiveEngine: @unchecked Sendable {
                 successSummary += " | Smart path: FallbackChainExecutor first-call skipped"
             case .legacyProviderLoop:
                 successSummary += " | Legacy path: APIProviderExecutor first-call skipped"
+            }
+            if !routingContext.isEmpty {
+                successSummary += " | \(routingContext.joined(separator: "; "))"
             }
             if !comparisonContext.isEmpty {
                 successSummary += " | \(comparisonContext.joined(separator: "; "))"

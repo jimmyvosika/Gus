@@ -160,6 +160,123 @@ final class ModelOrchestrator: @unchecked Sendable {
         )
     }
     
+    /// Select model for step execution with step-aware routing (brain unification Phase A).
+    /// Integrates ModelRouter's step classification, calibration, skills, and tier preferences.
+    func selectModelForStepExecution(
+        stepType: ModelRouter.StepType? = nil,
+        complexity: ModelRouter.StepComplexity? = nil,
+        personalityID: String? = nil,
+        preferredModelID: String? = nil,
+        forceLocal: Bool = false
+    ) async -> ModelSelection {
+        // If we have ModelRouter, use step-aware routing
+        if let router = modelRouter {
+            let models = await router.availableModels()
+            guard !models.isEmpty else {
+                // Fallback to simple selection
+                return await selectModelForTaskInterpretation(
+                    preferredModelID: preferredModelID,
+                    forceLocal: forceLocal
+                )
+            }
+            
+            // Build step classification if provided
+            let classification: ModelRouter.StepClassification?
+            if let type = stepType, let comp = complexity {
+                classification = ModelRouter.StepClassification(
+                    stepNumber: 0,  // Not needed for single-step selection
+                    type: type,
+                    complexity: comp
+                )
+            } else {
+                classification = nil
+            }
+            
+            // Use ModelRouter's bestModel logic if we have classification
+            if let classification = classification {
+                if let best = router.bestModelForClassification(
+                    classification: classification,
+                    from: models,
+                    personalityID: personalityID
+                ) {
+                    let alternatives = models.map { "\($0.provider.rawValue):\($0.model)" }
+                    let cost = estimateCost(provider: best.provider, model: best.model)
+                    let mode = isLocalProvider(best.provider.rawValue) ? "local" : "cloud"
+                    
+                    // Build detailed routing reasoning for DecisionRecord
+                    var reasoningParts: [String] = []
+                    reasoningParts.append("Step-aware routing")
+                    reasoningParts.append("type=\(classification.type.rawValue), complexity=\(classification.complexity.rawValue)")
+                    
+                    // Check which factors influenced selection (for traceability)
+                    var factors: [String] = []
+                    if personalityID != nil {
+                        factors.append("personality-calibration")
+                    }
+                    if router.hasSkillRating(for: "\(best.provider.rawValue):\(best.model)", stepType: classification.type.rawValue) {
+                        factors.append("learned-skills")
+                    }
+                    factors.append("tier-preferences")
+                    if !factors.isEmpty {
+                        reasoningParts.append("factors: \(factors.joined(separator: ", "))")
+                    }
+                    
+                    reasoningParts.append("selected: \(best.provider.rawValue):\(best.model) (score: \(String(format: "%.2f", best.capabilityScore)))")
+                    
+                    return ModelSelection(
+                        provider: best.provider.rawValue,
+                        model: best.model,
+                        apiKey: best.apiKey,
+                        alternatives: alternatives,
+                        reasoning: reasoningParts.joined(separator: " | "),
+                        estimatedCostCents: cost,
+                        mode: mode,
+                        escalationReason: (forceLocal && mode == "cloud") ? "local_first_escalated_to_cloud" : nil
+                    )
+                }
+            }
+            
+            // Fallback: prefer local if available, otherwise best available
+            if forceLocal || !models.filter({ $0.tier == .local }).isEmpty {
+                if let bestLocal = models.filter({ $0.tier == .local }).max(by: { $0.capabilityScore < $1.capabilityScore }) {
+                    let alternatives = models.map { "\($0.provider.rawValue):\($0.model)" }
+                    return ModelSelection(
+                        provider: bestLocal.provider.rawValue,
+                        model: bestLocal.model,
+                        apiKey: bestLocal.apiKey,
+                        alternatives: alternatives,
+                        reasoning: "Step-aware routing (no classification) | Selected best local model: \(bestLocal.provider.rawValue):\(bestLocal.model) (score: \(String(format: "%.2f", bestLocal.capabilityScore)))",
+                        estimatedCostCents: 0,
+                        mode: "local",
+                        escalationReason: nil
+                    )
+                }
+            }
+            
+            // Fallback to best available
+            if let best = models.first {
+                let alternatives = models.map { "\($0.provider.rawValue):\($0.model)" }
+                let cost = estimateCost(provider: best.provider, model: best.model)
+                return ModelSelection(
+                    provider: best.provider.rawValue,
+                    model: best.model,
+                    apiKey: best.apiKey,
+                    alternatives: alternatives,
+                    reasoning: "Step-aware routing (no classification) | Selected best available: \(best.provider.rawValue):\(best.model) (score: \(String(format: "%.2f", best.capabilityScore)))",
+                    estimatedCostCents: cost,
+                    mode: isLocalProvider(best.provider.rawValue) ? "local" : "cloud",
+                    escalationReason: (forceLocal && !isLocalProvider(best.provider.rawValue)) ? "no_local_models_available" : nil
+                )
+            }
+        }
+        
+        // Fallback to simple selection if no ModelRouter
+        return await selectModelForTaskInterpretation(
+            preferredModelID: preferredModelID,
+            forceLocal: forceLocal
+        )
+    }
+    
     /// Execute a prompt with automatic fallback.
     /// Returns the result and a DecisionRecord-compatible summary of the execution path.
     func executeWithFallback(
