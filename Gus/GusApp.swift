@@ -214,6 +214,16 @@ struct GusApp: App {
             modelContext: recruitmentContext,
             fallbackExecutor: councilRouter.fallbackExecutor
         )
+        // Brain unification Phase A: Wire ModelOrchestrator and DecisionPersistence for staffing routing
+        let recruitmentDecisionContext = ModelContext(container)
+        let recruitmentOrchestrator = ModelOrchestrator(
+            ollamaService: vm.ollamaService,
+            modelRouter: councilRouter,
+            fallbackExecutor: councilRouter.fallbackExecutor
+        )
+        let recruitmentDecisionPersistence = DecisionPersistence(modelContext: recruitmentDecisionContext)
+        recruitment.modelOrchestrator = recruitmentOrchestrator
+        recruitment.decisionPersistence = recruitmentDecisionPersistence
         self.roleRecruitmentService = recruitment
         vm.agentScheduler.roleRecruitmentService = recruitment
 

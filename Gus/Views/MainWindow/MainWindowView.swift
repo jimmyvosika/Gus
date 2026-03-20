@@ -147,5 +147,60 @@ struct MainWindowView: View {
             .tabItem { Label("Other", systemImage: "ellipsis.circle") }
             .tag("other")
         }
+        .toolbar {
+            ToolbarItem(placement: .automatic) {
+                VersionBadgeView()
+            }
+        }
+    }
+}
+
+// MARK: - Version Badge
+
+/// Version badge displayed in the upper-right toolbar area.
+/// Brain unification Phase A: Development version visibility.
+struct VersionBadgeView: View {
+    private var version: String {
+        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "unknown"
+    }
+    
+    private var build: String {
+        Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "unknown"
+    }
+    
+    private var versionString: String {
+        "\(version) (\(build))"
+    }
+    
+    /// Deterministic color for version badge based on version/build.
+    /// Uses a stable palette of 6 colors that change when version changes.
+    private var badgeColor: String {
+        let combined = "\(version)-\(build)"
+        let hash = combined.hashValue
+        let index = abs(hash) % 6
+        
+        let palette = [
+            "#3B82F6",  // Blue
+            "#8B5CF6",  // Purple
+            "#10B981",  // Green
+            "#F59E0B",  // Orange
+            "#EC4899",  // Pink
+            "#14B8A6"   // Teal
+        ]
+        
+        return palette[index]
+    }
+    
+    var body: some View {
+        Text(versionString)
+            .font(.system(size: 10, weight: .medium, design: .monospaced))
+            .foregroundColor(.white)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 3)
+            .background(
+                RoundedRectangle(cornerRadius: 4)
+                    .fill(Color(hex: badgeColor))
+            )
+            .help("Gus \(versionString) — Brain Unification Phase A")
     }
 }

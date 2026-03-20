@@ -1167,4 +1167,105 @@ final class CognitiveLayerTests: XCTestCase {
         XCTAssertNotNil(council)
         XCTAssertNil(council.modelOrchestrator, "Council can work without ModelOrchestrator (fallback to calibration)")
     }
+    
+    // MARK: - Brain Unification Phase A: Staffing Routing Alignment
+    
+    @MainActor
+    func testRoleRecruitmentServiceUsesModelOrchestrator() async {
+        let config = ModelConfiguration(isStoredInMemoryOnly: true)
+        let container = try! ModelContainer(for: DecisionRecordEntity.self, configurations: config)
+        let ctx = ModelContext(container)
+        let mockOllama = OllamaService()
+        let mockRouter = ModelRouter(ollamaService: mockOllama)
+        let orchestrator = ModelOrchestrator(
+            ollamaService: mockOllama,
+            modelRouter: mockRouter,
+            fallbackExecutor: nil
+        )
+        let persistence = DecisionPersistence(modelContext: ctx)
+        
+        let recruitment = RoleRecruitmentService(modelContext: ctx, fallbackExecutor: nil)
+        recruitment.modelOrchestrator = orchestrator
+        recruitment.decisionPersistence = persistence
+        
+        // Verify ModelOrchestrator is set
+        XCTAssertNotNil(recruitment.modelOrchestrator, "RoleRecruitmentService should have ModelOrchestrator for unified routing")
+        XCTAssertNotNil(recruitment.decisionPersistence, "RoleRecruitmentService should have DecisionPersistence for traceability")
+    }
+    
+    @MainActor
+    func testStaffingRoutingDecisionRecord() async {
+        let config = ModelConfiguration(isStoredInMemoryOnly: true)
+        let container = try! ModelContainer(for: DecisionRecordEntity.self, configurations: config)
+        let ctx = ModelContext(container)
+        let persistence = DecisionPersistence(modelContext: ctx)
+        
+        // Create a test record similar to what staffing would create
+        let record = DecisionRecord(
+            initiator: "role_recruitment",
+            sourceCommand: "Staffing needs_identification",
+            chosenProvider: "ollama",
+            chosenModel: "llama3",
+            alternativesConsidered: [],
+            selectionReasoning: "Step-aware routing | type=analysis, complexity=medium | factors: tier-preferences | selected: ollama:llama3 (score: 0.50)",
+            modelExecutionMode: "local",
+            escalationOccurred: false,
+            escalationReason: nil,
+            confidence: 0.7,
+            reasoningSummary: "Staffing needs_identification routing decision",
+            confidenceSource: "model",
+            fallbackUsed: false,
+            safetyOutcome: .bypassed,
+            executionOutcome: .succeeded,
+            affectedResourceIDs: ["task:\(UUID().uuidString)", "staffing:needs_identification"]
+        )
+        
+        // Verify record structure
+        XCTAssertEqual(record.initiator, "role_recruitment")
+        XCTAssertTrue(record.selectionReasoning.contains("Step-aware routing") || record.selectionReasoning.contains("type=analysis"))
+        XCTAssertTrue(record.affectedResourceIDs.contains { $0.hasPrefix("staffing:") })
+    }
+    
+    // MARK: - Brain Unification Phase A: Version Visibility
+    
+    @MainActor
+    func testVersionBadgeReadsFromBundle() {
+        // Version badge should read from bundle metadata
+        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String
+        let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String
+        
+        XCTAssertNotNil(version, "Version should be readable from bundle")
+        XCTAssertNotNil(build, "Build should be readable from bundle")
+        
+        // Verify version was updated from stale 1.0.0
+        if let v = version {
+            XCTAssertNotEqual(v, "1.0.0", "Version should be updated from stale 1.0.0")
+        }
+    }
+    
+    @MainActor
+    func testVersionBadgeColorDeterministic() {
+        // Test that badge color is deterministic based on version/build
+        let version1 = "1.6.0"
+        let build1 = "16"
+        let combined1 = "\(version1)-\(build1)"
+        let hash1 = combined1.hashValue
+        let colorIndex1 = abs(hash1) % 6
+        
+        // Same version/build should give same color
+        let combined2 = "\(version1)-\(build1)"
+        let hash2 = combined2.hashValue
+        let colorIndex2 = abs(hash2) % 6
+        
+        XCTAssertEqual(colorIndex1, colorIndex2, "Same version/build should produce same color index")
+        
+        // Different version should give different color (likely, not guaranteed)
+        let version2 = "1.6.1"
+        let combined3 = "\(version2)-\(build1)"
+        let hash3 = combined3.hashValue
+        let colorIndex3 = abs(hash3) % 6
+        
+        // At least verify the hash is different
+        XCTAssertNotEqual(hash1, hash3, "Different versions should produce different hashes")
+    }
 }

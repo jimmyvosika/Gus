@@ -7,6 +7,8 @@ final class RoleRecruitmentService {
     private let modelContext: ModelContext
     private let fallbackExecutor: FallbackChainExecutor?
     private let logger = Logger(subsystem: "com.gus", category: "RoleRecruitment")
+    var modelOrchestrator: ModelOrchestrator?  // Brain unification Phase A: unified routing
+    var decisionPersistence: DecisionPersistence?  // Brain unification Phase A: routing traceability
 
     init(modelContext: ModelContext, fallbackExecutor: FallbackChainExecutor? = nil) {
         self.modelContext = modelContext
@@ -136,12 +138,62 @@ final class RoleRecruitmentService {
         }
         """
 
+        // Brain unification Phase A: Use ModelOrchestrator for routing decisions
+        var selectedProvider: String?
+        var selectedModel: String?
+        var routingReasoning: String?
+        
+        if let orchestrator = modelOrchestrator {
+            let selection = await orchestrator.selectModelForStepExecution(
+                stepType: .analysis,
+                complexity: .medium,
+                personalityID: nil,
+                preferredModelID: nil,
+                forceLocal: false
+            )
+            
+            if selection.provider != "none" {
+                selectedProvider = selection.provider
+                selectedModel = selection.model
+                routingReasoning = selection.reasoning
+                logger.info("Staffing routing (needs identification): \(selection.provider):\(selection.model) | \(selection.reasoning)")
+            }
+        }
+        
+        // Build preferred model tuple for FallbackChainExecutor (execution adapter)
+        var preferred: (provider: LLMProvider, model: String, apiKey: String)?
+        if let providerStr = selectedProvider,
+           let provider = LLMProvider(rawValue: providerStr),
+           let model = selectedModel {
+            let apiKey: String
+            if provider == .ollama || provider == .bitnet {
+                apiKey = ""
+            } else if let keychainKey = provider.apiKeychainKey,
+                      let key = KeychainHelper.load(key: keychainKey) {
+                apiKey = key
+            } else {
+                apiKey = ""
+            }
+            preferred = (provider, model, apiKey)
+        }
+        
         do {
             let result = try await executor.execute(
                 prompt: prompt,
                 stepType: .analysis,
+                preferred: preferred,
                 label: "role-recruitment-needs"
             )
+            
+            // Brain unification Phase A: Record routing decision
+            await recordStaffingRoutingDecision(
+                taskID: task.id,
+                provider: result.provider.rawValue,
+                model: result.model,
+                routingReasoning: routingReasoning,
+                purpose: "staffing_needs_identification"
+            )
+            
             let text = result.output
             guard let data = text.data(using: .utf8) else { return nil }
             // Try JSON parse, with regex fallback
@@ -346,11 +398,104 @@ final class RoleRecruitmentService {
         Keep it under 200 words. Be specific to the domain.
         """
 
+        // Brain unification Phase A: Use ModelOrchestrator for routing decisions
+        var selectedProvider: String?
+        var selectedModel: String?
+        var routingReasoning: String?
+        
+        if let orchestrator = modelOrchestrator {
+            let selection = await orchestrator.selectModelForStepExecution(
+                stepType: .writing,
+                complexity: .low,
+                personalityID: nil,
+                preferredModelID: nil,
+                forceLocal: false
+            )
+            
+            if selection.provider != "none" {
+                selectedProvider = selection.provider
+                selectedModel = selection.model
+                routingReasoning = selection.reasoning
+                logger.info("Staffing routing (role generation): \(selection.provider):\(selection.model) | \(selection.reasoning)")
+            }
+        }
+        
+        // Build preferred model tuple for FallbackChainExecutor (execution adapter)
+        var preferred: (provider: LLMProvider, model: String, apiKey: String)?
+        if let providerStr = selectedProvider,
+           let provider = LLMProvider(rawValue: providerStr),
+           let model = selectedModel {
+            let apiKey: String
+            if provider == .ollama || provider == .bitnet {
+                apiKey = ""
+            } else if let keychainKey = provider.apiKeychainKey,
+                      let key = KeychainHelper.load(key: keychainKey) {
+                apiKey = key
+            } else {
+                apiKey = ""
+            }
+            preferred = (provider, model, apiKey)
+        }
+        
         let result = try await executor.execute(
             prompt: prompt,
             stepType: .simple,
+            preferred: preferred,
             label: "role-recruitment-gen"
         )
+        
+        // Brain unification Phase A: Record routing decision
+        await recordStaffingRoutingDecision(
+            taskID: nil,  // Role creation may not have a task context
+            provider: result.provider.rawValue,
+            model: result.model,
+            routingReasoning: routingReasoning,
+            purpose: "staffing_role_generation"
+        )
+        
         return result.output.isEmpty ? "You are \(need.title). \(need.description)" : result.output
+    }
+    
+    // MARK: - Brain Unification Phase A: Routing Traceability
+    
+    @MainActor
+    private func recordStaffingRoutingDecision(
+        taskID: UUID?,
+        provider: String,
+        model: String,
+        routingReasoning: String?,
+        purpose: String
+    ) async {
+        guard let persistence = decisionPersistence else { return }
+        
+        let reasoning = routingReasoning ?? "Staffing routing (\(purpose))"
+        var affectedResourceIDs: [String] = []
+        if let taskID = taskID {
+            affectedResourceIDs.append("task:\(taskID.uuidString)")
+        }
+        affectedResourceIDs.append("staffing:\(purpose)")
+        
+        let record = DecisionRecord(
+            initiator: "role_recruitment",
+            sourceCommand: "Staffing \(purpose)",
+            chosenProvider: provider,
+            chosenModel: model,
+            alternativesConsidered: [],
+            selectionReasoning: reasoning,
+            modelExecutionMode: provider == "ollama" || provider == "bitnet" ? "local" : "cloud",
+            escalationOccurred: false,
+            escalationReason: nil,
+            confidence: 0.7,
+            reasoningSummary: "Staffing \(purpose) routing decision",
+            confidenceSource: "model",
+            fallbackUsed: false,
+            safetyOutcome: .bypassed,
+            executionOutcome: .succeeded,
+            affectedResourceIDs: affectedResourceIDs
+        )
+        
+        let shouldPersist = persistence.shouldPersist(record)
+        let recordWithPersist = record.with(shouldPersist: shouldPersist)
+        await persistence.persist(recordWithPersist)
     }
 }
