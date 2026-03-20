@@ -46,4 +46,41 @@ final class ComposeAttachmentTests: XCTestCase {
         XCTAssertEqual(img.filename, "paste-001.png")
         XCTAssertEqual(img.contentType, "image/png")
     }
+
+    // MARK: - EmailComposeData
+
+    func testEmailComposeDataDefaultsNoAttachments() {
+        let data = EmailComposeData(
+            toAddresses: ["test@test.com"], ccAddresses: [], bccAddresses: [],
+            subject: "Hello", bodyText: "Body", bodyHTML: ""
+        )
+        XCTAssertTrue(data.attachments.isEmpty)
+        XCTAssertTrue(data.inlineImages.isEmpty)
+    }
+
+    func testEmailComposeDataWithAttachments() {
+        let url = URL(fileURLWithPath: "/tmp/test.pdf")
+        let attachment = ComposeAttachment(
+            id: UUID(), filename: "test.pdf", contentType: "application/pdf",
+            fileURL: url, fileSize: 1024, isForwarded: false
+        )
+        var data = EmailComposeData(
+            toAddresses: ["test@test.com"], ccAddresses: [], bccAddresses: [],
+            subject: "Hello", bodyText: "Body", bodyHTML: ""
+        )
+        data.attachments = [attachment]
+        XCTAssertEqual(data.attachments.count, 1)
+    }
+
+    func testEmailComposeDataTotalAttachmentSize() {
+        let url = URL(fileURLWithPath: "/tmp/test.pdf")
+        let a1 = ComposeAttachment(id: UUID(), filename: "a.pdf", contentType: "application/pdf", fileURL: url, fileSize: 1000, isForwarded: false)
+        let a2 = ComposeAttachment(id: UUID(), filename: "b.pdf", contentType: "application/pdf", fileURL: url, fileSize: 2000, isForwarded: false)
+        var data = EmailComposeData(
+            toAddresses: ["test@test.com"], ccAddresses: [], bccAddresses: [],
+            subject: "Hello", bodyText: "Body", bodyHTML: ""
+        )
+        data.attachments = [a1, a2]
+        XCTAssertEqual(data.totalAttachmentSize, 3000)
+    }
 }

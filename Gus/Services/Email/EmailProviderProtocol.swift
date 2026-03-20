@@ -37,6 +37,13 @@ struct EmailComposeData: Sendable {
     let subject: String
     let bodyText: String
     let bodyHTML: String
+    var attachments: [ComposeAttachment] = []
+    var inlineImages: [ComposeInlineImage] = []
+
+    /// Total size of all regular attachments in bytes.
+    var totalAttachmentSize: Int {
+        attachments.reduce(0) { $0 + $1.fileSize }
+    }
 }
 
 /// User profile returned after authentication.
