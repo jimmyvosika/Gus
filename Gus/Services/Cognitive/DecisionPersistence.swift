@@ -9,6 +9,9 @@ import OSLog
 final class DecisionPersistence: @unchecked Sendable {
     private let modelContext: ModelContext
     private let logger = Logger(subsystem: "com.gus", category: "DecisionPersistence")
+
+    /// Phase E Slice 1: optional bridge from unified trace → `ModelLearningService` (bounded `qualityScores` updates only).
+    weak var modelLearningService: ModelLearningService?
     
     // In-session ephemeral buffer (bounded ring buffer, max 100 records)
     private var ephemeralBuffer: [DecisionRecord] = []
@@ -16,6 +19,14 @@ final class DecisionPersistence: @unchecked Sendable {
     
     init(modelContext: ModelContext) {
         self.modelContext = modelContext
+    }
+
+    /// Fire-and-forget learning hook so persistence stays responsive.
+    private func scheduleLearningFromDecisionRecord(_ record: DecisionRecord) {
+        guard let service = modelLearningService else { return }
+        Task(priority: .utility) {
+            service.consumeDecisionRecord(record)
+        }
     }
     
     /// Determine if a DecisionRecord should be persisted based on hybrid policy.
@@ -91,6 +102,7 @@ final class DecisionPersistence: @unchecked Sendable {
             do {
                 try modelContext.save()
                 logger.info("DecisionPersistence: Persisted record \(record.id) to SwiftData (initiator: \(record.initiator), outcome: \(record.executionOutcome.rawValue))")
+                scheduleLearningFromDecisionRecord(recordWithTimestamp)
             } catch {
                 logger.error("DecisionPersistence: Failed to persist record \(record.id): \(error.localizedDescription)")
             }
@@ -98,6 +110,7 @@ final class DecisionPersistence: @unchecked Sendable {
             // Add to ephemeral buffer (persistedAt remains nil)
             addToEphemeralBuffer(record)
             logger.debug("DecisionPersistence: Added record \(record.id) to ephemeral buffer (low-risk operation)")
+            scheduleLearningFromDecisionRecord(record)
         }
     }
     

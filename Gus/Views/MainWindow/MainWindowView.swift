@@ -81,7 +81,8 @@ struct MainWindowView: View {
                     syncService: menuBarVM.emailSyncService
                 ),
                 modelContext: modelContext,
-                ollamaService: menuBarVM.ollamaService
+                ollamaService: menuBarVM.ollamaService,
+                modelLearningService: menuBarVM.agentScheduler.learningService
             )
             .tabItem { Label("Email", systemImage: "envelope") }
             .tag("email")

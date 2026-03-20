@@ -8,6 +8,8 @@ struct EmailInboxView: View {
     let modelRouter: ModelRouter?
     let fallbackExecutor: FallbackChainExecutor?
     let policyEngine: PolicyEngine?
+    /// Optional: when set, persisted DecisionRecords feed bounded quality learning.
+    let modelLearningService: ModelLearningService?
     @State private var showingFilterRules = false
     @State private var commandBarViewModel: EmailCommandBarViewModel? = nil
     @State private var junkErrorMessage: String? = nil
@@ -32,7 +34,8 @@ struct EmailInboxView: View {
         ollamaService: OllamaService,
         modelRouter: ModelRouter? = nil,
         fallbackExecutor: FallbackChainExecutor? = nil,
-        policyEngine: PolicyEngine? = nil
+        policyEngine: PolicyEngine? = nil,
+        modelLearningService: ModelLearningService? = nil
     ) {
         self.viewModel = viewModel
         self.modelContext = modelContext
@@ -40,6 +43,7 @@ struct EmailInboxView: View {
         self.modelRouter = modelRouter
         self.fallbackExecutor = fallbackExecutor
         self.policyEngine = policyEngine
+        self.modelLearningService = modelLearningService
     }
 
     var body: some View {
@@ -80,7 +84,9 @@ struct EmailInboxView: View {
         .onAppear {
             // Create shared DecisionPersistence instance on first appear
             if sharedDecisionPersistence == nil {
-                sharedDecisionPersistence = DecisionPersistence(modelContext: modelContext)
+                let p = DecisionPersistence(modelContext: modelContext)
+                p.modelLearningService = modelLearningService
+                sharedDecisionPersistence = p
             }
             if localModelRouter == nil {
                 localModelRouter = ModelRouter(ollamaService: ollamaService)

@@ -1616,13 +1616,15 @@ final class AgentScheduler: @unchecked Sendable {
                 let skillEngine = SkillEngine(skillRouter: EmailSkillRouter())
                 let verifierLayer = VerifierLayer(modelOrchestrator: orchestrator)
                 let persistence = DecisionPersistence(modelContext: modelContext)
-                pipeline.cognitiveEngine = CognitiveEngine(
+                persistence.modelLearningService = self.learningService
+                let cognitive = CognitiveEngine(
                     modelOrchestrator: orchestrator,
                     safetyGateway: safetyGateway,
                     skillEngine: skillEngine,
                     verifierLayer: verifierLayer,
                     decisionPersistence: persistence
                 )
+                pipeline.cognitiveEngine = cognitive
             }
         }
     }

@@ -26,6 +26,11 @@ final class CognitiveEngine: @unchecked Sendable {
         self.verifierLayer = verifierLayer
         self.decisionPersistence = decisionPersistence
     }
+
+    /// Phase E Slice 1: connect `DecisionPersistence` → `ModelLearningService` for trace-driven learning.
+    func attachModelLearningService(_ service: ModelLearningService?) {
+        decisionPersistence.modelLearningService = service
+    }
     
     /// Process an email command through the cognitive layer.
     /// Returns a plan with intents and a DecisionRecord.
@@ -1008,6 +1013,10 @@ extension DecisionRecord {
             policyDecision: policyDecision ?? self.policyDecision,
             policyReason: policyReason ?? self.policyReason,
             verifierOutcome: verifierOutcome ?? self.verifierOutcome,
+            qualityGrade: self.qualityGrade,
+            refinementScore: self.refinementScore,
+            qualityIssues: self.qualityIssues,
+            qualitySource: self.qualitySource,
             executionOutcome: executionOutcome ?? self.executionOutcome,
             affectedResourceIDs: affectedResourceIDs ?? self.affectedResourceIDs,
             errorDetail: errorDetail ?? self.errorDetail,

@@ -222,6 +222,7 @@ struct GusApp: App {
             fallbackExecutor: councilRouter.fallbackExecutor
         )
         let recruitmentDecisionPersistence = DecisionPersistence(modelContext: recruitmentDecisionContext)
+        recruitmentDecisionPersistence.modelLearningService = learningService
         recruitment.modelOrchestrator = recruitmentOrchestrator
         recruitment.decisionPersistence = recruitmentDecisionPersistence
         self.roleRecruitmentService = recruitment
@@ -285,6 +286,7 @@ struct GusApp: App {
             fallbackExecutor: councilRouter.fallbackExecutor
         )
         let councilDecisionPersistence = DecisionPersistence(modelContext: councilDecisionContext)
+        councilDecisionPersistence.modelLearningService = learningService
         council.modelOrchestrator = councilOrchestratorService
         council.decisionPersistence = councilDecisionPersistence
 

@@ -2688,6 +2688,7 @@ final class AgentPipeline: @unchecked Sendable {
         // Persist via DecisionPersistence
         await MainActor.run {
             let persistence = DecisionPersistence(modelContext: modelContext)
+            persistence.modelLearningService = modelRouter?.learningService
             let shouldPersist = persistence.shouldPersist(record)
             let recordWithPersist = record.with(shouldPersist: shouldPersist)
             Task {
@@ -2739,6 +2740,7 @@ final class AgentPipeline: @unchecked Sendable {
         // Persist via DecisionPersistence (create temporary instance since we're not @MainActor)
         await MainActor.run {
             let persistence = DecisionPersistence(modelContext: modelContext)
+            persistence.modelLearningService = modelRouter?.learningService
             let shouldPersist = persistence.shouldPersist(record)
             let recordWithPersist = record.with(shouldPersist: shouldPersist)
             Task {
