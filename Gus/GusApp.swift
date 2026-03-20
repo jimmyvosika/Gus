@@ -246,6 +246,18 @@ struct GusApp: App {
             try? ctx.save()
         }
 
+        // Migration: ensure all "GUS - " prefixed folders have isGusManaged = true
+        // (folders created before this flag was added may have it defaulting to false)
+        let allEmailFolders = (try? ctx.fetch(FetchDescriptor<EmailFolder>())) ?? []
+        var needsSave = false
+        for folder in allEmailFolders {
+            if folder.displayName.hasPrefix("GUS - ") && !folder.isGusManaged {
+                folder.isGusManaged = true
+                needsSave = true
+            }
+        }
+        if needsSave { try? ctx.save() }
+
         // Per-model personality calibration — empirically tests which model is best for each personality
         let calibration = PersonalityCalibrationEngine(personalityRegistry: registry, modelRouter: councilRouter)
         council.calibrationEngine = calibration
@@ -437,6 +449,7 @@ struct GusApp: App {
             }
         }
         .modelContainer(container)
+        .defaultLaunchBehavior(.presented)
 
         WindowGroup("Project", id: "tasks", for: UUID.self) { $projectID in
             if let id = projectID {
@@ -503,6 +516,7 @@ struct GusApp: App {
                 budgetEnforcementService: budgetEnforcementService,
                 roleCalibrationEngine: roleCalibrationEngine,
                 skillPackageService: skillPackageService,
+                policyEngine: menuBarViewModel?.policyEngine,
                 modelContext: container.mainContext
             )
             .modelContainer(container)

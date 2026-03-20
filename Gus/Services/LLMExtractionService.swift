@@ -136,7 +136,7 @@ final class LLMExtractionService: @unchecked Sendable {
         projectNames: [String],
         model: String
     ) async throws -> ExtractionResult {
-        let url = URL(string: "http://localhost:11434/api/generate")!
+        let url = URL(string: "http://127.0.0.1:11434/api/generate")!
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")

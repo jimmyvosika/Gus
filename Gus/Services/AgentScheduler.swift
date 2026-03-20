@@ -504,8 +504,16 @@ final class AgentScheduler: @unchecked Sendable {
 
     /// Execute a single work item as a WorkbenchSession.
     private func startWorkItem(_ item: WorkItem) {
-        guard !item.commandTemplate.isEmpty else {
+        let cmd = item.commandTemplate.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cmd.isEmpty else {
             logger.warning("WorkItem \(item.id) has empty commandTemplate, skipping")
+            markItemFailed(item)
+            return
+        }
+        // Reject bare single-word commands that aren't paths — they're almost never valid
+        // (e.g., "Build" instead of "xcodebuild -scheme Gus build")
+        if !cmd.contains(" ") && !cmd.contains("/") && !cmd.hasPrefix("~") {
+            logger.warning("WorkItem \(item.id) has invalid bare command '\(cmd)', skipping")
             markItemFailed(item)
             return
         }

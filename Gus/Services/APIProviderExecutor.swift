@@ -147,7 +147,7 @@ enum APIProviderExecutor {
     // MARK: - Ollama (Local)
 
     private static func callOllama(model: String, prompt: String) async throws -> (content: String, usage: TokenUsage) {
-        let url = URL(string: "http://localhost:11434/api/generate")!
+        let url = URL(string: "http://127.0.0.1:11434/api/generate")!
         let body: [String: Any] = [
             "model": model,
             "prompt": prompt,

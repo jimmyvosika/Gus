@@ -107,19 +107,24 @@ final class EmailFolderService: @unchecked Sendable {
 
     // MARK: - Folder Initialization
 
-    /// All GUS folder categories that need server-side folders
-    static let gusFolderCategories: [GusEmailCategory] = [.junk, .phishing, .newsletters, .orders, .offers]
-
-    /// Ensure all 5 GUS folders exist on the server. Idempotent — skips folders that already exist.
-    /// Call before syncFolders() on first sync so newly created folders are picked up.
+    /// Ensure all GUS folders exist on the server. Driven by GUSEmailFilter records with
+    /// filterType == "gusCategory" — so adding a new smart folder automatically creates the
+    /// corresponding "GUS - <name>" folder on Exchange. Idempotent — skips folders that already exist.
     @MainActor
     func ensureGusFoldersExist(accountID: UUID, accessToken: String, provider: any EmailProviderProtocol) async {
         do {
             let serverFolders = try await provider.listFolders(accessToken: accessToken)
             let existingNames = Set(serverFolders.map(\.displayName))
 
-            for category in Self.gusFolderCategories {
-                guard let folderName = Self.gusFolderName(for: category) else { continue }
+            // Derive required folder names from GUSEmailFilter records (dynamic, not hardcoded)
+            let gusFilters = (try? modelContext.fetch(
+                FetchDescriptor<GUSEmailFilter>(
+                    predicate: #Predicate { $0.filterType == "gusCategory" }
+                )
+            )) ?? []
+
+            for filter in gusFilters {
+                let folderName = "GUS - \(filter.name)"
 
                 if existingNames.contains(folderName) {
                     logger.info("GUS folder already exists: \(folderName)")

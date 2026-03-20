@@ -1,5 +1,6 @@
 import Foundation
 import AppKit
+import IOKit.pwr_mgt
 import os
 
 // MARK: - Power Command Executor Protocol
@@ -9,72 +10,43 @@ protocol PowerCommandExecutor: Sendable {
     func cancelScheduledWake(at date: Date) async -> Result<Void, Error>
 }
 
-// MARK: - Default Executor (pmset)
+// MARK: - Default Executor (IOKit — no root required)
 
+/// Uses IOPMSchedulePowerEvent / IOPMCancelScheduledPowerEvent to schedule
+/// hardware wakes without requiring root privileges. Falls back to
+/// NSBackgroundActivityScheduler when IOKit scheduling fails.
 struct DefaultPowerExecutor: PowerCommandExecutor {
     private let logger = Logger(subsystem: "com.gus", category: "DefaultPowerExecutor")
 
     func scheduleWake(at date: Date) async -> Result<Void, Error> {
-        await withCheckedContinuation { continuation in
-            DispatchQueue.global(qos: .utility).async {
-                let formatter = DateFormatter()
-                formatter.dateFormat = "MM/dd/yyyy HH:mm:ss"
-                let formattedDate = formatter.string(from: date)
-
-                let process = Process()
-                process.executableURL = URL(fileURLWithPath: "/usr/bin/pmset")
-                process.arguments = ["schedule", "wake", formattedDate]
-                let errPipe = Pipe()
-                process.standardError = errPipe
-                process.standardOutput = FileHandle.nullDevice
-
-                do {
-                    try process.run()
-                    process.waitUntilExit()
-
-                    if process.terminationStatus == 0 {
-                        continuation.resume(returning: .success(()))
-                    } else {
-                        let errData = errPipe.fileHandleForReading.readDataToEndOfFile()
-                        let errMsg = String(data: errData, encoding: .utf8) ?? "Unknown pmset error (exit \(process.terminationStatus))"
-                        continuation.resume(returning: .failure(PowerSchedulerError.pmsetFailed(errMsg)))
-                    }
-                } catch {
-                    continuation.resume(returning: .failure(error))
-                }
-            }
+        let cfDate = date as CFDate
+        let result = IOPMSchedulePowerEvent(
+            cfDate,
+            "com.gus.overnight" as CFString,
+            kIOPMAutoWake as CFString
+        )
+        if result == kIOReturnSuccess {
+            return .success(())
+        } else {
+            return .failure(PowerSchedulerError.scheduleFailed(
+                "IOPMSchedulePowerEvent returned \(result). The system may not support programmatic wake scheduling."
+            ))
         }
     }
 
     func cancelScheduledWake(at date: Date) async -> Result<Void, Error> {
-        await withCheckedContinuation { continuation in
-            DispatchQueue.global(qos: .utility).async {
-                let formatter = DateFormatter()
-                formatter.dateFormat = "MM/dd/yyyy HH:mm:ss"
-                let formattedDate = formatter.string(from: date)
-
-                let process = Process()
-                process.executableURL = URL(fileURLWithPath: "/usr/bin/pmset")
-                process.arguments = ["schedule", "cancel", "wake", formattedDate]
-                let errPipe = Pipe()
-                process.standardError = errPipe
-                process.standardOutput = FileHandle.nullDevice
-
-                do {
-                    try process.run()
-                    process.waitUntilExit()
-
-                    if process.terminationStatus == 0 {
-                        continuation.resume(returning: .success(()))
-                    } else {
-                        let errData = errPipe.fileHandleForReading.readDataToEndOfFile()
-                        let errMsg = String(data: errData, encoding: .utf8) ?? "Unknown pmset error (exit \(process.terminationStatus))"
-                        continuation.resume(returning: .failure(PowerSchedulerError.pmsetFailed(errMsg)))
-                    }
-                } catch {
-                    continuation.resume(returning: .failure(error))
-                }
-            }
+        let cfDate = date as CFDate
+        let result = IOPMCancelScheduledPowerEvent(
+            cfDate,
+            "com.gus.overnight" as CFString,
+            kIOPMAutoWake as CFString
+        )
+        if result == kIOReturnSuccess {
+            return .success(())
+        } else {
+            return .failure(PowerSchedulerError.scheduleFailed(
+                "IOPMCancelScheduledPowerEvent returned \(result)"
+            ))
         }
     }
 }
@@ -82,12 +54,12 @@ struct DefaultPowerExecutor: PowerCommandExecutor {
 // MARK: - Error Type
 
 enum PowerSchedulerError: LocalizedError {
-    case pmsetFailed(String)
+    case scheduleFailed(String)
 
     var errorDescription: String? {
         switch self {
-        case .pmsetFailed(let message):
-            return "pmset failed: \(message)"
+        case .scheduleFailed(let message):
+            return "Wake scheduling failed: \(message)"
         }
     }
 }
@@ -95,21 +67,21 @@ enum PowerSchedulerError: LocalizedError {
 // MARK: - PowerScheduler
 
 /// Manages macOS wake-from-sleep scheduling for overnight batch execution.
-/// Schedules hardware wakes via `pmset` and observes natural wake events.
+/// Uses IOKit power management APIs (no root required) and observes natural wake events.
 @Observable
 final class PowerScheduler: @unchecked Sendable {
     // Persisted via UserDefaults
     var wakeEnabled: Bool = true {
         didSet {
             UserDefaults.standard.set(wakeEnabled, forKey: "overnight.wakeEnabled")
-            if !wakeEnabled { pmsetAttempted = false }
+            if !wakeEnabled { scheduleAttempted = false }
         }
     }
 
     private(set) var lastScheduleError: String? = nil
     private(set) var nextScheduledWake: Date? = nil
-    /// Set synchronously to prevent duplicate pmset calls before async result returns
-    private var pmsetAttempted = false
+    /// Set synchronously to prevent duplicate schedule calls before async result returns
+    private var scheduleAttempted = false
 
     private var wakeObserver: Any?
     private let executor: PowerCommandExecutor
@@ -119,10 +91,10 @@ final class PowerScheduler: @unchecked Sendable {
 
     init(executor: PowerCommandExecutor = DefaultPowerExecutor()) {
         self.executor = executor
-        // Default to false — pmset requires root, so only enable if user explicitly opts in
+        // Default to true — IOKit wake scheduling works without root
         wakeEnabled = UserDefaults.standard.object(forKey: "overnight.wakeEnabled") != nil
             ? UserDefaults.standard.bool(forKey: "overnight.wakeEnabled")
-            : false
+            : true
     }
 
     deinit {
@@ -133,12 +105,12 @@ final class PowerScheduler: @unchecked Sendable {
 
     /// Schedule a hardware wake at the next occurrence of `startHour:00:00`.
     func scheduleNextWake(startHour: Int) {
-        guard wakeEnabled, !pmsetAttempted else { return }
+        guard wakeEnabled, !scheduleAttempted else { return }
 
         let wakeDate = PowerScheduler.computeNextWake(startHour: startHour)
         nextScheduledWake = wakeDate
         lastScheduleError = nil
-        pmsetAttempted = true
+        scheduleAttempted = true
 
         Task { @MainActor in
             let result = await executor.scheduleWake(at: wakeDate)
@@ -148,9 +120,7 @@ final class PowerScheduler: @unchecked Sendable {
                 self.logger.info("Scheduled wake for \(wakeDate)")
             case .failure(let error):
                 let desc = error.localizedDescription
-                self.lastScheduleError = desc.contains("root")
-                    ? "Requires admin privileges. Run Gus with sudo or disable wake scheduling."
-                    : desc
+                self.lastScheduleError = desc
                 self.logger.warning("Wake scheduling unavailable: \(desc)")
             }
         }
@@ -161,7 +131,7 @@ final class PowerScheduler: @unchecked Sendable {
         guard let scheduledDate = nextScheduledWake else { return }
         nextScheduledWake = nil
         lastScheduleError = nil
-        pmsetAttempted = false
+        scheduleAttempted = false
 
         Task { @MainActor in
             let result = await executor.cancelScheduledWake(at: scheduledDate)

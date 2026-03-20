@@ -15,7 +15,8 @@ struct OllamaDownloadState: Sendable {
 /// for running local inference.
 @Observable
 final class OllamaService: @unchecked Sendable {
-    private let baseURL = "http://localhost:11434"
+    // Use 127.0.0.1 instead of localhost to avoid IPv6 (::1) connection refused on macOS
+    private let baseURL = "http://127.0.0.1:11434"
     private let logger = Logger(subsystem: "com.gus", category: "OllamaService")
 
     private(set) var isRunning = false
