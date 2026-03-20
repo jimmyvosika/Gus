@@ -1425,6 +1425,26 @@ final class AgentScheduler: @unchecked Sendable {
         pipeline.roleModelContext = modelContext
         pipeline.roleRecruitmentService = roleRecruitmentService
         pipeline.calibratedModelSelector = calibratedModelSelector
+        
+        // Wire cognitive engine for investigation/decomposition phases
+        if let ollama = ollamaService {
+            let orchestrator = ModelOrchestrator(
+                ollamaService: ollama,
+                modelRouter: pipeline.modelRouter,
+                fallbackExecutor: pipeline.fallbackExecutor
+            )
+            let safetyGateway = SafetyGateway(policyEngine: policyEngine)
+            let skillEngine = SkillEngine(skillRouter: EmailSkillRouter())
+            let verifierLayer = VerifierLayer(modelOrchestrator: orchestrator)
+            let persistence = DecisionPersistence(modelContext: modelContext)
+            pipeline.cognitiveEngine = CognitiveEngine(
+                modelOrchestrator: orchestrator,
+                safetyGateway: safetyGateway,
+                skillEngine: skillEngine,
+                verifierLayer: verifierLayer,
+                decisionPersistence: persistence
+            )
+        }
     }
 
     func resumeOrStartPipeline(for taskID: UUID) {
