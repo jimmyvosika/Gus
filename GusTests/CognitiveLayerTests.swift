@@ -1354,16 +1354,19 @@ final class CognitiveLayerTests: XCTestCase {
             executionOutcome: .succeeded
         )
         
-        XCTAssertEqual(record.refinementScore, 0.85, accuracy: 0.01)
+        XCTAssertNotNil(record.refinementScore)
+        XCTAssertEqual(record.refinementScore!, 0.85, accuracy: 0.01)
         XCTAssertEqual(record.qualitySource, "refinement-evaluator")
         
         // Test updating refinement score
         let updatedRecord = record.with(refinementScore: 0.92)
-        XCTAssertEqual(updatedRecord.refinementScore, 0.92, accuracy: 0.01)
+        XCTAssertNotNil(updatedRecord.refinementScore)
+        XCTAssertEqual(updatedRecord.refinementScore!, 0.92, accuracy: 0.01)
         
         // Test low score
         let lowScoreRecord = record.with(refinementScore: 0.45)
-        XCTAssertEqual(lowScoreRecord.refinementScore, 0.45, accuracy: 0.01)
+        XCTAssertNotNil(lowScoreRecord.refinementScore)
+        XCTAssertEqual(lowScoreRecord.refinementScore!, 0.45, accuracy: 0.01)
     }
     
     @MainActor
@@ -1410,22 +1413,24 @@ final class CognitiveLayerTests: XCTestCase {
         )
         
         XCTAssertEqual(record.qualityGrade, "pass")
-        XCTAssertEqual(record.refinementScore, 0.88, accuracy: 0.01)
+        XCTAssertNotNil(record.refinementScore)
+        XCTAssertEqual(record.refinementScore!, 0.88, accuracy: 0.01)
         XCTAssertEqual(record.qualityIssues?.count, 1)
         XCTAssertEqual(record.qualitySource, "quality-gate")
         
-        // Update with StepVerifier results
+        // Update with StepVerifier results (use empty array to clear issues; nil means leave unchanged in with())
         let updatedRecord = record.with(
-            qualityIssues: nil,  // Clear issues after verification passes
+            qualityIssues: [],
             qualitySource: "step-verifier",
             verifierOutcome: DecisionRecord.VerifierOutcome.passed
         )
         XCTAssertEqual(updatedRecord.verifierOutcome, DecisionRecord.VerifierOutcome.passed)
-        XCTAssertNil(updatedRecord.qualityIssues)
+        XCTAssertTrue(updatedRecord.qualityIssues?.isEmpty ?? true)
         XCTAssertEqual(updatedRecord.qualitySource, "step-verifier")
         // Original fields should be preserved
         XCTAssertEqual(updatedRecord.qualityGrade, "pass")
-        XCTAssertEqual(updatedRecord.refinementScore, 0.88, accuracy: 0.01)
+        XCTAssertNotNil(updatedRecord.refinementScore)
+        XCTAssertEqual(updatedRecord.refinementScore!, 0.88, accuracy: 0.01)
     }
     
     @MainActor
@@ -1450,7 +1455,8 @@ final class CognitiveLayerTests: XCTestCase {
         let restored = entity.toRecord()
         
         XCTAssertEqual(restored.qualityGrade, "marginal")
-        XCTAssertEqual(restored.refinementScore, 0.65, accuracy: 0.01)
+        XCTAssertNotNil(restored.refinementScore)
+        XCTAssertEqual(restored.refinementScore!, 0.65, accuracy: 0.01)
         XCTAssertEqual(restored.qualityIssues?.count, 2)
         XCTAssertEqual(restored.qualityIssues?.first, "Issue 1")
         XCTAssertEqual(restored.qualitySource, "quality-gate")
