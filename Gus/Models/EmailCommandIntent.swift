@@ -79,4 +79,23 @@ struct EmailActionResult {
     var destinationFolder: String = ""
     var succeeded: Bool = true
     var errorDetail: String = ""
+    var accountID: UUID?
+    var actorType: EmailExecutionActorType = .user
+    var routeType: EmailExecutionRouteType = .manual
+    var confidence: Double = 1.0
+    var validationSummary: String = ""
+}
+
+enum EmailExecutionActorType: String {
+    case user
+    case aiSkill
+    case aiModel
+    case automationEngine
+}
+
+enum EmailExecutionRouteType: String {
+    case skill
+    case model
+    case rule
+    case manual
 }

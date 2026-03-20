@@ -35,6 +35,7 @@ final class EmailActionLedger {
         record.undoDeadline = result.canUndo ? Date().addingTimeInterval(undoWindowSeconds) : nil
         record.undoExecuted = false
         record.folderContext = folderContext
+        record.accountID = result.accountID
 
         // Rich context from executor
         record.senderName = result.senderName
@@ -49,6 +50,9 @@ final class EmailActionLedger {
         record.routingMethod = routingMethod
         record.skillPatternMatched = skillPatternMatched
         record.llmRawOutput = llmRawOutput
+        record.actorType = result.actorType.rawValue
+        record.confidence = result.confidence
+        record.validationSummary = result.validationSummary
 
         do {
             try modelContext.save()

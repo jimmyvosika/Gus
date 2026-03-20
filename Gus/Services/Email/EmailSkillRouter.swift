@@ -15,6 +15,7 @@ import OSLog
 /// Skills are stored as JSON at `~/.gus/email-skills.json` and loaded at init.
 @MainActor
 final class EmailSkillRouter {
+    private static let schemaVersion = 2
 
     // MARK: - Types
 
@@ -32,10 +33,15 @@ final class EmailSkillRouter {
         case learned   // Created from successful LLM interpretations
     }
 
-    struct IntentTemplate: Codable {
+    struct IntentTemplate: Codable, Equatable {
         let type: String       // "archive", "delete", "markJunk", "unsubscribe", "markRead", "moveToFolder"
         let target: String     // "selected", "all"
         let folder: String?    // For moveToFolder
+    }
+
+    private struct SkillStore: Codable {
+        let schemaVersion: Int
+        let skills: [Skill]
     }
 
     // MARK: - State
@@ -46,10 +52,16 @@ final class EmailSkillRouter {
 
     // MARK: - Init
 
-    init() {
-        let gusDir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".gus")
-        try? FileManager.default.createDirectory(at: gusDir, withIntermediateDirectories: true)
-        self.skillsFileURL = gusDir.appendingPathComponent("email-skills.json")
+    init(skillsFileURL: URL? = nil) {
+        if let skillsFileURL {
+            self.skillsFileURL = skillsFileURL
+            let parent = skillsFileURL.deletingLastPathComponent()
+            try? FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true)
+        } else {
+            let gusDir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".gus")
+            try? FileManager.default.createDirectory(at: gusDir, withIntermediateDirectories: true)
+            self.skillsFileURL = gusDir.appendingPathComponent("email-skills.json")
+        }
 
         loadSkills()
         seedBuiltInSkills()
@@ -106,17 +118,21 @@ final class EmailSkillRouter {
         guard trimmed.count >= 4, trimmed.count <= 80 else { return }
 
         // Don't learn if it already matches an existing skill
-        if route(command: command, selectedEmailID: nil, visibleEmailIDs: []) != nil { return }
+        if route(command: command, selectedEmailID: "probe", visibleEmailIDs: ["probe"]) != nil { return }
 
         // Build templates from the intents
-        let templates = intents.compactMap { intentToTemplate($0) }
+        let templates = normalizeTemplates(intents.compactMap { intentToTemplate($0) })
         guard !templates.isEmpty else { return }
 
         // Create a regex that matches the exact phrase (escaped) or close variants
         let escaped = NSRegularExpression.escapedPattern(for: trimmed)
+        let pattern = "^\\s*\(escaped)\\s*$"
+        if skills.contains(where: { $0.pattern == pattern && $0.intents == templates }) {
+            return
+        }
         let skill = Skill(
             id: UUID(),
-            pattern: "^\\s*\(escaped)\\s*$",
+            pattern: pattern,
             intents: templates,
             source: .learned,
             hitCount: 0,
@@ -134,9 +150,14 @@ final class EmailSkillRouter {
         guard FileManager.default.fileExists(atPath: skillsFileURL.path) else { return }
         do {
             let data = try Data(contentsOf: skillsFileURL)
-            let loaded = try JSONDecoder().decode([Skill].self, from: data)
-            skills = loaded
-            logger.info("Loaded \(loaded.count) email skill(s)")
+            if let store = try? JSONDecoder().decode(SkillStore.self, from: data) {
+                skills = store.skills
+                logger.info("Loaded \(store.skills.count) email skill(s) from schema v\(store.schemaVersion)")
+            } else {
+                let loaded = try JSONDecoder().decode([Skill].self, from: data)
+                skills = loaded
+                logger.info("Loaded \(loaded.count) email skill(s) from legacy schema")
+            }
         } catch {
             logger.warning("Failed to load email skills: \(error.localizedDescription)")
         }
@@ -144,7 +165,7 @@ final class EmailSkillRouter {
 
     private func saveSkills() {
         do {
-            let data = try JSONEncoder().encode(skills)
+            let data = try JSONEncoder().encode(SkillStore(schemaVersion: Self.schemaVersion, skills: skills))
             try data.write(to: skillsFileURL, options: .atomic)
         } catch {
             logger.warning("Failed to save email skills: \(error.localizedDescription)")
@@ -219,14 +240,10 @@ final class EmailSkillRouter {
             ("^mark\\s*(it\\s+|this\\s+)?(as\\s+)?read\\.?$", [IntentTemplate(type: "markRead", target: "selected", folder: nil)]),
             ("^read$", [IntentTemplate(type: "markRead", target: "selected", folder: nil)]),
 
-            // Not junk
-            ("^not\\s+junk\\.?$", [IntentTemplate(type: "notJunk", target: "selected", folder: nil)]),
-
-            // Block
-            ("^block(\\s+(this\\s+)?sender)?\\.?$", [IntentTemplate(type: "block", target: "selected", folder: nil)]),
-
-            // Star / flag
-            ("^(star|flag)(\\s+(this|it))?\\.?$", [IntentTemplate(type: "star", target: "selected", folder: nil)]),
+            // Not junk / block / star mapped to deterministic actions currently available.
+            ("^not\\s+junk\\.?$", [IntentTemplate(type: "moveToFolder", target: "selected", folder: "inbox")]),
+            ("^block(\\s+(this\\s+)?sender)?\\.?$", [IntentTemplate(type: "markJunk", target: "selected", folder: nil)]),
+            ("^(star|flag)(\\s+(this|it))?\\.?$", [IntentTemplate(type: "markRead", target: "selected", folder: nil)]),
         ]
 
         for (pattern, templates) in defaults {
@@ -242,6 +259,18 @@ final class EmailSkillRouter {
         }
 
         saveSkills()
+    }
+
+    private func normalizeTemplates(_ templates: [IntentTemplate]) -> [IntentTemplate] {
+        var seen = Set<String>()
+        var normalized: [IntentTemplate] = []
+        for template in templates {
+            let key = "\(template.type)|\(template.target)|\(template.folder ?? "")"
+            if seen.contains(key) { continue }
+            seen.insert(key)
+            normalized.append(template)
+        }
+        return normalized
     }
 
     // MARK: - Template Resolution

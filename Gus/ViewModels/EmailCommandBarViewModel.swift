@@ -13,6 +13,9 @@ final class EmailCommandBarViewModel {
     var toastMessage: String? = nil
     var showLogPanel: Bool = false
     var pendingUndoRecordID: UUID? = nil
+    var lastRouteType: EmailExecutionRouteType = .manual
+    var lastConfidence: Double = 1.0
+    var activeAccountID: UUID?
 
     // MARK: - Context (set by parent view)
     var currentFolderName: String = "Inbox"
@@ -46,8 +49,22 @@ final class EmailCommandBarViewModel {
         self.modelContext = modelContext
         self.interpreterModelID = interpreterModelID
         self.skillRouter = EmailSkillRouter()
+        self.activeAccountID = accountID
+        let executionScope = EmailExecutionScope(
+            accountIDs: [accountID],
+            selectedProviderMessageID: nil,
+            visibleProviderMessageIDs: [],
+            folderName: "Inbox"
+        )
         if let provider, let ollama = ollamaService {
-            self.executor = EmailActionExecutor(modelContext: modelContext, provider: provider, accessToken: accessToken, accountID: accountID, folderService: folderService)
+            self.executor = EmailActionExecutor(
+                modelContext: modelContext,
+                provider: provider,
+                accessToken: accessToken,
+                accountID: accountID,
+                folderService: folderService,
+                executionScope: executionScope
+            )
             self.interpreter = EmailCommandInterpreter(ollamaService: ollama)
         } else {
             self.executor = nil
@@ -82,6 +99,8 @@ final class EmailCommandBarViewModel {
             let summaryParts = routeResult.intents.compactMap { intentSummary($0) }
             let summary = summaryParts.joined(separator: " · ")
             logger.info("Skill router handled command instantly: \(command)")
+            lastRouteType = .skill
+            lastConfidence = 1.0
 
             if confirmBeforeActing {
                 response = EmailCommandResponse(intents: routeResult.intents, summary: summary, ledgerAnswer: nil, ledgerRecordIDs: [], followUpQuestion: nil)
@@ -102,6 +121,8 @@ final class EmailCommandBarViewModel {
         let context = buildContext()
         let systemPrompt = EmailCommandInterpreter.buildSystemPrompt(context: context)
         let intents = await interpreter.interpretWithSystemPrompt(command: command, systemPrompt: systemPrompt, modelID: interpreterModelID)
+        lastRouteType = .model
+        lastConfidence = 0.7
 
         // Handle clarify — show the question, don't execute
         if intents.count == 1, case .clarify(let q, let opts) = intents[0] {
@@ -165,18 +186,23 @@ final class EmailCommandBarViewModel {
         }
     }
 
-    private func executeAll(intents: [EmailCommandIntent], command: String, summary: String, routingMethod: String = "", skillPattern: String = "") async {
+    private func executeAll(intents: [EmailCommandIntent], command: String, summary: String, routingMethod: String = "", skillPattern: String = "", llmRawOutput: String = "") async {
         guard let executor else { return }
         var anySuccess = false
         for intent in intents {
-            let result = await executor.execute(intent, folderContext: currentFolderName)
+            var result = await executor.execute(intent, folderContext: currentFolderName)
+            result.accountID = activeAccountID
+            result.actorType = routingMethod.contains("skill") ? .aiSkill : (routingMethod.contains("llm") ? .aiModel : .user)
+            result.routeType = routingMethod.contains("skill") ? .skill : (routingMethod.contains("llm") ? .model : .manual)
+            result.confidence = lastConfidence
             ledger.record(
                 result,
                 triggerDescription: command,
                 modelID: interpreterModelID,
                 folderContext: currentFolderName,
                 routingMethod: routingMethod,
-                skillPatternMatched: skillPattern
+                skillPatternMatched: skillPattern,
+                llmRawOutput: llmRawOutput
             )
             if !result.affectedEmailIDs.isEmpty {
                 anySuccess = true

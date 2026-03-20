@@ -5,6 +5,10 @@ import os
 struct GmailProvider: EmailProviderProtocol, Sendable {
     private static let baseURL = "https://gmail.googleapis.com/gmail/v1/users/me"
     private static let logger = Logger(subsystem: "com.gus", category: "GmailProvider")
+    var supportsMarkRead: Bool { false }
+    var supportsFlagging: Bool { false }
+    var supportsFolderMove: Bool { false }
+    var supportsPermanentDelete: Bool { false }
 
     func fetchMessages(accessToken: String, since: Date?, pageToken: String?) async throws -> EmailFetchResult {
         var urlString = "\(Self.baseURL)/messages?maxResults=50"
@@ -79,7 +83,11 @@ struct GmailProvider: EmailProviderProtocol, Sendable {
     func reply(accessToken: String, messageID: String, data: EmailComposeData) async throws {
         let raw = GmailMIMEBuilder.buildRawMessage(data: data)
         let urlString = "\(Self.baseURL)/messages/send"
-        let body: [String: Any] = ["raw": raw, "threadId": messageID]
+        let threadID = try? await fetchMessageDetail(accessToken: accessToken, messageID: messageID).threadID
+        var body: [String: Any] = ["raw": raw]
+        if let threadID, !threadID.isEmpty {
+            body["threadId"] = threadID
+        }
         try await apiPost(url: urlString, accessToken: accessToken, json: body)
     }
 

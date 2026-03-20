@@ -322,4 +322,87 @@ final class EmailSyncTests: XCTestCase {
         let invalid = EmailProviderError.invalidResponse
         XCTAssertTrue(invalid.localizedDescription.contains("Invalid"))
     }
+
+    @MainActor
+    func testAutomationTriggerDedupePreventsDuplicateRuns() throws {
+        let schema = Schema([
+            EmailAccount.self,
+            EmailMessage.self,
+            EmailFilterRule.self,
+            AutomationRun.self,
+            AutomationRunStep.self,
+            AutomationTriggerReceipt.self
+        ])
+        let config = ModelConfiguration(isStoredInMemoryOnly: true)
+        let container = try ModelContainer(for: schema, configurations: [config])
+        let context = ModelContext(container)
+
+        let accountID = UUID()
+        let message = EmailMessage(providerMessageID: "msg-1", accountID: accountID)
+        message.fromAddress = "alerts@acme.com"
+        message.subject = "Security update"
+        message.bodyText = "Important update"
+        context.insert(message)
+
+        let rule = EmailFilterRule(name: "Acme Alerts", action: .archive)
+        rule.accountID = accountID
+        rule.fromPattern = "%acme.com%"
+        rule.isActive = true
+        context.insert(rule)
+        try context.save()
+
+        let triggerService = AutomationTriggerService(modelContext: context)
+        let firstCount = triggerService.evaluateNewMessage(message, triggerPhase: "delta_inbox_new")
+        let secondCount = triggerService.evaluateNewMessage(message, triggerPhase: "delta_inbox_new")
+
+        let runs = try context.fetch(FetchDescriptor<AutomationRun>())
+        let receipts = try context.fetch(FetchDescriptor<AutomationTriggerReceipt>())
+        XCTAssertEqual(firstCount, 1)
+        XCTAssertEqual(secondCount, 0)
+        XCTAssertEqual(runs.count, 1)
+        XCTAssertEqual(receipts.count, 1)
+    }
+
+    @MainActor
+    func testAutomationTriggerHonorsAccountScope() throws {
+        let schema = Schema([
+            EmailMessage.self,
+            EmailFilterRule.self,
+            AutomationRun.self,
+            AutomationRunStep.self,
+            AutomationTriggerReceipt.self
+        ])
+        let config = ModelConfiguration(isStoredInMemoryOnly: true)
+        let container = try ModelContainer(for: schema, configurations: [config])
+        let context = ModelContext(container)
+
+        let accountA = UUID()
+        let accountB = UUID()
+        let message = EmailMessage(providerMessageID: "msg-2", accountID: accountA)
+        message.fromAddress = "billing@vendor.com"
+        message.subject = "Invoice"
+        message.bodyText = "Invoice attached"
+        context.insert(message)
+
+        let matchingRule = EmailFilterRule(name: "Vendor Billing", action: .archive)
+        matchingRule.accountID = accountA
+        matchingRule.fromPattern = "%vendor.com%"
+        matchingRule.isActive = true
+        context.insert(matchingRule)
+
+        let wrongAccountRule = EmailFilterRule(name: "Wrong Account Rule", action: .delete)
+        wrongAccountRule.accountID = accountB
+        wrongAccountRule.fromPattern = "%vendor.com%"
+        wrongAccountRule.isActive = true
+        context.insert(wrongAccountRule)
+        try context.save()
+
+        let triggerService = AutomationTriggerService(modelContext: context)
+        _ = triggerService.evaluateNewMessage(message, triggerPhase: "legacy_sync")
+
+        let runs = try context.fetch(FetchDescriptor<AutomationRun>())
+        XCTAssertEqual(runs.count, 1)
+        XCTAssertEqual(runs.first?.accountID, accountA)
+        XCTAssertEqual(runs.first?.ruleName, "Vendor Billing")
+    }
 }

@@ -81,6 +81,17 @@ struct DeltaSyncResult: Sendable {
 
 /// Abstraction over email providers (Gmail, Outlook).
 protocol EmailProviderProtocol: Sendable {
+    // MARK: - Capabilities
+
+    /// Whether provider supports server-side read/unread state mutation.
+    var supportsMarkRead: Bool { get }
+    /// Whether provider supports server-side star/flag mutation.
+    var supportsFlagging: Bool { get }
+    /// Whether provider supports moving between server folders.
+    var supportsFolderMove: Bool { get }
+    /// Whether provider supports permanent delete.
+    var supportsPermanentDelete: Bool { get }
+
     /// Fetch messages, optionally since a given date or using a page token.
     func fetchMessages(accessToken: String, since: Date?, pageToken: String?) async throws -> EmailFetchResult
 
@@ -144,6 +155,11 @@ protocol EmailProviderProtocol: Sendable {
 }
 
 extension EmailProviderProtocol {
+    var supportsMarkRead: Bool { true }
+    var supportsFlagging: Bool { true }
+    var supportsFolderMove: Bool { true }
+    var supportsPermanentDelete: Bool { true }
+
     var supportsDeltaSync: Bool { false }
 
     func fetchDelta(accessToken: String, folderID: String, deltaLink: String?) async throws -> DeltaSyncResult {

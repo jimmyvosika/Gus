@@ -184,6 +184,16 @@ struct EmailActivityLogPanel: View {
                         .font(.system(size: 9))
                         .foregroundStyle(.blue.opacity(0.8))
                 }
+                if let accountID = record.accountID {
+                    Label(String(accountID.uuidString.prefix(6)), systemImage: "person.crop.circle")
+                        .font(.system(size: 9))
+                        .foregroundStyle(.secondary)
+                }
+                if !record.actorType.isEmpty {
+                    Label(record.actorType, systemImage: "wand.and.stars")
+                        .font(.system(size: 9))
+                        .foregroundStyle(.mint.opacity(0.9))
+                }
                 if !record.destinationFolder.isEmpty {
                     Label(record.destinationFolder, systemImage: "folder")
                         .font(.system(size: 9))

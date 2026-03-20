@@ -51,6 +51,23 @@ final class EmailComposeService: @unchecked Sendable {
         lastError = nil
     }
 
+    /// Forward a message as a new outbound email.
+    @MainActor
+    func forward(account: EmailAccount, data: EmailComposeData) async throws {
+        guard !isSending else { return }
+        isSending = true
+        defer { isSending = false }
+
+        guard let token = account.accessTokenData.flatMap({ String(data: $0, encoding: .utf8) }) else {
+            throw ComposeError.noToken
+        }
+
+        let provider = syncService.providerFor(account)
+        try await provider.send(accessToken: token, data: data)
+        logger.info("Forwarded email to \(data.toAddresses.joined(separator: ", "))")
+        lastError = nil
+    }
+
     /// Save a draft.
     @MainActor
     func saveDraft(_ draft: EmailDraft) {
@@ -68,6 +85,12 @@ final class EmailComposeService: @unchecked Sendable {
             sortBy: [SortDescriptor(\.updatedAt, order: .reverse)]
         )
         return (try? modelContext.fetch(descriptor)) ?? []
+    }
+
+    @MainActor
+    func deleteDraft(_ draft: EmailDraft) {
+        modelContext.delete(draft)
+        try? modelContext.save()
     }
 
     /// Create a pre-filled reply draft from a message.

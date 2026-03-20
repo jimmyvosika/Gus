@@ -25,6 +25,9 @@ struct EmailComposeView: View {
     @State private var composeAttachments: [ComposeAttachment] = []
     @State private var composeSessionID = UUID()
     @State private var sizeWarning: String?
+    @State private var activeDraft: EmailDraft?
+    @State private var autosaveTask: Task<Void, Never>?
+    @State private var hasSent = false
 
     private let stagingService = ComposeStagingService()
 
@@ -56,6 +59,7 @@ struct EmailComposeView: View {
                     .font(.headline)
                 Spacer()
                 Button("Cancel") {
+                    persistDraftNow()
                     stagingService.cleanup(sessionID: composeSessionID)
                     onDismiss()
                 }
@@ -174,7 +178,9 @@ struct EmailComposeView: View {
         }
         .frame(width: 550, height: 560)
         .onAppear {
-            selectedAccountID = accounts.first?.id
+            selectedAccountID = replyToMessage.flatMap { message in
+                accounts.first(where: { $0.id == message.accountID })?.id
+            } ?? accounts.first?.id
             if let reply = replyToMessage {
                 if isForward {
                     toField = ""
@@ -194,12 +200,26 @@ struct EmailComposeView: View {
                     subject = reply.subject.hasPrefix("Re:") ? reply.subject : "Re: \(reply.subject)"
                 }
             }
+            restoreDraftIfAvailable()
         }
         .onChange(of: composeAttachments) {
             updateSizeWarning()
+            scheduleAutosave()
         }
         .onChange(of: selectedAccountID) {
             updateSizeWarning()
+            restoreDraftIfAvailable()
+        }
+        .onChange(of: toField) { scheduleAutosave() }
+        .onChange(of: ccField) { scheduleAutosave() }
+        .onChange(of: bccField) { scheduleAutosave() }
+        .onChange(of: subject) { scheduleAutosave() }
+        .onChange(of: bodyAttributedText) { scheduleAutosave() }
+        .onDisappear {
+            autosaveTask?.cancel()
+            if !hasSent {
+                persistDraftNow()
+            }
         }
     }
 
@@ -319,10 +339,19 @@ struct EmailComposeView: View {
         isSending = true
         Task {
             do {
-                if let reply = replyToMessage {
+                if isForward {
+                    try await composeService.forward(account: account, data: data)
+                } else if let reply = replyToMessage {
                     try await composeService.reply(account: account, messageID: reply.providerMessageID, data: data)
                 } else {
                     try await composeService.send(account: account, data: data)
+                }
+                await MainActor.run {
+                    hasSent = true
+                    if let draft = activeDraft {
+                        composeService.deleteDraft(draft)
+                        activeDraft = nil
+                    }
                 }
                 stagingService.cleanup(sessionID: composeSessionID)
                 await MainActor.run { onDismiss() }
@@ -333,5 +362,67 @@ struct EmailComposeView: View {
                 }
             }
         }
+    }
+
+    // MARK: - Drafts
+
+    @MainActor
+    private func restoreDraftIfAvailable() {
+        guard let accountID = selectedAccountID else { return }
+        let drafts = composeService.drafts(for: accountID)
+        let matching = drafts.first(where: draftMatchesComposeContext(_:))
+        guard let matching else { return }
+        activeDraft = matching
+        toField = matching.toAddresses.joined(separator: ", ")
+        ccField = matching.ccAddresses.joined(separator: ", ")
+        bccField = matching.bccAddresses.joined(separator: ", ")
+        subject = matching.subject
+        bodyText = matching.bodyText
+        bodyAttributedText = NSAttributedString(string: matching.bodyText)
+    }
+
+    @MainActor
+    private func scheduleAutosave() {
+        autosaveTask?.cancel()
+        autosaveTask = Task {
+            try? await Task.sleep(for: .seconds(1.2))
+            guard !Task.isCancelled else { return }
+            persistDraftNow()
+        }
+    }
+
+    @MainActor
+    private func persistDraftNow() {
+        guard let accountID = selectedAccountID else { return }
+        let extraction = ComposeBodyExtractor.extract(
+            from: bodyAttributedText,
+            sessionID: composeSessionID,
+            stagingService: stagingService
+        )
+        let to = toField.components(separatedBy: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        let cc = ccField.components(separatedBy: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        let bcc = bccField.components(separatedBy: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+
+        guard !to.isEmpty || !cc.isEmpty || !bcc.isEmpty || !subject.isEmpty || !extraction.bodyText.isEmpty else { return }
+
+        let draft = activeDraft ?? EmailDraft(accountID: accountID)
+        draft.accountID = accountID
+        draft.toAddresses = to
+        draft.ccAddresses = cc
+        draft.bccAddresses = bcc
+        draft.subject = subject
+        draft.bodyText = extraction.bodyText
+        draft.bodyHTML = extraction.bodyHTML
+        draft.inReplyToMessageID = replyToMessage?.providerMessageID ?? ""
+        draft.threadID = replyToMessage?.threadID ?? ""
+        composeService.saveDraft(draft)
+        activeDraft = draft
+    }
+
+    private func draftMatchesComposeContext(_ draft: EmailDraft) -> Bool {
+        if let replyToMessage {
+            return draft.inReplyToMessageID == replyToMessage.providerMessageID
+        }
+        return draft.inReplyToMessageID.isEmpty
     }
 }

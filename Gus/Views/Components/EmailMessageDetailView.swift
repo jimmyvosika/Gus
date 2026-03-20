@@ -1,5 +1,6 @@
 import SwiftUI
 import WebKit
+import SwiftData
 
 struct EmailMessageDetailView: View {
     let message: EmailMessage
@@ -15,6 +16,17 @@ struct EmailMessageDetailView: View {
 
     @State private var showThreatDetails = false
     @State private var showAttachmentDrawer = false
+    @State private var threadMessages: [EmailMessage] = []
+    @State private var selectedThreadMessageID: UUID? = nil
+    @Environment(\.modelContext) private var modelContext
+
+    private var displayedMessage: EmailMessage {
+        if let selectedThreadMessageID,
+           let selected = threadMessages.first(where: { $0.id == selectedThreadMessageID }) {
+            return selected
+        }
+        return message
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -212,29 +224,61 @@ struct EmailMessageDetailView: View {
 
             Divider()
 
+            if threadMessages.count > 1 {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(threadMessages, id: \.id) { threadMessage in
+                            Button {
+                                selectedThreadMessageID = threadMessage.id
+                            } label: {
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(threadMessage.fromName.isEmpty ? threadMessage.fromAddress : threadMessage.fromName)
+                                        .font(.caption)
+                                        .fontWeight(.medium)
+                                        .lineLimit(1)
+                                    Text(threadMessage.subject)
+                                        .font(.caption2)
+                                        .lineLimit(1)
+                                }
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 8)
+                                .background(selectedThreadMessageID == threadMessage.id ? .blue.opacity(0.16) : .secondary.opacity(0.08))
+                                .clipShape(RoundedRectangle(cornerRadius: 8))
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.horizontal)
+                    .padding(.vertical, 8)
+                }
+                Divider()
+            }
+
             // Attachment Drawer
-            if message.hasAttachments && showAttachmentDrawer {
-                EmailAttachmentDrawer(messageID: message.id)
+            if displayedMessage.hasAttachments && showAttachmentDrawer {
+                EmailAttachmentDrawer(messageID: displayedMessage.id)
                     .transition(.move(edge: .top).combined(with: .opacity))
                 Divider()
             }
 
             // Body
-            if !message.bodyHTML.isEmpty {
-                EmailHTMLView(html: message.bodyHTML)
-                    .background(Color.white)
+            if !displayedMessage.bodyHTML.isEmpty {
+                EmailHTMLView(html: displayedMessage.bodyHTML)
+                    .background(Color(nsColor: .textBackgroundColor))
             } else {
                 ScrollView {
-                    Text(message.bodyText)
+                    Text(displayedMessage.bodyText)
                         .font(.body)
                         .textSelection(.enabled)
                         .padding()
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .background(Color.white)
+                .background(Color(nsColor: .textBackgroundColor))
             }
         }
-        .background(Color.white)
+        .background(Color(nsColor: .windowBackgroundColor))
+        .onAppear { loadThreadMessages() }
+        .onChange(of: message.id) { _, _ in loadThreadMessages() }
     }
 
     // MARK: - Helpers
@@ -364,6 +408,27 @@ struct EmailMessageDetailView: View {
         .background(.secondary.opacity(0.05))
         .clipShape(RoundedRectangle(cornerRadius: 8))
     }
+
+    private func loadThreadMessages() {
+        guard !message.threadID.isEmpty else {
+            threadMessages = [message]
+            selectedThreadMessageID = message.id
+            return
+        }
+        let accountID = message.accountID
+        let threadID = message.threadID
+        let descriptor = FetchDescriptor<EmailMessage>(
+            predicate: #Predicate {
+                $0.accountID == accountID && $0.threadID == threadID
+            },
+            sortBy: [SortDescriptor(\.receivedAt)]
+        )
+        let loaded = (try? modelContext.fetch(descriptor)) ?? [message]
+        threadMessages = loaded
+        if selectedThreadMessageID == nil || !loaded.contains(where: { $0.id == selectedThreadMessageID }) {
+            selectedThreadMessageID = message.id
+        }
+    }
 }
 
 struct EmailHTMLView: NSViewRepresentable {
@@ -372,8 +437,10 @@ struct EmailHTMLView: NSViewRepresentable {
     func makeNSView(context: Context) -> WKWebView {
         let config = WKWebViewConfiguration()
         config.preferences.isElementFullscreenEnabled = false
+        config.websiteDataStore = .nonPersistent()
         let webView = WKWebView(frame: .zero, configuration: config)
         webView.navigationDelegate = context.coordinator
+        webView.setValue(false, forKey: "drawsBackground")
         return webView
     }
 
@@ -387,9 +454,8 @@ struct EmailHTMLView: NSViewRepresentable {
                 font-size: 14px;
                 line-height: 1.5;
                 padding: 16px;
-                color: #333333;
-                background-color: #ffffff;
-                color-scheme: light;
+                color: #1f1f1f;
+                background-color: transparent;
                 max-width: 100%;
                 overflow-x: hidden;
             }
@@ -399,8 +465,7 @@ struct EmailHTMLView: NSViewRepresentable {
         <body>\(html)</body>
         </html>
         """
-        // Use a real base URL so WKWebView can load remote images in email HTML
-        webView.loadHTMLString(styledHTML, baseURL: URL(string: "https://gus-email.local"))
+        webView.loadHTMLString(styledHTML, baseURL: nil)
     }
 
     func makeCoordinator() -> Coordinator { Coordinator() }
@@ -409,6 +474,10 @@ struct EmailHTMLView: NSViewRepresentable {
         func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction) async -> WKNavigationActionPolicy {
             if navigationAction.navigationType == .linkActivated, let url = navigationAction.request.url {
                 NSWorkspace.shared.open(url)
+                return .cancel
+            }
+            if navigationAction.request.url?.scheme?.hasPrefix("http") == true,
+               navigationAction.navigationType != .other {
                 return .cancel
             }
             return .allow

@@ -296,6 +296,15 @@
 		AB141BE09DC43BB4B209DA70 /* SimulatorTask.swift in Sources */ = {isa = PBXBuildFile; fileRef = ACF92F7DBCB0296D6872D10F /* SimulatorTask.swift */; };
 		AC609E69B1AFAE33A9990C74 /* ActivityStreamView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6EAB877B52B21D2B6CD3D5B3 /* ActivityStreamView.swift */; };
 		AC8C380E64F631B33CECD081 /* EmailSkillRouter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0C1FBD2ADD834A70206017D0 /* EmailSkillRouter.swift */; };
+		A1B2C3D4E5F6012345678901 /* AutomationRun.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1B2C3D4E5F6012345678901 /* AutomationRun.swift */; };
+		A1B2C3D4E5F6012345678902 /* AutomationRunStep.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1B2C3D4E5F6012345678902 /* AutomationRunStep.swift */; };
+		A1B2C3D4E5F6012345678903 /* AutomationTriggerReceipt.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1B2C3D4E5F6012345678903 /* AutomationTriggerReceipt.swift */; };
+		A1B2C3D4E5F6012345678904 /* AutomationPlanner.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1B2C3D4E5F6012345678904 /* AutomationPlanner.swift */; };
+		A1B2C3D4E5F6012345678905 /* AutomationExecutor.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1B2C3D4E5F6012345678905 /* AutomationExecutor.swift */; };
+		A1B2C3D4E5F6012345678906 /* AutomationRuleEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1B2C3D4E5F6012345678906 /* AutomationRuleEngine.swift */; };
+		A1B2C3D4E5F6012345678907 /* AutomationTriggerService.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1B2C3D4E5F6012345678907 /* AutomationTriggerService.swift */; };
+		A1B2C3D4E5F6012345678908 /* AutomationApprovalQueueViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1B2C3D4E5F6012345678908 /* AutomationApprovalQueueViewModel.swift */; };
+		A1B2C3D4E5F6012345678909 /* AutomationApprovalQueueView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1B2C3D4E5F6012345678909 /* AutomationApprovalQueueView.swift */; };
 		AC8E854B10BC58C447D54996 /* ChannelServiceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5FEFF01E10DB5C10E3E90173 /* ChannelServiceTests.swift */; };
 		ACF31C1935D7E209A5441A3F /* PowerScheduler.swift in Sources */ = {isa = PBXBuildFile; fileRef = EBF88FDB05FFE1B7EA390B15 /* PowerScheduler.swift */; };
 		AD7897120836F3AEA14D3EB7 /* EnumsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7FA5680DD0909FBB27085FED /* EnumsTests.swift */; };
@@ -729,6 +738,15 @@
 		9EE4BABD441B1043581666D2 /* TaskScorer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TaskScorer.swift; sourceTree = "<group>"; };
 		9F3D3E16335A543CB880A45A /* IntakeProgressBar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IntakeProgressBar.swift; sourceTree = "<group>"; };
 		9FA2F9BAD54B1E97C66DC9AD /* CalibrationResponse.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CalibrationResponse.swift; sourceTree = "<group>"; };
+		B1B2C3D4E5F6012345678901 /* AutomationRun.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AutomationRun.swift; sourceTree = "<group>"; };
+		B1B2C3D4E5F6012345678902 /* AutomationRunStep.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AutomationRunStep.swift; sourceTree = "<group>"; };
+		B1B2C3D4E5F6012345678903 /* AutomationTriggerReceipt.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AutomationTriggerReceipt.swift; sourceTree = "<group>"; };
+		B1B2C3D4E5F6012345678904 /* AutomationPlanner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Automation/AutomationPlanner.swift"; sourceTree = "<group>"; };
+		B1B2C3D4E5F6012345678905 /* AutomationExecutor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Automation/AutomationExecutor.swift"; sourceTree = "<group>"; };
+		B1B2C3D4E5F6012345678906 /* AutomationRuleEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Automation/AutomationRuleEngine.swift"; sourceTree = "<group>"; };
+		B1B2C3D4E5F6012345678907 /* AutomationTriggerService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Automation/AutomationTriggerService.swift"; sourceTree = "<group>"; };
+		B1B2C3D4E5F6012345678908 /* AutomationApprovalQueueViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AutomationApprovalQueueViewModel.swift; sourceTree = "<group>"; };
+		B1B2C3D4E5F6012345678909 /* AutomationApprovalQueueView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AutomationApprovalQueueView.swift; sourceTree = "<group>"; };
 		A0DB82157E62ECBF9879F68F /* TokenBudgetMonitorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TokenBudgetMonitorTests.swift; sourceTree = "<group>"; };
 		A160A7ABFABBF7A1E2CCA8F5 /* ProjectsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProjectsView.swift; sourceTree = "<group>"; };
 		A234A50F88BFB1C189093D31 /* EmailFolderService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EmailFolderService.swift; sourceTree = "<group>"; };
@@ -982,6 +1000,7 @@
 			isa = PBXGroup;
 			children = (
 				DB2385491240E7F518BEB83D /* AttachmentQuickLookCoordinator.swift */,
+				B1B2C3D4E5F6012345678909 /* AutomationApprovalQueueView.swift */,
 				6E6277DCA625E0520E087F67 /* ComposeAttachmentBar.swift */,
 				0731F89F151F5D13DB925085 /* ComposeBodyEditor.swift */,
 				8609767C082150DD5A84DE4C /* EmailActivityLogPanel.swift */,
@@ -1171,6 +1190,7 @@
 			isa = PBXGroup;
 			children = (
 				B4525566D5E1591AF9801209 /* AgentRoleGalleryViewModel.swift */,
+				B1B2C3D4E5F6012345678908 /* AutomationApprovalQueueViewModel.swift */,
 				05807D3AA573FDE5F3DC6229 /* AutopilotViewModel.swift */,
 				42C99EBCA09C80AB55DFEC1A /* CouncilChannelViewModel.swift */,
 				15F47FB5C51DB5A79386A1CF /* DashboardViewModel.swift */,
@@ -1206,6 +1226,9 @@
 				BD9D6E8BB0374D35BCC07687 /* AuditEvent.swift */,
 				2BD6802CB83988504FAA6592 /* AuditEventKind.swift */,
 				55249DB1A789319FE1B9F1E0 /* AutoActDigestEntry.swift */,
+				B1B2C3D4E5F6012345678901 /* AutomationRun.swift */,
+				B1B2C3D4E5F6012345678902 /* AutomationRunStep.swift */,
+				B1B2C3D4E5F6012345678903 /* AutomationTriggerReceipt.swift */,
 				80ADDA45647CDB4471A64346 /* BudgetAlertRecord.swift */,
 				14A719E6D8224E5AF9D2DD93 /* CalibrationEvaluation.swift */,
 				47E3EABC1EE9DA944F45181D /* CalibrationMatrix.swift */,
@@ -1305,6 +1328,10 @@
 			isa = PBXGroup;
 			children = (
 				6BB6CBF17A5E87D0E63D9FA7 /* AttachmentDownloadPolicy.swift */,
+				B1B2C3D4E5F6012345678905 /* AutomationExecutor.swift */,
+				B1B2C3D4E5F6012345678904 /* AutomationPlanner.swift */,
+				B1B2C3D4E5F6012345678906 /* AutomationRuleEngine.swift */,
+				B1B2C3D4E5F6012345678907 /* AutomationTriggerService.swift */,
 				88B08C2672CC553A52019162 /* ComposeBodyExtractor.swift */,
 				B2ADDA9022BDF0D19928E20B /* ComposeStagingService.swift */,
 				E5A754ECB4B10F9ADA206998 /* ConfirmationPatternService.swift */,
@@ -1854,6 +1881,15 @@
 				3AD8F9B42FF3531DCA93096D /* EmailSuggestionService.swift in Sources */,
 				9C41BE5B2A04D59B40A7FAB2 /* EmailSyncService.swift in Sources */,
 				97B4DF337350F6D7B1BD403C /* EmailUnsubscribeView.swift in Sources */,
+				A1B2C3D4E5F6012345678904 /* AutomationPlanner.swift in Sources */,
+				A1B2C3D4E5F6012345678905 /* AutomationExecutor.swift in Sources */,
+				A1B2C3D4E5F6012345678906 /* AutomationRuleEngine.swift in Sources */,
+				A1B2C3D4E5F6012345678907 /* AutomationTriggerService.swift in Sources */,
+				A1B2C3D4E5F6012345678908 /* AutomationApprovalQueueViewModel.swift in Sources */,
+				A1B2C3D4E5F6012345678909 /* AutomationApprovalQueueView.swift in Sources */,
+				A1B2C3D4E5F6012345678901 /* AutomationRun.swift in Sources */,
+				A1B2C3D4E5F6012345678902 /* AutomationRunStep.swift in Sources */,
+				A1B2C3D4E5F6012345678903 /* AutomationTriggerReceipt.swift in Sources */,
 				B73FF3B6AA14E91088A0B751 /* EmailWritingStyle.swift in Sources */,
 				E955A9CC69B02125FDD02101 /* EmergencyContact.swift in Sources */,
 				2A854B43019CD2C584939844 /* Enums.swift in Sources */,

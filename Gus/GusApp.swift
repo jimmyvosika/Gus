@@ -82,7 +82,10 @@ struct GusApp: App {
         OutcomeRecord.self,
         GUSEmailFilter.self,
         EmailActionRecord.self,
-        EmailAttachment.self
+        EmailAttachment.self,
+        AutomationRun.self,
+        AutomationRunStep.self,
+        AutomationTriggerReceipt.self
     ])
 
     // MARK: - Daily Maintenance Gate

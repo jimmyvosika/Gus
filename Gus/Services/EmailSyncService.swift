@@ -7,6 +7,7 @@ extension Notification.Name {
     static let emailSyncDidComplete = Notification.Name("EmailSyncDidComplete")
     static let junkFolderNotFound = Notification.Name("com.gus.email.junkFolderNotFound")
     static let emailCommandDidExecute = Notification.Name("com.gus.email.commandDidExecute")
+    static let automationRunsDidChange = Notification.Name("com.gus.email.automationRunsDidChange")
 }
 
 /// Background email sync engine. Polls connected accounts every 90 seconds.
@@ -31,6 +32,14 @@ final class EmailSyncService: @unchecked Sendable {
 
     /// Confirmation pattern service for progressive autonomy
     var confirmationPatternService: ConfirmationPatternService?
+
+    nonisolated(unsafe) private var _automationTriggerService: AutomationTriggerService?
+    @MainActor private var automationTriggerService: AutomationTriggerService {
+        if let svc = _automationTriggerService { return svc }
+        let svc = AutomationTriggerService(modelContext: modelContext)
+        _automationTriggerService = svc
+        return svc
+    }
 
     /// Attachment service for downloading and managing email attachments
     nonisolated(unsafe) private var _attachmentService: EmailAttachmentService?
@@ -190,7 +199,7 @@ final class EmailSyncService: @unchecked Sendable {
             // Delta sync for delta-capable providers
             if provider.supportsDeltaSync {
                 // Flush pending action queue
-                await flushPendingActions(provider: provider, accessToken: token)
+                await flushPendingActions(provider: provider, accessToken: token, accountID: account.id)
 
                 let isInitialSync = account.initialSyncCompletedAt == nil
                 syncCycleCount += 1
@@ -287,6 +296,9 @@ final class EmailSyncService: @unchecked Sendable {
                         }
 
                         msg.assignGusCategory()
+                        if lastSync != nil {
+                            _ = automationTriggerService.evaluateNewMessage(msg, triggerPhase: "legacy_sync")
+                        }
 
                         // Attachment sync: fetch metadata and apply download policy
                         if dto.hasAttachments {
@@ -422,11 +434,15 @@ final class EmailSyncService: @unchecked Sendable {
     }
 
     @MainActor
-    private func flushPendingActions(provider: any EmailProviderProtocol, accessToken: String) async {
+    private func flushPendingActions(provider: any EmailProviderProtocol, accessToken: String, accountID: UUID) async {
         guard !pendingActions.isEmpty else { return }
 
         var remaining: [PendingEmailAction] = []
         for var action in pendingActions {
+            if action.accountID != accountID {
+                remaining.append(action)
+                continue
+            }
             do {
                 try await executePendingAction(action, provider: provider, accessToken: accessToken)
             } catch {
@@ -531,6 +547,7 @@ final class EmailSyncService: @unchecked Sendable {
                                 )
                             }
                             msg.assignGusCategory()
+                            _ = automationTriggerService.evaluateNewMessage(msg, triggerPhase: "delta_inbox_new")
 
                             // Attachment sync: fetch metadata and apply download policy
                             if dto.hasAttachments {
@@ -737,6 +754,7 @@ final class EmailSyncService: @unchecked Sendable {
         guard let account = accountFor(message),
               let token = accessToken(for: account) else { return }
         let provider = providerFor(account)
+        guard provider.supportsMarkRead else { return }
         do {
             try await provider.markRead(accessToken: token, messageID: message.providerMessageID, isRead: isRead)
         } catch {
@@ -754,6 +772,7 @@ final class EmailSyncService: @unchecked Sendable {
         guard let account = accountFor(message),
               let token = accessToken(for: account) else { return }
         let provider = providerFor(account)
+        guard provider.supportsFlagging else { return }
         do {
             try await provider.setFlag(accessToken: token, messageID: message.providerMessageID, flagged: flagged)
         } catch {
@@ -805,6 +824,7 @@ final class EmailSyncService: @unchecked Sendable {
         guard let account = accountFor(message),
               let token = accessToken(for: account) else { return }
         let provider = providerFor(account)
+        guard provider.supportsFolderMove else { return }
         let oldID = message.providerMessageID
         do {
             let newID = try await provider.moveMessage(accessToken: token, messageID: oldID, destinationFolderID: destinationFolderID)
@@ -847,7 +867,9 @@ final class EmailSyncService: @unchecked Sendable {
         try? modelContext.save()
 
         // Move to Outlook's built-in Junk Email folder
-        guard let folderSvc = folderService,
+        guard let account = accountFor(message),
+              providerFor(account).supportsFolderMove,
+              let folderSvc = folderService,
               let junkFolderID = folderSvc.wellKnownFolderID(accountID: message.accountID, wellKnownName: "junkemail") else {
             logger.warning("Could not find Junk Email folder for confirmJunk")
             NotificationCenter.default.post(name: .junkFolderNotFound, object: nil)

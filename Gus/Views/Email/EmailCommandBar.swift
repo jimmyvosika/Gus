@@ -111,6 +111,18 @@ struct EmailCommandBar: View {
                     .frame(width: 20)
 
                 VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 6) {
+                        Text(viewModel.lastRouteType.rawValue.capitalized)
+                            .font(.system(size: 10, weight: .semibold))
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(.blue.opacity(0.12), in: Capsule())
+                            .foregroundStyle(.blue)
+                        Text("Confidence \(Int(viewModel.lastConfidence * 100))%")
+                            .font(.system(size: 10))
+                            .foregroundStyle(.secondary)
+                    }
+
                     Text(resp.summary)
                         .font(.system(size: 12.5))
                         .foregroundStyle(.primary)

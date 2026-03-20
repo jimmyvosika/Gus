@@ -5,8 +5,11 @@ import SwiftData
 struct EmailAttachmentDrawer: View {
     let messageID: UUID
     @State private var isExpanded = true
+    @State private var attachmentPendingUnsafeDownload: EmailAttachment?
+    @State private var isDownloadingIDs: Set<UUID> = []
 
     @Query private var attachments: [EmailAttachment]
+    @Environment(\.modelContext) private var modelContext
 
     init(messageID: UUID) {
         self.messageID = messageID
@@ -28,6 +31,22 @@ struct EmailAttachmentDrawer: View {
             }
         }
         .background(.regularMaterial)
+        .alert("Download quarantined attachment?", isPresented: Binding(
+            get: { attachmentPendingUnsafeDownload != nil },
+            set: { if !$0 { attachmentPendingUnsafeDownload = nil } }
+        )) {
+            Button("Cancel", role: .cancel) {
+                attachmentPendingUnsafeDownload = nil
+            }
+            Button("Download Anyway", role: .destructive) {
+                if let attachment = attachmentPendingUnsafeDownload {
+                    Task { await downloadAttachment(attachment, overrideQuarantine: true) }
+                }
+                attachmentPendingUnsafeDownload = nil
+            }
+        } message: {
+            Text("This attachment was quarantined by threat policy. Downloading may be unsafe.")
+        }
     }
 
     // MARK: - Summary Bar
@@ -101,6 +120,9 @@ struct EmailAttachmentDrawer: View {
                     .font(.system(size: 11))
                     .foregroundStyle(.blue)
             } else if attachment.downloadStatus == .downloading {
+                ProgressView()
+                    .controlSize(.mini)
+            } else if isDownloadingIDs.contains(attachment.id) {
                 ProgressView()
                     .controlSize(.mini)
             } else if attachment.downloadStatus == .quarantined {
@@ -185,14 +207,47 @@ struct EmailAttachmentDrawer: View {
                 AttachmentQuickLookCoordinator.shared.preview(fileURL: url)
             }
         case .quarantined:
-            // TODO: Show confirmation dialog
-            break
+            attachmentPendingUnsafeDownload = attachment
         case .failed, .notDownloaded:
-            // TODO: Trigger download via EmailAttachmentService
-            break
+            Task { await downloadAttachment(attachment, overrideQuarantine: false) }
         case .downloading:
             break // No-op
         }
+    }
+
+    @MainActor
+    private func downloadAttachment(_ attachment: EmailAttachment, overrideQuarantine: Bool) async {
+        if attachment.downloadStatus == .quarantined, !overrideQuarantine {
+            attachmentPendingUnsafeDownload = attachment
+            return
+        }
+        if isDownloadingIDs.contains(attachment.id) { return }
+        isDownloadingIDs.insert(attachment.id)
+        defer { isDownloadingIDs.remove(attachment.id) }
+
+        guard let message = try? modelContext.fetch(
+            FetchDescriptor<EmailMessage>(
+                predicate: #Predicate { $0.id == messageID }
+            )
+        ).first else { return }
+        let accountID = message.accountID
+
+        guard let account = try? modelContext.fetch(
+            FetchDescriptor<EmailAccount>(
+                predicate: #Predicate { $0.id == accountID }
+            )
+        ).first,
+        let token = account.accessTokenData.flatMap({ String(data: $0, encoding: .utf8) }) else { return }
+
+        let provider: any EmailProviderProtocol = account.provider == .gmail ? GmailProvider() : OutlookProvider()
+        let attachmentService = EmailAttachmentService(modelContext: modelContext)
+        await attachmentService.downloadAttachment(
+            attachment,
+            provider: provider,
+            accessToken: token,
+            accountID: account.id,
+            providerMessageID: message.providerMessageID
+        )
     }
 
     // MARK: - Helpers

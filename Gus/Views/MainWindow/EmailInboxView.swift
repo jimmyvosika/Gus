@@ -10,6 +10,8 @@ struct EmailInboxView: View {
     @State private var junkErrorMessage: String? = nil
     @State private var junkErrorTask: Task<Void, Never>? = nil
     @State private var showCompose = false
+    @State private var showAutomationQueue = false
+    @State private var automationQueueViewModel: AutomationApprovalQueueViewModel? = nil
     @State private var composeReplyMessage: EmailMessage? = nil
     @State private var composeMode: ComposeMode = .new
     @Environment(\.modelContext) private var envModelContext
@@ -33,46 +35,29 @@ struct EmailInboxView: View {
         .sheet(isPresented: $showCompose) {
             composeSheet
         }
+        .sheet(isPresented: $showAutomationQueue) {
+            if let automationQueueViewModel {
+                AutomationApprovalQueueView(viewModel: automationQueueViewModel)
+            }
+        }
         .onAppear {
             viewModel.refresh()
-            guard commandBarViewModel == nil else { return }
-            let account = viewModel.accounts.first(where: { $0.id == viewModel.selectedAccountID })
-                          ?? viewModel.accounts.first
-            guard let account else { return }
-
-            let provider: any EmailProviderProtocol
-            switch account.provider {
-            case .gmail:
-                provider = GmailProvider()
-            case .outlook:
-                provider = OutlookProvider()
+            configureCommandBar()
+            if automationQueueViewModel == nil {
+                let queueVM = AutomationApprovalQueueViewModel(modelContext: modelContext, syncService: viewModel.syncService)
+                queueVM.selectedAccountID = viewModel.selectedAccountID
+                queueVM.refresh()
+                automationQueueViewModel = queueVM
             }
-
-            let accessToken = account.accessTokenData.flatMap { String(data: $0, encoding: .utf8) } ?? ""
-
-            let bestModel: String = UserDefaults.standard.string(forKey: "calibration.bestExecutionModel")
-                ?? ollamaService.installedModels.first?.name
-                ?? "llama3.2:latest"
-            commandBarViewModel = EmailCommandBarViewModel(
-                ledger: EmailActionLedger(modelContext: modelContext),
-                modelContext: modelContext,
-                provider: provider,
-                accessToken: accessToken,
-                accountID: account.id,
-                folderService: viewModel.syncService.folderService,
-                ollamaService: ollamaService,
-                interpreterModelID: bestModel
-            )
         }
         .onReceive(NotificationCenter.default.publisher(for: .emailSyncDidComplete)) { _ in
             viewModel.refresh()
+            configureCommandBar()
+            automationQueueViewModel?.refresh()
         }
         .onReceive(NotificationCenter.default.publisher(for: .emailCommandDidExecute)) { _ in
-            // Short delay to let the server-side action propagate before refresh
             Task { @MainActor in
-                try? await Task.sleep(for: .seconds(0.8))
                 viewModel.refresh()
-                // Also trigger a quick sync to get authoritative state
                 Task { await viewModel.syncService.syncAllAccounts() }
             }
         }
@@ -83,13 +68,24 @@ struct EmailInboxView: View {
             commandBarViewModel?.currentFolderCount = newMessages.count
         }
         .onChange(of: viewModel.selectedFilter) { _, filter in
-            commandBarViewModel?.currentFolderName = filter.rawValue
+            commandBarViewModel?.currentFolderName = viewModel.selectedFolder?.displayName ?? filter.rawValue
+        }
+        .onChange(of: viewModel.selectedFolder?.folderID) { _, _ in
+            commandBarViewModel?.currentFolderName = viewModel.selectedFolder?.displayName ?? viewModel.selectedFilter.rawValue
         }
         .onChange(of: viewModel.selectedMessageIDs) { _, ids in
             let msg = viewModel.selectedMessage
             commandBarViewModel?.selectedEmailID = msg?.providerMessageID
             commandBarViewModel?.selectedEmailSender = msg?.fromName
             commandBarViewModel?.selectedEmailSubject = msg?.subject
+            if let msg {
+                configureCommandBar(preferredAccountID: msg.accountID)
+            }
+        }
+        .onChange(of: viewModel.selectedAccountID) { _, _ in
+            configureCommandBar()
+            automationQueueViewModel?.selectedAccountID = viewModel.selectedAccountID
+            automationQueueViewModel?.refresh()
         }
         .onReceive(NotificationCenter.default.publisher(for: .junkFolderNotFound)) { _ in
             junkErrorTask?.cancel()
@@ -113,7 +109,73 @@ struct EmailInboxView: View {
                 .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
+        .background(keyboardShortcutsLayer)
         .animation(.easeInOut(duration: 0.2), value: junkErrorMessage)
+    }
+
+    @MainActor
+    private func configureCommandBar(preferredAccountID: UUID? = nil) {
+        let accountID = preferredAccountID ?? viewModel.selectedAccountID ?? viewModel.accounts.first?.id
+        guard let accountID,
+              let account = viewModel.accounts.first(where: { $0.id == accountID }) else {
+            commandBarViewModel = nil
+            return
+        }
+
+        let provider: any EmailProviderProtocol = switch account.provider {
+        case .gmail: GmailProvider()
+        case .outlook: OutlookProvider()
+        }
+        let accessToken = account.accessTokenData.flatMap { String(data: $0, encoding: .utf8) } ?? ""
+        let bestModel: String = UserDefaults.standard.string(forKey: "calibration.bestExecutionModel")
+            ?? ollamaService.installedModels.first?.name
+            ?? "llama3.2:latest"
+
+        commandBarViewModel = EmailCommandBarViewModel(
+            ledger: EmailActionLedger(modelContext: modelContext),
+            modelContext: modelContext,
+            provider: provider,
+            accessToken: accessToken,
+            accountID: account.id,
+            folderService: viewModel.syncService.folderService,
+            ollamaService: ollamaService,
+            interpreterModelID: bestModel
+        )
+        commandBarViewModel?.activeAccountID = account.id
+        commandBarViewModel?.currentFolderName = viewModel.selectedFolder?.displayName ?? viewModel.selectedFilter.rawValue
+        commandBarViewModel?.currentFolderCount = viewModel.messages.count
+        if let selected = viewModel.selectedMessage {
+            commandBarViewModel?.selectedEmailID = selected.providerMessageID
+            commandBarViewModel?.selectedEmailSender = selected.fromName
+            commandBarViewModel?.selectedEmailSubject = selected.subject
+        }
+    }
+
+    private var keyboardShortcutsLayer: some View {
+        VStack {
+            Button(action: { if let message = viewModel.selectedMessage { viewModel.archive(message) } }) { EmptyView() }
+                .keyboardShortcut("e", modifiers: [.command])
+                .opacity(0.001)
+            Button(action: { if let message = viewModel.selectedMessage { viewModel.delete(message) } }) { EmptyView() }
+                .keyboardShortcut("#", modifiers: [.command])
+                .opacity(0.001)
+            Button(action: {
+                if let message = viewModel.selectedMessage, !message.isRead {
+                    viewModel.markAsRead(message)
+                }
+            }) { EmptyView() }
+                .keyboardShortcut("u", modifiers: [.command])
+                .opacity(0.001)
+            Button(action: { if viewModel.selectedMessage != nil { startReplyMode(replyAll: false, forward: false) } }) { EmptyView() }
+                .keyboardShortcut("r", modifiers: [.command])
+                .opacity(0.001)
+            Button(action: { if viewModel.selectedMessage != nil { startReplyMode(replyAll: false, forward: true) } }) { EmptyView() }
+                .keyboardShortcut("f", modifiers: [.command])
+                .opacity(0.001)
+            Button(action: { commandBarViewModel?.showLogPanel = true }) { EmptyView() }
+                .keyboardShortcut("k", modifiers: [.command])
+                .opacity(0.001)
+        }
     }
 
     // MARK: - Message List Pane (extracted for type-checker performance)
@@ -158,6 +220,14 @@ struct EmailInboxView: View {
                     .help("Last synced \(lastSync.formatted())")
             }
 
+            if let account = viewModel.accounts.first(where: { $0.id == viewModel.selectedAccountID }),
+               account.provider == .gmail {
+                Label("Limited actions", systemImage: "exclamationmark.triangle")
+                    .font(.caption2)
+                    .foregroundStyle(.orange)
+                    .help("Some server actions are not yet supported for Gmail.")
+            }
+
             Button {
                 Task { await viewModel.syncService.syncAllAccounts() }
             } label: {
@@ -179,6 +249,23 @@ struct EmailInboxView: View {
                 Image(systemName: "line.3.horizontal.decrease.circle")
             }
             .help("Filter rules")
+
+            Button {
+                showAutomationQueue = true
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "bolt.badge.clock")
+                    if let pendingCount = automationQueueViewModel?.pendingApprovalCount, pendingCount > 0 {
+                        Text("\(pendingCount)")
+                            .font(.caption2.weight(.semibold))
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 2)
+                            .background(.orange.opacity(0.2))
+                            .clipShape(Capsule())
+                    }
+                }
+            }
+            .help("Automation queue")
 
             if let gusCat = viewModel.selectedFilter.gusCategory,
                EmailInboxViewModel.batchEligibleCategories.contains(gusCat) {
@@ -233,7 +320,10 @@ struct EmailInboxView: View {
                     }
                 }
             )) { message in
-                EmailMessageRow(message: message) {
+                EmailMessageRow(
+                    message: message,
+                    accountBadgeText: accountBadgeText(for: message.accountID)
+                ) {
                     viewModel.toggleStar(message)
                 }
                 .tag(message.id)
@@ -269,19 +359,13 @@ struct EmailInboxView: View {
                     onConfirmNotJunk: { viewModel.confirmNotJunk(message) },
                     onBlockSender: { viewModel.blockSender(message) },
                     onReply: {
-                        composeMode = .reply
-                        composeReplyMessage = message
-                        showCompose = true
+                        startReplyMode(replyAll: false, forward: false)
                     },
                     onReplyAll: {
-                        composeMode = .replyAll
-                        composeReplyMessage = message
-                        showCompose = true
+                        startReplyMode(replyAll: true, forward: false)
                     },
                     onForward: {
-                        composeMode = .forward
-                        composeReplyMessage = message
-                        showCompose = true
+                        startReplyMode(replyAll: false, forward: true)
                     }
                 )
             } else {
@@ -333,5 +417,29 @@ struct EmailInboxView: View {
             isForward: composeMode == .forward,
             onDismiss: { showCompose = false }
         )
+    }
+
+    private func startReplyMode(replyAll: Bool, forward: Bool) {
+        guard let message = viewModel.selectedMessage else { return }
+        if forward {
+            composeMode = .forward
+        } else if replyAll {
+            composeMode = .replyAll
+        } else {
+            composeMode = .reply
+        }
+        composeReplyMessage = message
+        showCompose = true
+    }
+
+    private func accountBadgeText(for accountID: UUID) -> String? {
+        guard viewModel.selectedAccountID == nil,
+              let account = viewModel.accounts.first(where: { $0.id == accountID }) else {
+            return nil
+        }
+        if account.provider == .gmail {
+            return "Gmail"
+        }
+        return "Outlook"
     }
 }

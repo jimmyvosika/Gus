@@ -3,23 +3,101 @@ import Foundation
 import SwiftData
 import OSLog
 
+struct EmailExecutionScope {
+    let accountIDs: Set<UUID>
+    let selectedProviderMessageID: String?
+    let visibleProviderMessageIDs: Set<String>
+    let folderName: String
+}
+
+private final class EmailActionPreflightValidator {
+    private let modelContext: ModelContext
+    private let provider: any EmailProviderProtocol
+    private let executionScope: EmailExecutionScope
+
+    init(modelContext: ModelContext, provider: any EmailProviderProtocol, executionScope: EmailExecutionScope) {
+        self.modelContext = modelContext
+        self.provider = provider
+        self.executionScope = executionScope
+    }
+
+    func validate(intent: EmailCommandIntent) -> (Bool, String, String, Set<UUID>) {
+        switch intent {
+        case .bulkAction(let ids, let action, let exclude):
+            let targetIDs = Set(ids).subtracting(exclude)
+            let accountIDs = accountIDs(forProviderMessageIDs: Array(targetIDs))
+            if !accountIDs.isSubset(of: executionScope.accountIDs) {
+                return (false, "Cross-account action blocked.", "This action targets messages outside the active account scope.", accountIDs)
+            }
+            if case .moveToFolder = action, !provider.supportsFolderMove {
+                return (false, "Move is unsupported by this provider.", "Provider does not support moving messages between folders.", accountIDs)
+            }
+            if case .markRead = action, !provider.supportsMarkRead {
+                return (false, "Mark read is unsupported by this provider.", "Provider does not support read/unread mutation.", accountIDs)
+            }
+            if case .permanentDelete = action, !provider.supportsPermanentDelete {
+                return (false, "Permanent delete is unsupported.", "Provider does not support permanent delete.", accountIDs)
+            }
+            return (true, "", "", accountIDs)
+        case .unsubscribe(let ids):
+            let accountIDs = accountIDs(forProviderMessageIDs: ids)
+            if !accountIDs.isSubset(of: executionScope.accountIDs) {
+                return (false, "Cross-account unsubscribe blocked.", "Unsubscribe targets emails from a different account scope.", accountIDs)
+            }
+            return (true, "", "", accountIDs)
+        default:
+            return (true, "", "", executionScope.accountIDs)
+        }
+    }
+
+    private func accountIDs(forProviderMessageIDs ids: [String]) -> Set<UUID> {
+        guard !ids.isEmpty else { return [] }
+        let all = (try? modelContext.fetch(FetchDescriptor<EmailMessage>())) ?? []
+        return Set(all.filter { ids.contains($0.providerMessageID) }.map(\.accountID))
+    }
+}
+
 final class EmailActionExecutor: @unchecked Sendable {
     private let modelContext: ModelContext
     private let provider: any EmailProviderProtocol
     private let accessToken: String
     private let accountID: UUID
     private let folderService: EmailFolderService?
+    private let executionScope: EmailExecutionScope?
     private let logger = Logger(subsystem: "com.gus", category: "EmailActionExecutor")
 
-    init(modelContext: ModelContext, provider: any EmailProviderProtocol, accessToken: String, accountID: UUID, folderService: EmailFolderService?) {
+    init(modelContext: ModelContext, provider: any EmailProviderProtocol, accessToken: String, accountID: UUID, folderService: EmailFolderService?, executionScope: EmailExecutionScope? = nil) {
         self.modelContext = modelContext
         self.provider = provider
         self.accessToken = accessToken
         self.accountID = accountID
         self.folderService = folderService
+        self.executionScope = executionScope
     }
 
     func execute(_ intent: EmailCommandIntent, folderContext: String) async -> EmailActionResult {
+        if let executionScope {
+            let validator = EmailActionPreflightValidator(modelContext: modelContext, provider: provider, executionScope: executionScope)
+            let preflight = validator.validate(intent: intent)
+            if !preflight.0 {
+                var blocked = EmailActionResult(
+                    actionType: "preflightBlocked",
+                    affectedEmailIDs: [],
+                    originalFolderID: "",
+                    summary: preflight.1.isEmpty ? "Action blocked by safety checks." : preflight.1,
+                    canUndo: false,
+                    ruleID: nil,
+                    taskID: nil,
+                    succeeded: false,
+                    errorDetail: preflight.2.isEmpty ? "Preflight failed." : preflight.2
+                )
+                blocked.accountID = preflight.3.first ?? accountID
+                blocked.actorType = .user
+                blocked.routeType = .manual
+                blocked.validationSummary = preflight.1.isEmpty ? "Preflight blocked" : preflight.1
+                return blocked
+            }
+        }
         switch intent {
         case .bulkAction(let emailIDs, let action, let excludeIDs):
             return await executeBulkAction(emailIDs: emailIDs, action: action, excludeIDs: excludeIDs)
@@ -44,7 +122,12 @@ final class EmailActionExecutor: @unchecked Sendable {
 
     /// Look up email message details from provider message IDs.
     private func lookupEmails(_ ids: [String]) -> [EmailMessage] {
-        let all = (try? modelContext.fetch(FetchDescriptor<EmailMessage>())) ?? []
+        let descriptor = FetchDescriptor<EmailMessage>(
+            predicate: #Predicate {
+                $0.accountID == accountID
+            }
+        )
+        let all = (try? modelContext.fetch(descriptor)) ?? []
         return ids.compactMap { id in all.first(where: { $0.providerMessageID == id }) }
     }
 
@@ -60,6 +143,9 @@ final class EmailActionExecutor: @unchecked Sendable {
         if !destination.isEmpty {
             r.destinationFolder = destination
         }
+        if r.accountID == nil {
+            r.accountID = emails.first?.accountID ?? accountID
+        }
         return r
     }
 
@@ -68,6 +154,19 @@ final class EmailActionExecutor: @unchecked Sendable {
     private func executeBulkAction(emailIDs: [String], action: BulkEmailAction, excludeIDs: [String]) async -> EmailActionResult {
         let targets = emailIDs.filter { !excludeIDs.contains($0) }
         let emails = lookupEmails(targets)
+        if !targets.isEmpty, emails.isEmpty {
+            return EmailActionResult(
+                actionType: "invalidScope",
+                affectedEmailIDs: [],
+                originalFolderID: "",
+                summary: "Selected emails are not available for the active account context.",
+                canUndo: false,
+                ruleID: nil,
+                taskID: nil,
+                succeeded: false,
+                errorDetail: "No target emails matched active account scope."
+            )
+        }
         let actionType: String
         let canUndo: Bool
         var originalFolderID: String = ""
@@ -77,6 +176,19 @@ final class EmailActionExecutor: @unchecked Sendable {
 
         switch action {
         case .moveToFolder(let name):
+            guard provider.supportsFolderMove else {
+                return EmailActionResult(
+                    actionType: "bulkMove",
+                    affectedEmailIDs: [],
+                    originalFolderID: "",
+                    summary: "Moving emails is not supported for this provider yet.",
+                    canUndo: false,
+                    ruleID: nil,
+                    taskID: nil,
+                    succeeded: false,
+                    errorDetail: "Provider does not support folder move actions."
+                )
+            }
             actionType = "bulkMove"
             canUndo = true
             destinationFolder = name
@@ -109,6 +221,19 @@ final class EmailActionExecutor: @unchecked Sendable {
                 }
             }
         case .permanentDelete:
+            guard provider.supportsPermanentDelete else {
+                return EmailActionResult(
+                    actionType: "permanentDelete",
+                    affectedEmailIDs: [],
+                    originalFolderID: "",
+                    summary: "Permanent delete is not supported for this provider.",
+                    canUndo: false,
+                    ruleID: nil,
+                    taskID: nil,
+                    succeeded: false,
+                    errorDetail: "Provider does not support permanent delete."
+                )
+            }
             actionType = "permanentDelete"
             canUndo = false
             destinationFolder = "[permanently deleted]"
@@ -136,6 +261,19 @@ final class EmailActionExecutor: @unchecked Sendable {
                 }
             }
         case .markRead:
+            guard provider.supportsMarkRead else {
+                return EmailActionResult(
+                    actionType: "markRead",
+                    affectedEmailIDs: [],
+                    originalFolderID: "",
+                    summary: "Mark as read is not supported for this provider.",
+                    canUndo: false,
+                    ruleID: nil,
+                    taskID: nil,
+                    succeeded: false,
+                    errorDetail: "Provider does not support mark read."
+                )
+            }
             actionType = "markRead"
             canUndo = false
             for id in targets {
@@ -211,6 +349,8 @@ final class EmailActionExecutor: @unchecked Sendable {
 
     private func executeCreateRule(spec: EmailRuleSpec) async -> EmailActionResult {
         let rule = EmailFilterRule(name: spec.humanDescription)
+        rule.accountID = accountID
+        rule.ruleScope = "singleAccount"
         rule.fromPattern = spec.fromPattern ?? ""
         rule.senderDomain = spec.senderDomain ?? ""
         rule.subjectPattern = spec.subjectPattern ?? ""
@@ -225,7 +365,12 @@ final class EmailActionExecutor: @unchecked Sendable {
 
     private func executeSearch(query: String) -> EmailActionResult {
         let keywords = query.lowercased().split(separator: " ").map(String.init).filter { $0.count > 2 }
-        let all = (try? modelContext.fetch(FetchDescriptor<EmailMessage>())) ?? []
+        let descriptor = FetchDescriptor<EmailMessage>(
+            predicate: #Predicate {
+                $0.accountID == accountID
+            }
+        )
+        let all = (try? modelContext.fetch(descriptor)) ?? []
         let matches = all.filter { message in
             keywords.allSatisfy { kw in
                 message.fromName.lowercased().contains(kw) ||
@@ -255,6 +400,8 @@ final class EmailActionExecutor: @unchecked Sendable {
         let emails = lookupEmails([emailID])
         if let message = emails.first {
             let rule = EmailFilterRule(name: "Keep: \(message.fromName)")
+            rule.accountID = accountID
+            rule.ruleScope = "singleAccount"
             rule.fromPattern = "%\(message.fromAddress)%"
             rule.action = .label
             switch preference {

@@ -16,6 +16,7 @@ final class EmailActionRecord {
     var undoDeadline: Date? = nil
     var undoExecuted: Bool = false
     var folderContext: String = ""
+    var accountID: UUID?
 
     // Rich context — who/what was acted on
     var senderName: String = ""
@@ -27,6 +28,9 @@ final class EmailActionRecord {
     var routingMethod: String = ""      // "skill-router", "llm", "manual", "auto-classify"
     var skillPatternMatched: String = "" // the regex/pattern that matched (if skill router)
     var llmRawOutput: String = ""       // raw LLM JSON output (if LLM path)
+    var actorType: String = ""          // user, aiSkill, aiModel, automationEngine
+    var confidence: Double = 0.0
+    var validationSummary: String = ""
 
     // Destination — where did the email end up
     var destinationFolder: String = ""

@@ -100,7 +100,11 @@ final class EmailInboxViewModel {
                 predicate = #Predicate { !$0.isArchived }
             }
         case .inbox:
-            if let folderID = inboxFolderID() {
+            if selectedAccountID == nil {
+                messages = fetchUnifiedInboxMessages(searchQuery: searchQuery)
+                return
+            }
+            if let folderID = inboxFolderID(accountID: selectedAccountID) {
                 if let accountID = selectedAccountID {
                     let acctID = accountID
                     predicate = #Predicate { $0.accountID == acctID && $0.serverFolderID == folderID && !$0.isArchived }
@@ -175,6 +179,46 @@ final class EmailInboxViewModel {
         }
 
         messages = results
+    }
+
+    private func fetchUnifiedInboxMessages(searchQuery: String) -> [EmailMessage] {
+        let inboxDescriptor = FetchDescriptor<EmailFolder>(
+            predicate: #Predicate { $0.wellKnownName == "inbox" }
+        )
+        let folders = (try? modelContext.fetch(inboxDescriptor)) ?? []
+        let inboxIDsByAccount = Dictionary(grouping: folders, by: \.accountID)
+            .compactMapValues { $0.first?.folderID }
+
+        let messagesDescriptor = FetchDescriptor<EmailMessage>(
+            predicate: #Predicate { !$0.isArchived },
+            sortBy: [SortDescriptor(\.receivedAt, order: .reverse)]
+        )
+        var results = (try? modelContext.fetch(messagesDescriptor)) ?? []
+
+        results = results.filter { message in
+            if let inboxFolderID = inboxIDsByAccount[message.accountID] {
+                return message.serverFolderID == inboxFolderID
+            }
+            return message.gusCategoryRaw == "inbox"
+        }
+
+        if !searchQuery.isEmpty {
+            let query = searchQuery.lowercased()
+            results = results.filter {
+                $0.subject.lowercased().contains(query) ||
+                $0.fromAddress.lowercased().contains(query) ||
+                $0.fromName.lowercased().contains(query) ||
+                $0.snippet.lowercased().contains(query)
+            }
+        }
+
+        return results.sorted {
+            if $0.receivedAt == $1.receivedAt {
+                return "\($0.accountID.uuidString)-\($0.providerMessageID)" >
+                "\($1.accountID.uuidString)-\($1.providerMessageID)"
+            }
+            return $0.receivedAt > $1.receivedAt
+        }
     }
 
     var selectedMessage: EmailMessage? {
@@ -295,12 +339,25 @@ final class EmailInboxViewModel {
     /// Group unconfirmed messages in a category by sender domain.
     func senderGroups(for category: GusEmailCategory) -> [SenderGroup] {
         let categoryRaw = category.rawValue
-        let desc = FetchDescriptor<EmailMessage>(
-            predicate: #Predicate<EmailMessage> {
-                $0.gusCategoryRaw == categoryRaw && $0.userConfirmedCategory == false
-            },
-            sortBy: [SortDescriptor(\.fromAddress)]
-        )
+        let desc: FetchDescriptor<EmailMessage>
+        if let selectedAccountID {
+            desc = FetchDescriptor<EmailMessage>(
+                predicate: #Predicate<EmailMessage> {
+                    $0.accountID == selectedAccountID &&
+                    $0.gusCategoryRaw == categoryRaw &&
+                    $0.userConfirmedCategory == false
+                },
+                sortBy: [SortDescriptor(\.fromAddress)]
+            )
+        } else {
+            desc = FetchDescriptor<EmailMessage>(
+                predicate: #Predicate<EmailMessage> {
+                    $0.gusCategoryRaw == categoryRaw &&
+                    $0.userConfirmedCategory == false
+                },
+                sortBy: [SortDescriptor(\.fromAddress)]
+            )
+        }
         guard let messages = try? modelContext.fetch(desc) else { return [] }
 
         var grouped: [String: (addresses: Set<String>, messages: [EmailMessage])] = [:]
@@ -354,10 +411,17 @@ final class EmailInboxViewModel {
     /// Resolves the Exchange folder ID for the "inbox" well-known folder.
     /// Used to scope the Inbox Smart Folder count to messages physically in the Inbox,
     /// rather than all unclassified messages from any folder (deleted, junk, etc.).
-    private func inboxFolderID() -> String? {
-        var descriptor = FetchDescriptor<EmailFolder>(
-            predicate: #Predicate { $0.wellKnownName == "inbox" }
-        )
+    private func inboxFolderID(accountID: UUID?) -> String? {
+        var descriptor: FetchDescriptor<EmailFolder>
+        if let accountID {
+            descriptor = FetchDescriptor<EmailFolder>(
+                predicate: #Predicate { $0.accountID == accountID && $0.wellKnownName == "inbox" }
+            )
+        } else {
+            descriptor = FetchDescriptor<EmailFolder>(
+                predicate: #Predicate { $0.wellKnownName == "inbox" }
+            )
+        }
         descriptor.fetchLimit = 1
         return (try? modelContext.fetch(descriptor))?.first?.folderID
     }
@@ -366,20 +430,67 @@ final class EmailInboxViewModel {
         let predicate: Predicate<EmailMessage>
         switch filter {
         case .all:
-            predicate = #Predicate { !$0.isRead && !$0.isArchived }
-        case .inbox:
-            if let folderID = inboxFolderID() {
-                predicate = #Predicate { !$0.isRead && $0.serverFolderID == folderID && !$0.isArchived }
+            if let selectedAccountID {
+                predicate = #Predicate { $0.accountID == selectedAccountID && !$0.isRead && !$0.isArchived }
             } else {
-                predicate = #Predicate { !$0.isRead && $0.gusCategoryRaw == "inbox" && !$0.isArchived }
+                predicate = #Predicate { !$0.isRead && !$0.isArchived }
             }
-        case .newsletters: predicate = #Predicate { !$0.isRead && $0.gusCategoryRaw == "newsletters" }
-        case .orders: predicate = #Predicate { !$0.isRead && $0.gusCategoryRaw == "orders" }
-        case .offers: predicate = #Predicate { !$0.isRead && $0.gusCategoryRaw == "offers" }
-        case .junk: predicate = #Predicate { !$0.isRead && ($0.gusCategoryRaw == "junk" || $0.isSpam) }
-        case .phishing: predicate = #Predicate { !$0.isRead && $0.gusCategoryRaw == "phishing" }
-        case .unread: predicate = #Predicate { !$0.isRead && !$0.isArchived }
-        case .starred: predicate = #Predicate { !$0.isRead && $0.isStarred && !$0.isArchived }
+        case .inbox:
+            if let folderID = inboxFolderID(accountID: selectedAccountID) {
+                if let selectedAccountID {
+                    predicate = #Predicate { $0.accountID == selectedAccountID && !$0.isRead && $0.serverFolderID == folderID && !$0.isArchived }
+                } else {
+                    predicate = #Predicate { !$0.isRead && $0.serverFolderID == folderID && !$0.isArchived }
+                }
+            } else {
+                if let selectedAccountID {
+                    predicate = #Predicate { $0.accountID == selectedAccountID && !$0.isRead && $0.gusCategoryRaw == "inbox" && !$0.isArchived }
+                } else {
+                    predicate = #Predicate { !$0.isRead && $0.gusCategoryRaw == "inbox" && !$0.isArchived }
+                }
+            }
+        case .newsletters:
+            if let selectedAccountID {
+                predicate = #Predicate { $0.accountID == selectedAccountID && !$0.isRead && $0.gusCategoryRaw == "newsletters" }
+            } else {
+                predicate = #Predicate { !$0.isRead && $0.gusCategoryRaw == "newsletters" }
+            }
+        case .orders:
+            if let selectedAccountID {
+                predicate = #Predicate { $0.accountID == selectedAccountID && !$0.isRead && $0.gusCategoryRaw == "orders" }
+            } else {
+                predicate = #Predicate { !$0.isRead && $0.gusCategoryRaw == "orders" }
+            }
+        case .offers:
+            if let selectedAccountID {
+                predicate = #Predicate { $0.accountID == selectedAccountID && !$0.isRead && $0.gusCategoryRaw == "offers" }
+            } else {
+                predicate = #Predicate { !$0.isRead && $0.gusCategoryRaw == "offers" }
+            }
+        case .junk:
+            if let selectedAccountID {
+                predicate = #Predicate { $0.accountID == selectedAccountID && !$0.isRead && ($0.gusCategoryRaw == "junk" || $0.isSpam) }
+            } else {
+                predicate = #Predicate { !$0.isRead && ($0.gusCategoryRaw == "junk" || $0.isSpam) }
+            }
+        case .phishing:
+            if let selectedAccountID {
+                predicate = #Predicate { $0.accountID == selectedAccountID && !$0.isRead && $0.gusCategoryRaw == "phishing" }
+            } else {
+                predicate = #Predicate { !$0.isRead && $0.gusCategoryRaw == "phishing" }
+            }
+        case .unread:
+            if let selectedAccountID {
+                predicate = #Predicate { $0.accountID == selectedAccountID && !$0.isRead && !$0.isArchived }
+            } else {
+                predicate = #Predicate { !$0.isRead && !$0.isArchived }
+            }
+        case .starred:
+            if let selectedAccountID {
+                predicate = #Predicate { $0.accountID == selectedAccountID && !$0.isRead && $0.isStarred && !$0.isArchived }
+            } else {
+                predicate = #Predicate { !$0.isRead && $0.isStarred && !$0.isArchived }
+            }
         }
         let descriptor = FetchDescriptor<EmailMessage>(predicate: predicate)
         return (try? modelContext.fetchCount(descriptor)) ?? 0
@@ -390,10 +501,18 @@ final class EmailInboxViewModel {
         let predicate: Predicate<EmailMessage>
         switch filter {
         case .inbox:
-            if let folderID = inboxFolderID() {
-                predicate = #Predicate { $0.serverFolderID == folderID && !$0.isArchived }
+            if let folderID = inboxFolderID(accountID: selectedAccountID) {
+                if let selectedAccountID {
+                    predicate = #Predicate { $0.accountID == selectedAccountID && $0.serverFolderID == folderID && !$0.isArchived }
+                } else {
+                    predicate = #Predicate { $0.serverFolderID == folderID && !$0.isArchived }
+                }
             } else {
-                predicate = #Predicate { $0.gusCategoryRaw == "inbox" && !$0.isArchived }
+                if let selectedAccountID {
+                    predicate = #Predicate { $0.accountID == selectedAccountID && $0.gusCategoryRaw == "inbox" && !$0.isArchived }
+                } else {
+                    predicate = #Predicate { $0.gusCategoryRaw == "inbox" && !$0.isArchived }
+                }
             }
         default:
             return 0 // only used for inbox

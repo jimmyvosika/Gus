@@ -166,7 +166,11 @@ final class EmailCommandInterpreter: @unchecked Sendable {
             case "permanentDelete": action = .permanentDelete
             case "archive": action = .archive
             case "markRead": action = .markRead
-            default: action = .archive
+            default:
+                return .clarify(
+                    question: "I couldn't understand which bulk action to run. Please specify archive, delete, mark read, or move to folder.",
+                    options: ["archive selected", "delete selected", "mark selected read"]
+                )
             }
             return .bulkAction(emailIDs: emailIDs, action: action, excludeIDs: excludeIDs)
         case "unsubscribe":

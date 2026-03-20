@@ -93,3 +93,123 @@ final class EmailActionExecutorTests: XCTestCase {
         XCTAssertFalse(result.canUndo)
     }
 }
+
+@MainActor
+final class AutomationExecutorLifecycleTests: XCTestCase {
+    private func makeContext() throws -> ModelContext {
+        let schema = Schema([
+            EmailAccount.self,
+            EmailMessage.self,
+            EmailFilterRule.self,
+            AutomationRun.self,
+            AutomationRunStep.self,
+            AutomationTriggerReceipt.self
+        ])
+        let config = ModelConfiguration(isStoredInMemoryOnly: true)
+        let container = try ModelContainer(for: schema, configurations: [config])
+        return ModelContext(container)
+    }
+
+    private func makeSyncService(context: ModelContext) -> EmailSyncService {
+        EmailSyncService(modelContext: context, oauthService: OAuthService())
+    }
+
+    func testPersistedLifecycleTransitions() throws {
+        let context = try makeContext()
+        let executor = AutomationExecutor(modelContext: context)
+        let accountID = UUID()
+
+        let plan = AutomationPlan(
+            ruleName: "Archive Notifications",
+            summary: "1 action",
+            riskSummary: "Low risk",
+            steps: [
+                AutomationPlannedStep(
+                    ruleID: UUID(),
+                    accountID: accountID,
+                    providerMessageID: "msg-1",
+                    threadID: "thread-1",
+                    action: .archive,
+                    canUndo: false,
+                    isDestructive: true,
+                    previousFolderID: "inbox"
+                )
+            ]
+        )
+
+        let runID = executor.persistPendingPlan(
+            plan,
+            accountID: accountID,
+            ruleID: nil,
+            triggerMessage: nil,
+            triggerReason: "test"
+        )
+        let run = try XCTUnwrap(try context.fetch(FetchDescriptor<AutomationRun>()).first(where: { $0.id == runID }))
+        XCTAssertEqual(run.status, .awaitingApproval)
+
+        executor.approveRun(run)
+        XCTAssertEqual(run.status, .approved)
+
+        executor.rejectRun(run)
+        XCTAssertEqual(run.status, .rejected)
+    }
+
+    func testExecuteApprovedRunBlocksMalformedStepPayload() async throws {
+        let context = try makeContext()
+        let executor = AutomationExecutor(modelContext: context)
+        let syncService = makeSyncService(context: context)
+        let accountID = UUID()
+
+        let account = EmailAccount(emailAddress: "user@outlook.com", provider: .outlook)
+        account.id = accountID
+        account.accessTokenData = "token".data(using: .utf8)
+        context.insert(account)
+
+        let message = EmailMessage(providerMessageID: "msg-malformed", accountID: accountID)
+        context.insert(message)
+
+        let run = AutomationRun()
+        run.accountID = accountID
+        run.status = .approved
+        context.insert(run)
+
+        let step = AutomationRunStep()
+        step.runID = run.id
+        step.accountID = accountID
+        step.providerMessageID = message.providerMessageID
+        step.actionType = "moveToFolder" // destination missing => invalid payload
+        step.status = .approved
+        context.insert(step)
+        try context.save()
+
+        await executor.executeApprovedRun(run, syncService: syncService)
+        XCTAssertEqual(run.status, .failed)
+        XCTAssertEqual(step.status, .failed)
+        XCTAssertFalse(step.errorDetail.isEmpty)
+    }
+
+    func testRollbackOnlyRunsWhenUndoSupported() async throws {
+        let context = try makeContext()
+        let executor = AutomationExecutor(modelContext: context)
+        let syncService = makeSyncService(context: context)
+        let accountID = UUID()
+
+        let run = AutomationRun()
+        run.accountID = accountID
+        run.status = .completed
+        context.insert(run)
+
+        let step = AutomationRunStep()
+        step.runID = run.id
+        step.accountID = accountID
+        step.providerMessageID = "msg-rollback"
+        step.status = .completed
+        step.canUndo = false
+        context.insert(step)
+        try context.save()
+
+        await executor.rollbackRun(run, syncService: syncService)
+        XCTAssertEqual(run.status, .completed)
+        XCTAssertEqual(step.status, .completed)
+    }
+}

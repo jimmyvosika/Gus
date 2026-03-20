@@ -92,33 +92,27 @@ struct OutlookProvider: EmailProviderProtocol, Sendable {
     }
 
     func reply(accessToken: String, messageID: String, data: EmailComposeData) async throws {
-        let hasAttachments = !data.attachments.isEmpty || !data.inlineImages.isEmpty
-        if !hasAttachments {
-            let urlString = "\(Self.baseURL)/messages/\(messageID)/reply"
-            let body: [String: Any] = ["comment": data.bodyText]
-            try await apiPost(url: urlString, accessToken: accessToken, json: body)
-        } else {
-            let urlString = "\(Self.baseURL)/messages/\(messageID)/createReply"
-            let replyData = try await apiPostReturningData(url: urlString, accessToken: accessToken, json: [:] as [String: String])
-            guard let replyJSON = try? JSONSerialization.jsonObject(with: replyData) as? [String: Any],
-                  let draftID = replyJSON["id"] as? String else {
-                throw EmailProviderError.invalidResponse
-            }
-
-            let updateURL = "\(Self.baseURL)/messages/\(draftID)"
-            let updateBody = buildOutlookMessage(data: data)
-            try await apiPatch(url: updateURL, accessToken: accessToken, json: updateBody)
-
-            let largeAttachments = data.attachments.filter { $0.fileSize > OutlookAttachmentUploader.simpleUploadLimit }
-            for attachment in largeAttachments {
-                try await OutlookAttachmentUploader.uploadLargeAttachment(
-                    accessToken: accessToken, draftMessageID: draftID, attachment: attachment
-                )
-            }
-
-            let sendURL = "\(Self.baseURL)/messages/\(draftID)/send"
-            try await apiPost(url: sendURL, accessToken: accessToken, json: [:] as [String: String])
+        // Always use draft-based reply so recipient/subject/body edits are respected.
+        let urlString = "\(Self.baseURL)/messages/\(messageID)/createReply"
+        let replyData = try await apiPostReturningData(url: urlString, accessToken: accessToken, json: [:] as [String: String])
+        guard let replyJSON = try? JSONSerialization.jsonObject(with: replyData) as? [String: Any],
+              let draftID = replyJSON["id"] as? String else {
+            throw EmailProviderError.invalidResponse
         }
+
+        let updateURL = "\(Self.baseURL)/messages/\(draftID)"
+        let updateBody = buildOutlookMessage(data: data)
+        try await apiPatch(url: updateURL, accessToken: accessToken, json: updateBody)
+
+        let largeAttachments = data.attachments.filter { $0.fileSize > OutlookAttachmentUploader.simpleUploadLimit }
+        for attachment in largeAttachments {
+            try await OutlookAttachmentUploader.uploadLargeAttachment(
+                accessToken: accessToken, draftMessageID: draftID, attachment: attachment
+            )
+        }
+
+        let sendURL = "\(Self.baseURL)/messages/\(draftID)/send"
+        try await apiPost(url: sendURL, accessToken: accessToken, json: [:] as [String: String])
     }
 
     func getUserProfile(accessToken: String) async throws -> EmailUserProfile {

@@ -4,6 +4,7 @@ import SwiftData
 @Model
 final class EmailFilterRule {
     var id: UUID = UUID()
+    var accountID: UUID?
     var name: String = ""
     /// SQL LIKE pattern for from address (% = any chars, _ = single char)
     var fromPattern: String = ""
@@ -20,10 +21,16 @@ final class EmailFilterRule {
     /// Lower priority number = evaluated first
     var priority: Int = 100
     var createdAt: Date = Date()
+    var ruleScopeRaw: String = "singleAccount"
 
     var action: EmailFilterAction {
         get { EmailFilterAction(rawValue: actionRaw) ?? .archive }
         set { actionRaw = newValue.rawValue }
+    }
+
+    var ruleScope: String {
+        get { ruleScopeRaw }
+        set { ruleScopeRaw = newValue }
     }
 
     /// Evaluate whether an email matches this rule using SQL LIKE semantics.

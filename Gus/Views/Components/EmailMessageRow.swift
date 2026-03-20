@@ -2,6 +2,7 @@ import SwiftUI
 
 struct EmailMessageRow: View {
     let message: EmailMessage
+    var accountBadgeText: String? = nil
     let onStar: () -> Void
 
     var body: some View {
@@ -15,6 +16,15 @@ struct EmailMessageRow: View {
                         .font(.headline)
                         .fontWeight(message.isRead ? .regular : .bold)
                         .lineLimit(1)
+
+                    if let accountBadgeText {
+                        Text(accountBadgeText)
+                            .font(.system(size: 9, weight: .medium))
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 2)
+                            .background(.quaternary, in: Capsule())
+                            .foregroundStyle(.secondary)
+                    }
 
                     Spacer()
 
