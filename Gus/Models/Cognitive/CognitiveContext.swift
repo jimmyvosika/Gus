@@ -22,6 +22,15 @@ struct CognitiveContext: Sendable {
     let projectID: UUID?
     let taskHistory: [String]?
     
+    // Task-intake context (v1.4 bounded scope)
+    let taskTitle: String?
+    let projectName: String?
+    let taskSpecSummary: String?
+    let taskSuccessCriteria: [String]
+    let recentTaskMessages: [String]
+    let attachmentSummaries: [String]
+    let projectIntelSnippets: [String]
+    
     init(
         folderName: String = "Inbox",
         folderEmailCount: Int = 0,
@@ -35,7 +44,14 @@ struct CognitiveContext: Sendable {
         accountID: UUID? = nil,
         accountDisplayName: String? = nil,
         projectID: UUID? = nil,
-        taskHistory: [String]? = nil
+        taskHistory: [String]? = nil,
+        taskTitle: String? = nil,
+        projectName: String? = nil,
+        taskSpecSummary: String? = nil,
+        taskSuccessCriteria: [String] = [],
+        recentTaskMessages: [String] = [],
+        attachmentSummaries: [String] = [],
+        projectIntelSnippets: [String] = []
     ) {
         self.folderName = folderName
         self.folderEmailCount = folderEmailCount
@@ -50,5 +66,12 @@ struct CognitiveContext: Sendable {
         self.accountDisplayName = accountDisplayName
         self.projectID = projectID
         self.taskHistory = taskHistory
+        self.taskTitle = taskTitle
+        self.projectName = projectName
+        self.taskSpecSummary = taskSpecSummary
+        self.taskSuccessCriteria = taskSuccessCriteria
+        self.recentTaskMessages = recentTaskMessages
+        self.attachmentSummaries = attachmentSummaries
+        self.projectIntelSnippets = projectIntelSnippets
     }
 }
