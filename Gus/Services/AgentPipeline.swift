@@ -40,6 +40,8 @@ final class AgentPipeline: @unchecked Sendable {
     var cognitiveEngine: CognitiveEngine?
     /// Optional policy engine — when set, evaluates commands before execution.
     var policyEngine: PolicyEngine?
+    /// Lightweight metrics for runtime policy decisions (v1.6 M3C).
+    private(set) var policyMetrics = PolicyRuntimeMetrics()
     /// Skip the intake phase (for overnight/scheduled tasks that already have a TaskSpec).
     var skipIntake: Bool = false
     /// Optional personality — when set, the personality's system prompt is injected into all LLM calls.
@@ -78,6 +80,18 @@ final class AgentPipeline: @unchecked Sendable {
         case failed
         case awaitingHuman = "awaiting_human"
         case waitingOnSubtasks  // parent waiting for child subtasks to complete
+    }
+
+    // MARK: - Policy Runtime Metrics (v1.6 M3C)
+
+    /// Lightweight metrics for runtime command policy decisions.
+    struct PolicyRuntimeMetrics: Sendable {
+        var approvals: Int = 0
+        var denials: Int = 0
+        var asks: Int = 0
+        var failures: Int = 0  // Policy evaluation failures / fallback events
+        
+        var total: Int { approvals + denials + asks + failures }
     }
 
     // MARK: - Memory Constants
@@ -2597,6 +2611,39 @@ final class AgentPipeline: @unchecked Sendable {
 
     // MARK: - Policy Decision Record Creation
 
+    /// Create and persist a DecisionRecord for a policy evaluation failure (fallback to allowlist-only).
+    private func createPolicyFailureRecord(
+        command: String,
+        step: AgentStep,
+        error: String
+    ) async {
+        let record = DecisionRecord(
+            initiator: "task_pipeline",
+            sourceCommand: command,
+            chosenProvider: "policy-engine",
+            chosenModel: "",
+            confidence: 0.0,
+            reasoningSummary: "Policy evaluation failed, fallback to allowlist-only: \(error)",
+            confidenceSource: "policy",
+            safetyOutcome: .bypassed,
+            policyDecision: "unavailable",
+            policyReason: "Policy evaluation failed: \(error)",
+            executionOutcome: .succeeded,  // Command may proceed via allowlist
+            affectedResourceIDs: ["step:\(step.id.uuidString)", "task:\(taskID.uuidString)"],
+            errorDetail: "Policy evaluation failure: \(error)"
+        )
+        
+        // Persist via DecisionPersistence
+        await MainActor.run {
+            let persistence = DecisionPersistence(modelContext: modelContext)
+            let shouldPersist = persistence.shouldPersist(record)
+            let recordWithPersist = record.with(shouldPersist: shouldPersist)
+            Task {
+                await persistence.persist(recordWithPersist)
+            }
+        }
+    }
+
     /// Create and persist a DecisionRecord for a policy decision at command execution boundary.
     private func createPolicyDecisionRecord(
         command: String,
@@ -2992,9 +3039,13 @@ final class AgentPipeline: @unchecked Sendable {
         // 2. Run commands AFTER files are written (so scripts can reference written files)
         if let commands = json["commands"] as? [[String: Any]] {
             for cmdEntry in commands {
-                guard let command = cmdEntry["command"] as? String,
-                      !command.isEmpty
-                else { continue }
+                // Edge case: Handle empty/malformed command entries
+                guard let commandRaw = cmdEntry["command"] as? String else { continue }
+                let command = commandRaw.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !command.isEmpty else {
+                    logger.debug("Skipping empty command in step \(step.stepNumber)")
+                    continue
+                }
 
                 let description = cmdEntry["description"] as? String ?? command
 
@@ -3011,115 +3062,174 @@ final class AgentPipeline: @unchecked Sendable {
                 // Coordination: Skip PolicyEngine if BlastRadiusGuard already blocked or paused this step
                 // (BlastRadiusGuard runs earlier on commandTemplate; PolicyEngine runs here on parsed commands)
                 let shouldEvaluatePolicy = policyEngine != nil
+                    && policyEngine?.isEnabled != false  // Respect PolicyEngine disabled state
                     && step.status != .failed  // BlastRadiusGuard score >= 5 sets status to .failed
                     && step.status != .pending  // BlastRadiusGuard score >= 4 sets status to .pending
                     && !step.blockedReason.hasPrefix("Blast radius")  // BlastRadiusGuard sets this prefix
+                    && !projectFolder.isEmpty  // Edge case: require valid project folder
                 
                 if shouldEvaluatePolicy, let policyEngine = policyEngine {
+                    // Policy evaluation with failure handling (v1.6 M3C)
                     let policyRequest = buildPolicyRequestForCommand(command: command, projectFolder: projectFolder)
-                    let policyDecision = policyEngine.evaluate(request: policyRequest)
+                    let policyDecision: PolicyDecision
+                    let policyEvaluationSucceeded: Bool
                     
-                    switch policyDecision.decision {
-                    case "deny":
-                        // Block command, create DecisionRecord, continue to next command
-                        let reason = policyDecision.reason ?? "policy denied"
-                        let ruleInfo = policyDecision.ruleID != nil ? " (rule: \(policyDecision.ruleID!))" : ""
-                        let riskInfo = policyDecision.riskLevel != nil ? " [\(policyDecision.riskLevel!)]" : ""
+                    do {
+                        // PolicyEngine.evaluate() doesn't throw, but validate the decision
+                        let decision = policyEngine.evaluate(request: policyRequest)
                         
-                        let blocked = CommandResult(
-                            command: command,
-                            description: description,
-                            output: "Blocked by policy: \(reason)\(ruleInfo)",
-                            exitCode: -1
-                        )
-                        result.commandResults.append(blocked)
-                        logger.warning("Policy denied command: \(command) — \(reason)\(ruleInfo)")
+                        // Validate decision is usable
+                        if ["approve", "deny", "ask"].contains(decision.decision) {
+                            policyDecision = decision
+                            policyEvaluationSucceeded = true
+                        } else {
+                            // Invalid decision - treat as failure
+                            logger.warning("PolicyEngine returned invalid decision: '\(decision.decision)', falling back to allowlist-only")
+                            policyDecision = PolicyDecision(decision: "unavailable", reason: "Invalid decision returned: \(decision.decision)", riskLevel: nil, ruleID: nil, projectID: nil)
+                            policyEvaluationSucceeded = false
+                        }
+                    }
+                    
+                    if !policyEvaluationSucceeded {
+                        // Policy evaluation failed - fail open to allowlist-only behavior
+                        policyMetrics.failures += 1
+                        logger.warning("Policy evaluation failed for command '\(command)', falling back to allowlist-only behavior")
                         
-                        // Clear, actionable user message
-                        let userMessage = "🚫 Command blocked by policy\(riskInfo): \(reason)\(ruleInfo)\nCommand: `\(command)`\nStep \(step.stepNumber): \(step.title)"
-                        postMessage(content: userMessage, type: .error)
-                        
-                        // Create DecisionRecord for policy denial
-                        await createPolicyDecisionRecord(
+                        // Create truthful DecisionRecord for policy failure
+                        await createPolicyFailureRecord(
                             command: command,
                             step: step,
-                            policyDecision: policyDecision,
-                            outcome: .failed
+                            error: policyDecision.reason ?? "Policy evaluation unavailable"
                         )
                         
-                        // Record audit event for policy denial
+                        // Record audit event for policy failure
                         auditLedger?.recordPolicy(
                             .policyDecision(
                                 action: "Bash",
-                                riskLevel: policyDecision.riskLevel ?? "unknown",
-                                approved: false,
-                                ruleID: policyDecision.ruleID
+                                riskLevel: "unknown",
+                                approved: true,  // Fallback allows execution
+                                ruleID: nil
                             ),
                             taskID: taskID
                         )
-                        continue
                         
-                    case "ask":
-                        // Pause pipeline, set step pending, create DecisionRecord, return
-                        let reason = policyDecision.reason ?? "approval required"
-                        let ruleInfo = policyDecision.ruleID != nil ? " (rule: \(policyDecision.ruleID!))" : ""
-                        let riskInfo = policyDecision.riskLevel != nil ? " [\(policyDecision.riskLevel!)]" : ""
+                        // Continue to execution (allowlist-only fallback)
+                        // No user message needed - this is a silent fallback for operational resilience
+                    } else {
+                        // Policy evaluation succeeded - process decision
+                        let decision = policyDecision
                         
-                        isPaused = true
-                        step.status = .pending
-                        step.blockedReason = "Policy approval required\(riskInfo): \(reason)\(ruleInfo)"
-                        try? modelContext.save()
+                        switch decision.decision {
+                        case "deny":
+                            // Block command, create DecisionRecord, continue to next command
+                            policyMetrics.denials += 1
+                            let reason = decision.reason ?? "policy denied"
+                            let ruleInfo = decision.ruleID != nil ? " (rule: \(decision.ruleID!))" : ""
+                            let riskInfo = decision.riskLevel != nil ? " [\(decision.riskLevel!)]" : ""
+                            
+                            let blocked = CommandResult(
+                                command: command,
+                                description: description,
+                                output: "Blocked by policy: \(reason)\(ruleInfo)",
+                                exitCode: -1
+                            )
+                            result.commandResults.append(blocked)
+                            logger.warning("Policy denied command: \(command) — \(reason)\(ruleInfo)")
+                            
+                            // Clear, actionable user message
+                            let userMessage = "🚫 Command blocked by policy\(riskInfo): \(reason)\(ruleInfo)\nCommand: `\(command)`\nStep \(step.stepNumber): \(step.title)"
+                            postMessage(content: userMessage, type: .error)
+                            
+                            // Create DecisionRecord for policy denial
+                            await createPolicyDecisionRecord(
+                                command: command,
+                                step: step,
+                                policyDecision: decision,
+                                outcome: .failed
+                            )
+                            
+                            // Record audit event for policy denial
+                            auditLedger?.recordPolicy(
+                                .policyDecision(
+                                    action: "Bash",
+                                    riskLevel: decision.riskLevel ?? "unknown",
+                                    approved: false,
+                                    ruleID: decision.ruleID
+                                ),
+                                taskID: taskID
+                            )
+                            continue
                         
-                        logger.warning("Policy asks for approval: \(command) — \(reason)\(ruleInfo)")
-                        
-                        // Clear, actionable user message explaining pause
-                        let userMessage = """
-                        ⏸️ Pipeline paused: Policy requires approval\(riskInfo)
-                        
-                        Reason: \(reason)\(ruleInfo)
-                        Command: `\(command)`
-                        Step \(step.stepNumber): \(step.title)
-                        
-                        The pipeline will remain paused until this command is approved or the task is resumed.
-                        """
-                        postMessage(content: userMessage, type: .status)
-                        
-                        // Create DecisionRecord for policy ask
-                        await createPolicyDecisionRecord(
-                            command: command,
-                            step: step,
-                            policyDecision: policyDecision,
-                            outcome: .cancelled
-                        )
-                        
-                        // Record audit events: both policyDecision and stepPaused for traceability
-                        auditLedger?.recordPolicy(
-                            .policyDecision(
-                                action: "Bash",
-                                riskLevel: policyDecision.riskLevel ?? "unknown",
-                                approved: false,
-                                ruleID: policyDecision.ruleID
-                            ),
-                            taskID: taskID
-                        )
-                        auditLedger?.recordStep(
-                            .stepPaused(stepID: step.id, reason: "policy_approval_required"),
-                            taskID: taskID,
-                            personalityID: activePersonality?.id ?? "unknown",
-                            modelID: ""
-                        )
-                        
-                        // Return early - pipeline is paused
-                        return result
-                        
-                    case "approve":
-                        // Continue to execution
-                        break
-                        
-                    default:
-                        // Unknown decision - log warning but continue (fail open for safety)
-                        logger.warning("Unknown policy decision: \(policyDecision.decision), continuing with execution")
-                        break
+                        case "ask":
+                            // Pause pipeline, set step pending, create DecisionRecord, return
+                            policyMetrics.asks += 1
+                            let reason = decision.reason ?? "approval required"
+                            let ruleInfo = decision.ruleID != nil ? " (rule: \(decision.ruleID!))" : ""
+                            let riskInfo = decision.riskLevel != nil ? " [\(decision.riskLevel!)]" : ""
+                            
+                            isPaused = true
+                            step.status = .pending
+                            step.blockedReason = "Policy approval required\(riskInfo): \(reason)\(ruleInfo)"
+                            try? modelContext.save()
+                            
+                            logger.warning("Policy asks for approval: \(command) — \(reason)\(ruleInfo)")
+                            
+                            // Clear, actionable user message explaining pause
+                            let userMessage = """
+                            ⏸️ Pipeline paused: Policy requires approval\(riskInfo)
+                            
+                            Reason: \(reason)\(ruleInfo)
+                            Command: `\(command)`
+                            Step \(step.stepNumber): \(step.title)
+                            
+                            The pipeline will remain paused until this command is approved or the task is resumed.
+                            """
+                            postMessage(content: userMessage, type: .status)
+                            
+                            // Create DecisionRecord for policy ask
+                            await createPolicyDecisionRecord(
+                                command: command,
+                                step: step,
+                                policyDecision: decision,
+                                outcome: .cancelled
+                            )
+                            
+                            // Record audit events: both policyDecision and stepPaused for traceability
+                            auditLedger?.recordPolicy(
+                                .policyDecision(
+                                    action: "Bash",
+                                    riskLevel: decision.riskLevel ?? "unknown",
+                                    approved: false,
+                                    ruleID: decision.ruleID
+                                ),
+                                taskID: taskID
+                            )
+                            auditLedger?.recordStep(
+                                .stepPaused(stepID: step.id, reason: "policy_approval_required"),
+                                taskID: taskID,
+                                personalityID: activePersonality?.id ?? "unknown",
+                                modelID: ""
+                            )
+                            
+                            // Return early - pipeline is paused
+                            return result
+                            
+                        case "approve":
+                            // Continue to execution
+                            policyMetrics.approvals += 1
+                            break
+                            
+                        default:
+                            // Unknown decision - log warning but continue (fail open for safety)
+                            logger.warning("Unknown policy decision: '\(decision.decision)', falling back to allowlist-only")
+                            policyMetrics.failures += 1
+                            await createPolicyFailureRecord(
+                                command: command,
+                                step: step,
+                                error: "Unknown decision: \(decision.decision)"
+                            )
+                            break
+                        }
                     }
                 }
 
