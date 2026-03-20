@@ -18,6 +18,8 @@ final class ModelOrchestrator: @unchecked Sendable {
         let alternatives: [String]
         let reasoning: String
         let estimatedCostCents: Double
+        let mode: String           // local or cloud
+        let escalationReason: String?
     }
     
     init(
@@ -47,7 +49,9 @@ final class ModelOrchestrator: @unchecked Sendable {
                     apiKey: "",
                     alternatives: alternatives,
                     reasoning: "Using preferred local model: \(preferred)",
-                    estimatedCostCents: 0
+                    estimatedCostCents: 0,
+                    mode: "local",
+                    escalationReason: nil
                 )
             }
         }
@@ -64,7 +68,9 @@ final class ModelOrchestrator: @unchecked Sendable {
                         apiKey: "",
                         alternatives: [],
                         reasoning: "No models available via router, using first Ollama model",
-                        estimatedCostCents: 0
+                        estimatedCostCents: 0,
+                        mode: "local",
+                        escalationReason: nil
                     )
                 }
                 return ModelSelection(
@@ -73,7 +79,9 @@ final class ModelOrchestrator: @unchecked Sendable {
                     apiKey: "",
                     alternatives: [],
                     reasoning: "No models available",
-                    estimatedCostCents: 0
+                    estimatedCostCents: 0,
+                    mode: "local",
+                    escalationReason: "no_models_available"
                 )
             }
             
@@ -90,7 +98,9 @@ final class ModelOrchestrator: @unchecked Sendable {
                         apiKey: bestLocal.apiKey,
                         alternatives: alternatives,
                         reasoning: "Selected local model for cost efficiency: \(bestLocal.provider.rawValue):\(bestLocal.model) (score: \(String(format: "%.2f", bestLocal.capabilityScore)))",
-                        estimatedCostCents: 0
+                        estimatedCostCents: 0,
+                        mode: "local",
+                        escalationReason: nil
                     )
                 }
             }
@@ -105,7 +115,9 @@ final class ModelOrchestrator: @unchecked Sendable {
                     apiKey: best.apiKey,
                     alternatives: alternatives,
                     reasoning: "Selected best available model: \(best.provider.rawValue):\(best.model) (score: \(String(format: "%.2f", best.capabilityScore)))",
-                    estimatedCostCents: cost
+                    estimatedCostCents: cost,
+                    mode: isLocalProvider(best.provider.rawValue) ? "local" : "cloud",
+                    escalationReason: isLocalProvider(best.provider.rawValue) ? nil : "no_local_models_available"
                 )
             }
         }
@@ -118,7 +130,9 @@ final class ModelOrchestrator: @unchecked Sendable {
                 apiKey: "",
                 alternatives: ["ollama:\(first.name)"],
                 reasoning: "Using first available Ollama model",
-                estimatedCostCents: 0
+                estimatedCostCents: 0,
+                mode: "local",
+                escalationReason: nil
             )
         }
         
@@ -128,7 +142,9 @@ final class ModelOrchestrator: @unchecked Sendable {
             apiKey: "",
             alternatives: [],
             reasoning: "No models available",
-            estimatedCostCents: 0
+            estimatedCostCents: 0,
+            mode: "local",
+            escalationReason: "no_models_available"
         )
     }
     
@@ -139,6 +155,7 @@ final class ModelOrchestrator: @unchecked Sendable {
         systemPrompt: String,
         preferredProvider: String? = nil,
         preferredModel: String? = nil,
+        localFirst: Bool = true,
         label: String = "email_command"
     ) async throws -> (output: String, record: DecisionRecord) {
         guard let executor = fallbackExecutor else {
@@ -162,8 +179,12 @@ final class ModelOrchestrator: @unchecked Sendable {
                     chosenModel: model.name,
                     alternativesConsidered: [],
                     selectionReasoning: "Direct Ollama fallback (no executor available)",
+                    modelExecutionMode: "local",
+                    escalationOccurred: false,
+                    escalationReason: nil,
                     confidence: 0.7,
                     reasoningSummary: "Executed via direct Ollama call",
+                    confidenceSource: "model",
                     fallbackUsed: false,
                     safetyOutcome: .bypassed,
                     executionOutcome: .succeeded,
@@ -182,7 +203,9 @@ final class ModelOrchestrator: @unchecked Sendable {
             localOnly: false
         )
         
-        let fallbackPath = result.didRetry ? [result.provider.rawValue] : []
+        let fallbackPath = result.didRetry ? ["preferred:\(preferredProvider ?? "none")", "final:\(result.provider.rawValue):\(result.model)"] : []
+        let mode = isLocalProvider(result.provider.rawValue) ? "local" : "cloud"
+        let escalated = localFirst && mode == "cloud"
         return (
             output: result.output,
             record: DecisionRecord(
@@ -192,8 +215,12 @@ final class ModelOrchestrator: @unchecked Sendable {
                 chosenModel: result.model,
                 alternativesConsidered: [],
                 selectionReasoning: "Selected via FallbackChainExecutor",
+                modelExecutionMode: mode,
+                escalationOccurred: escalated,
+                escalationReason: escalated ? "local_first_escalated_to_cloud" : nil,
                 confidence: result.qualityGrade == .pass ? 0.8 : 0.6,
                 reasoningSummary: "Executed with quality grade: \(result.qualityGrade.rawValue)",
+                confidenceSource: "model",
                 fallbackUsed: !fallbackPath.isEmpty,
                 fallbackPath: fallbackPath.isEmpty ? nil : fallbackPath,
                 retryCount: result.attemptCount - 1,
@@ -203,6 +230,10 @@ final class ModelOrchestrator: @unchecked Sendable {
                 actualTokensUsed: result.usage.totalTokens
             )
         )
+    }
+
+    private func isLocalProvider(_ provider: String) -> Bool {
+        provider == "ollama" || provider == "bitnet" || provider == "claudeCode"
     }
     
     private func estimateCost(provider: LLMProvider, model: String = "", tokens: Int = 1000) -> Double {

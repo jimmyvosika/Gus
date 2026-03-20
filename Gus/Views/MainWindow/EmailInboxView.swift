@@ -5,6 +5,9 @@ struct EmailInboxView: View {
     @Bindable var viewModel: EmailInboxViewModel
     let modelContext: ModelContext
     let ollamaService: OllamaService
+    let modelRouter: ModelRouter?
+    let fallbackExecutor: FallbackChainExecutor?
+    let policyEngine: PolicyEngine?
     @State private var showingFilterRules = false
     @State private var commandBarViewModel: EmailCommandBarViewModel? = nil
     @State private var junkErrorMessage: String? = nil
@@ -18,8 +21,26 @@ struct EmailInboxView: View {
     
     // Shared DecisionPersistence instance (owned by this view, injected into consumers)
     @State private var sharedDecisionPersistence: DecisionPersistence? = nil
+    @State private var localModelRouter: ModelRouter? = nil
+    @State private var localPolicyEngine: PolicyEngine? = nil
 
     enum ComposeMode { case new, reply, replyAll, forward }
+    
+    init(
+        viewModel: EmailInboxViewModel,
+        modelContext: ModelContext,
+        ollamaService: OllamaService,
+        modelRouter: ModelRouter? = nil,
+        fallbackExecutor: FallbackChainExecutor? = nil,
+        policyEngine: PolicyEngine? = nil
+    ) {
+        self.viewModel = viewModel
+        self.modelContext = modelContext
+        self.ollamaService = ollamaService
+        self.modelRouter = modelRouter
+        self.fallbackExecutor = fallbackExecutor
+        self.policyEngine = policyEngine
+    }
 
     var body: some View {
         NavigationSplitView {
@@ -60,6 +81,12 @@ struct EmailInboxView: View {
             // Create shared DecisionPersistence instance on first appear
             if sharedDecisionPersistence == nil {
                 sharedDecisionPersistence = DecisionPersistence(modelContext: modelContext)
+            }
+            if localModelRouter == nil {
+                localModelRouter = ModelRouter(ollamaService: ollamaService)
+            }
+            if localPolicyEngine == nil {
+                localPolicyEngine = PolicyEngine(modelContext: modelContext)
             }
             
             viewModel.refresh()
@@ -199,6 +226,9 @@ struct EmailInboxView: View {
             folderService: viewModel.syncService.folderService,
             ollamaService: ollamaService,
             interpreterModelID: bestModel,
+            modelRouter: modelRouter ?? localModelRouter,
+            fallbackExecutor: fallbackExecutor ?? localModelRouter?.fallbackExecutor,
+            policyEngine: policyEngine ?? localPolicyEngine,
             decisionPersistence: sharedDecisionPersistence
         )
         commandBarViewModel?.activeAccountID = account.id
