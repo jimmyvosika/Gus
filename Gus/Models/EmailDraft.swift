@@ -18,6 +18,7 @@ final class EmailDraft {
     var sentAt: Date?
     var createdAt: Date = Date()
     var updatedAt: Date = Date()
+    var draftAttachmentsData: Data? = nil
 
     var toAddresses: [String] {
         get { (try? JSONDecoder().decode([String].self, from: toAddressesData)) ?? [] }
