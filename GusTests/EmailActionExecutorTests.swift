@@ -35,23 +35,26 @@ final class ExecutorMockEmailProvider: EmailProviderProtocol, @unchecked Sendabl
 @MainActor
 final class EmailActionExecutorTests: XCTestCase {
 
-    private func makeExecutor() throws -> (EmailActionExecutor, ExecutorMockEmailProvider, ModelContext) {
+    private func makeExecutor() throws -> (EmailActionExecutor, ExecutorMockEmailProvider, ModelContext, UUID) {
         let config = ModelConfiguration(isStoredInMemoryOnly: true)
-        let container = try ModelContainer(for: EmailActionRecord.self, EmailFilterRule.self, configurations: config)
+        let container = try ModelContainer(for: EmailActionRecord.self, EmailFilterRule.self, EmailMessage.self, configurations: config)
         let ctx = ModelContext(container)
         let provider = ExecutorMockEmailProvider()
+        let accountID = UUID()
         let executor = EmailActionExecutor(
             modelContext: ctx,
             provider: provider,
             accessToken: "test-token",
-            accountID: UUID(),
+            accountID: accountID,
             folderService: nil as EmailFolderService?
         )
-        return (executor, provider, ctx)
+        return (executor, provider, ctx, accountID)
     }
 
     func testBulkDeleteExecutes() async throws {
-        let (executor, provider, _): (EmailActionExecutor, ExecutorMockEmailProvider, ModelContext) = try makeExecutor()
+        let (executor, provider, context, accountID): (EmailActionExecutor, ExecutorMockEmailProvider, ModelContext, UUID) = try makeExecutor()
+        context.insert(EmailMessage(providerMessageID: "msg1", accountID: accountID))
+        context.insert(EmailMessage(providerMessageID: "msg2", accountID: accountID))
         let intent = EmailCommandIntent.bulkAction(emailIDs: ["msg1", "msg2"], action: .delete, excludeIDs: [])
         let result = await executor.execute(intent, folderContext: "Inbox")
         XCTAssertEqual(provider.deletedMessages, ["msg1", "msg2"])
@@ -60,7 +63,10 @@ final class EmailActionExecutorTests: XCTestCase {
     }
 
     func testBulkArchiveExecutes() async throws {
-        let (executor, provider, _): (EmailActionExecutor, ExecutorMockEmailProvider, ModelContext) = try makeExecutor()
+        let (executor, provider, context, accountID): (EmailActionExecutor, ExecutorMockEmailProvider, ModelContext, UUID) = try makeExecutor()
+        let message = EmailMessage(providerMessageID: "msg1", accountID: accountID)
+        message.serverFolderID = "inbox"
+        context.insert(message)
         let intent = EmailCommandIntent.bulkAction(emailIDs: ["msg1"], action: .archive, excludeIDs: [])
         let result = await executor.execute(intent, folderContext: "Inbox")
         XCTAssertEqual(provider.archivedMessages, ["msg1"])
@@ -68,7 +74,7 @@ final class EmailActionExecutorTests: XCTestCase {
     }
 
     func testCreateRuleInsertsEmailFilterRule() async throws {
-        let (executor, _, ctx) = try makeExecutor()
+        let (executor, _, ctx, _) = try makeExecutor()
         let spec = EmailRuleSpec(
             fromPattern: "%amazon.com%",
             senderDomain: "amazon.com",
@@ -87,7 +93,8 @@ final class EmailActionExecutorTests: XCTestCase {
     }
 
     func testPermanentDeleteCannotUndo() async throws {
-        let (executor, _, _) = try makeExecutor()
+        let (executor, _, context, accountID) = try makeExecutor()
+        context.insert(EmailMessage(providerMessageID: "msg1", accountID: accountID))
         let intent = EmailCommandIntent.bulkAction(emailIDs: ["msg1"], action: .permanentDelete, excludeIDs: [])
         let result = await executor.execute(intent, folderContext: "Inbox")
         XCTAssertFalse(result.canUndo)

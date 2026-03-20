@@ -16,6 +16,7 @@ final class EmailCommandBarViewModel {
     var lastRouteType: EmailExecutionRouteType = .manual
     var lastConfidence: Double = 1.0
     var activeAccountID: UUID?
+    var activeAccountDisplayName: String = ""
 
     // MARK: - Context (set by parent view)
     var currentFolderName: String = "Inbox"
@@ -30,6 +31,12 @@ final class EmailCommandBarViewModel {
         get { UserDefaults.standard.bool(forKey: "email.confirmBeforeExecuting") }
         set { UserDefaults.standard.set(newValue, forKey: "email.confirmBeforeExecuting") }
     }
+    
+    /// Feature flag: Use cognitive layer for email command processing
+    static var useCognitiveLayer: Bool {
+        get { UserDefaults.standard.bool(forKey: "email.useCognitiveLayer") }
+        set { UserDefaults.standard.set(newValue, forKey: "email.useCognitiveLayer") }
+    }
 
     // MARK: - Dependencies
     private let ledger: EmailActionLedger
@@ -43,8 +50,16 @@ final class EmailCommandBarViewModel {
     private var lastExecutedCommand: String?
     private var lastExecutedIntents: [EmailCommandIntent]?
     private var learnTask: Task<Void, Never>?
+    
+    // Cognitive layer (optional, created on demand)
+    private var cognitiveEngine: CognitiveEngine?
 
-    init(ledger: EmailActionLedger, modelContext: ModelContext, provider: (any EmailProviderProtocol)?, accessToken: String, accountID: UUID, folderService: EmailFolderService?, ollamaService: OllamaService?, interpreterModelID: String) {
+    struct IntentPreviewLine: Equatable {
+        let text: String
+        let isDestructive: Bool
+    }
+
+    init(ledger: EmailActionLedger, modelContext: ModelContext, provider: (any EmailProviderProtocol)?, accessToken: String, accountID: UUID, folderService: EmailFolderService?, ollamaService: OllamaService?, interpreterModelID: String, modelRouter: ModelRouter? = nil, fallbackExecutor: FallbackChainExecutor? = nil, policyEngine: PolicyEngine? = nil) {
         self.ledger = ledger
         self.modelContext = modelContext
         self.interpreterModelID = interpreterModelID
@@ -66,6 +81,27 @@ final class EmailCommandBarViewModel {
                 executionScope: executionScope
             )
             self.interpreter = EmailCommandInterpreter(ollamaService: ollama)
+            
+            // Initialize cognitive engine if feature flag is enabled
+            if Self.useCognitiveLayer {
+                let modelOrchestrator = ModelOrchestrator(
+                    ollamaService: ollama,
+                    modelRouter: modelRouter,
+                    fallbackExecutor: fallbackExecutor
+                )
+                let safetyGateway = SafetyGateway(policyEngine: policyEngine)
+                let skillEngine = SkillEngine(skillRouter: skillRouter)
+                let verifierLayer = VerifierLayer(modelOrchestrator: modelOrchestrator)
+                let decisionPersistence = DecisionPersistence(modelContext: modelContext)
+                self.cognitiveEngine = CognitiveEngine(
+                    modelOrchestrator: modelOrchestrator,
+                    safetyGateway: safetyGateway,
+                    skillEngine: skillEngine,
+                    verifierLayer: verifierLayer,
+                    decisionPersistence: decisionPersistence,
+                    emailInterpreter: interpreter
+                )
+            }
         } else {
             self.executor = nil
             self.interpreter = nil
@@ -91,7 +127,14 @@ final class EmailCommandBarViewModel {
             response = EmailCommandResponse(intents: [.clarify(question: "Email executor not available.", options: [])], summary: "Email executor not available.", ledgerAnswer: nil, ledgerRecordIDs: [], followUpQuestion: nil)
             return
         }
-
+        
+        // COGNITIVE LAYER PATH (if enabled)
+        if Self.useCognitiveLayer, let cognitive = cognitiveEngine {
+            await processViaCognitiveLayer(command: command, cognitiveEngine: cognitive)
+            return
+        }
+        
+        // LEGACY PATH (existing behavior)
         // FAST PATH: Try skill router first (instant, no LLM needed)
         let emailIDs = visibleEmails.map(\.id)
         logger.info("Process command: '\(command)' | selectedEmail=\(self.selectedEmailID ?? "nil") | visibleCount=\(emailIDs.count)")
@@ -159,7 +202,7 @@ final class EmailCommandBarViewModel {
                 intents: intents,
                 summary: answer,
                 ledgerAnswer: answer,
-                ledgerRecordIDs: entries.map(\.id),
+                ledgerRecordIDs: entries.map { $0.id },
                 followUpQuestion: nil
             )
             return
@@ -176,6 +219,95 @@ final class EmailCommandBarViewModel {
         }
 
     }
+    
+    // MARK: - Cognitive Layer Path
+    
+    private func processViaCognitiveLayer(command: String, cognitiveEngine: CognitiveEngine) async {
+        guard let executor else { return }
+        
+        // Build cognitive context
+        let cognitiveContext = ContextBuilder.buildFromEmail(
+            folderName: currentFolderName,
+            folderEmailCount: currentFolderCount,
+            selectedEmailID: selectedEmailID,
+            selectedEmailSender: selectedEmailSender,
+            selectedEmailSubject: selectedEmailSubject,
+            visibleEmails: visibleEmails,
+            recentLedgerEntries: ledger.recentEntries(limit: 5),
+            accountID: activeAccountID,
+            accountDisplayName: activeAccountDisplayName
+        )
+        
+        // Process through cognitive engine
+        let (plan, decisionRecord) = await cognitiveEngine.processEmailCommand(
+            command: command,
+            context: cognitiveContext,
+            preferredModelID: interpreterModelID
+        )
+        
+        // Update UI state from decision record
+        lastRouteType = decisionRecord.chosenProvider == "skill" ? .skill : .model
+        lastConfidence = decisionRecord.confidence
+        
+        // Handle clarify
+        if plan.intents.count == 1, case .clarify(let q, let opts) = plan.intents[0] {
+            response = EmailCommandResponse(intents: plan.intents, summary: q, ledgerAnswer: nil, ledgerRecordIDs: [], followUpQuestion: q)
+            if opts.isEmpty {
+                Task { @MainActor [weak self] in
+                    try? await Task.sleep(for: .seconds(4))
+                    guard let self else { return }
+                    if case .clarify(_, let currentOpts)? = self.response?.intents.first, currentOpts.isEmpty {
+                        self.response = nil
+                    }
+                }
+            }
+            return
+        }
+        
+        // Handle history query
+        if plan.intents.count == 1, case .historyQuery(let filter) = plan.intents[0] {
+            let entries = ledger.query(containing: filter)
+            let answer = entries.isEmpty
+                ? "I don't have any record of actions related to that."
+                : "On \(formatDate(entries[0].timestamp)) I \(entries[0].summary). Triggered by: \"\(entries[0].triggerDescription)\"."
+            response = EmailCommandResponse(
+                intents: plan.intents,
+                summary: answer,
+                ledgerAnswer: answer,
+                ledgerRecordIDs: entries.map { $0.id },
+                followUpQuestion: nil
+            )
+            return
+        }
+        
+        // Check safety outcome
+        if decisionRecord.safetyOutcome == .denied {
+            let reason = decisionRecord.policyReason ?? "Action denied by safety gateway"
+            response = EmailCommandResponse(
+                intents: [.clarify(question: reason, options: [])],
+                summary: reason,
+                ledgerAnswer: nil,
+                ledgerRecordIDs: [],
+                followUpQuestion: nil
+            )
+            return
+        }
+        
+        let summaryParts = plan.intents.compactMap { intentSummary($0) }
+        let summary = summaryParts.joined(separator: " · ")
+        
+        if confirmBeforeActing || decisionRecord.safetyOutcome == .asked {
+            response = EmailCommandResponse(intents: plan.intents, summary: summary, ledgerAnswer: nil, ledgerRecordIDs: [], followUpQuestion: nil)
+        } else {
+            await executeAll(
+                intents: plan.intents,
+                command: command,
+                summary: summary,
+                routingMethod: "cognitive (\(decisionRecord.chosenProvider):\(decisionRecord.chosenModel))",
+                decisionRecord: decisionRecord
+            )
+        }
+    }
 
     func confirmAndExecute() {
         guard let pending = response else { return }
@@ -186,7 +318,7 @@ final class EmailCommandBarViewModel {
         }
     }
 
-    private func executeAll(intents: [EmailCommandIntent], command: String, summary: String, routingMethod: String = "", skillPattern: String = "", llmRawOutput: String = "") async {
+    private func executeAll(intents: [EmailCommandIntent], command: String, summary: String, routingMethod: String = "", skillPattern: String = "", llmRawOutput: String = "", decisionRecord: DecisionRecord? = nil) async {
         guard let executor else { return }
         var anySuccess = false
         for intent in intents {
@@ -195,6 +327,7 @@ final class EmailCommandBarViewModel {
             result.actorType = routingMethod.contains("skill") ? .aiSkill : (routingMethod.contains("llm") ? .aiModel : .user)
             result.routeType = routingMethod.contains("skill") ? .skill : (routingMethod.contains("llm") ? .model : .manual)
             result.confidence = lastConfidence
+            result.sourceTag = routingMethod
             ledger.record(
                 result,
                 triggerDescription: command,
@@ -229,8 +362,20 @@ final class EmailCommandBarViewModel {
             learnTask = Task { @MainActor [weak self] in
                 try? await Task.sleep(for: .seconds(10))
                 guard let self, !Task.isCancelled else { return }
-                self.skillRouter.learn(command: cmd, intents: learnIntents)
+                // Use cognitive layer skill engine if available, otherwise legacy router
+                if Self.useCognitiveLayer, let cognitive = self.cognitiveEngine {
+                    // SkillEngine learning is handled internally
+                } else {
+                    self.skillRouter.learn(command: cmd, intents: learnIntents)
+                }
             }
+        }
+        
+        // Update decision record with execution outcome if available
+        // Note: Decision record is already persisted in CognitiveEngine.processEmailCommand
+        // This is just for logging the final execution result
+        if let record = decisionRecord {
+            logger.info("Cognitive decision record: \(record.id) - outcome: \(anySuccess ? "succeeded" : "failed")")
         }
     }
 
@@ -352,5 +497,74 @@ final class EmailCommandBarViewModel {
         formatter.dateStyle = .medium
         formatter.timeStyle = .none
         return formatter.string(from: date)
+    }
+
+    var confidenceBandLabel: String {
+        Self.confidenceBandLabel(for: lastConfidence)
+    }
+
+    static func confidenceBandLabel(for confidence: Double) -> String {
+        EmailAttributionMapper.confidenceBand(for: confidence)
+    }
+
+    static func previewLines(for intents: [EmailCommandIntent]) -> [IntentPreviewLine] {
+        intents.compactMap { intent in
+            switch intent {
+            case .bulkAction(_, let action, _):
+                switch action {
+                case .moveToFolder(let name):
+                    return IntentPreviewLine(text: "Move to \(name)", isDestructive: false)
+                case .archive:
+                    return IntentPreviewLine(text: "Archive", isDestructive: false)
+                case .markRead:
+                    return IntentPreviewLine(text: "Mark as read", isDestructive: false)
+                case .delete:
+                    return IntentPreviewLine(text: "Delete", isDestructive: true)
+                case .permanentDelete:
+                    return IntentPreviewLine(text: "Permanent delete", isDestructive: true)
+                }
+            case .unsubscribe:
+                return IntentPreviewLine(text: "Unsubscribe", isDestructive: false)
+            case .createRule(let spec):
+                return IntentPreviewLine(text: "Create rule: \(spec.humanDescription)", isDestructive: false)
+            case .createTask(_, let title):
+                return IntentPreviewLine(text: "Create task: \(title)", isDestructive: false)
+            case .keepEmail(_, let preference):
+                switch preference {
+                case .alwaysInbox:
+                    return IntentPreviewLine(text: "Keep sender in inbox", isDestructive: false)
+                case .summarizeIfRelevant:
+                    return IntentPreviewLine(text: "Keep and summarize", isDestructive: false)
+                case .moveToFolder(let name):
+                    return IntentPreviewLine(text: "Prefer folder: \(name)", isDestructive: false)
+                }
+            case .search(let query):
+                return IntentPreviewLine(text: "Search: \(query)", isDestructive: false)
+            case .historyQuery(let filter):
+                return IntentPreviewLine(text: "History lookup: \(filter)", isDestructive: false)
+            case .clarify:
+                return nil
+            }
+        }
+    }
+
+    static func affectedIDs(for intents: [EmailCommandIntent]) -> [String] {
+        var ids: [String] = []
+        for intent in intents {
+            switch intent {
+            case .bulkAction(let emailIDs, _, _):
+                ids.append(contentsOf: emailIDs)
+            case .unsubscribe(let emailIDs):
+                ids.append(contentsOf: emailIDs)
+            case .createTask(let emailID, _):
+                ids.append(emailID)
+            case .keepEmail(let emailID, _):
+                ids.append(emailID)
+            case .createRule, .search, .historyQuery, .clarify:
+                continue
+            }
+        }
+        var seen = Set<String>()
+        return ids.filter { seen.insert($0).inserted }
     }
 }

@@ -55,6 +55,12 @@ struct EmailInboxView: View {
             configureCommandBar()
             automationQueueViewModel?.refresh()
         }
+        .onReceive(NotificationCenter.default.publisher(for: .automationRunsDidChange)) { _ in
+            Task { @MainActor in
+                automationQueueViewModel?.refresh()
+                viewModel.refreshAutomationFeedbackIfNeeded()
+            }
+        }
         .onReceive(NotificationCenter.default.publisher(for: .emailCommandDidExecute)) { _ in
             Task { @MainActor in
                 viewModel.refresh()
@@ -96,21 +102,53 @@ struct EmailInboxView: View {
             }
         }
         .overlay(alignment: .bottom) {
-            if let msg = junkErrorMessage {
-                HStack(spacing: 8) {
-                    Image(systemName: "xmark.circle.fill").foregroundStyle(.red)
-                    Text(msg).font(.system(size: 12))
+            VStack(spacing: 8) {
+                if let info = viewModel.lastActionBanner {
+                    HStack(alignment: .top, spacing: 8) {
+                        Image(systemName: "info.circle.fill").foregroundStyle(.blue)
+                        Text(info)
+                            .font(.system(size: 12))
+                            .multilineTextAlignment(.leading)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 8)
+                    .background(.regularMaterial)
+                    .clipShape(RoundedRectangle(cornerRadius: 10))
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 8)
-                .background(.regularMaterial)
-                .clipShape(RoundedRectangle(cornerRadius: 10))
-                .padding(.bottom, 80) // above floating command bar
-                .transition(.move(edge: .bottom).combined(with: .opacity))
+                if let banner = viewModel.lastMutationBanner {
+                    HStack(alignment: .top, spacing: 8) {
+                        Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                        Text(banner)
+                            .font(.system(size: 12))
+                            .multilineTextAlignment(.leading)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 8)
+                    .background(.regularMaterial)
+                    .clipShape(RoundedRectangle(cornerRadius: 10))
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
+                if let msg = junkErrorMessage {
+                    HStack(spacing: 8) {
+                        Image(systemName: "xmark.circle.fill").foregroundStyle(.red)
+                        Text(msg).font(.system(size: 12))
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 8)
+                    .background(.regularMaterial)
+                    .clipShape(RoundedRectangle(cornerRadius: 10))
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
             }
+            .padding(.bottom, 80) // above floating command bar
         }
         .background(keyboardShortcutsLayer)
         .animation(.easeInOut(duration: 0.2), value: junkErrorMessage)
+        .animation(.easeInOut(duration: 0.2), value: viewModel.lastActionBanner)
+        .animation(.easeInOut(duration: 0.2), value: viewModel.lastMutationBanner)
     }
 
     @MainActor
@@ -142,6 +180,7 @@ struct EmailInboxView: View {
             interpreterModelID: bestModel
         )
         commandBarViewModel?.activeAccountID = account.id
+        commandBarViewModel?.activeAccountDisplayName = account.emailAddress
         commandBarViewModel?.currentFolderName = viewModel.selectedFolder?.displayName ?? viewModel.selectedFilter.rawValue
         commandBarViewModel?.currentFolderCount = viewModel.messages.count
         if let selected = viewModel.selectedMessage {
@@ -184,6 +223,7 @@ struct EmailInboxView: View {
         VStack(spacing: 0) {
             messageListToolbar
             syncErrorBanner
+            listTruncationBanner
             Divider()
             messageListContent
         }
@@ -299,6 +339,26 @@ struct EmailInboxView: View {
             .padding(.horizontal, 12)
             .padding(.vertical, 4)
             .background(.yellow.opacity(0.1))
+        }
+    }
+
+    @ViewBuilder
+    private var listTruncationBanner: some View {
+        if viewModel.inboxListMayHaveMore {
+            HStack(spacing: 10) {
+                Text("Showing the \(viewModel.messages.count) newest matching messages.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Button("Load more") {
+                    viewModel.loadMoreInboxMessages()
+                }
+                .buttonStyle(.borderless)
+                .font(.caption.weight(.semibold))
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 5)
+            .background(.quaternary.opacity(0.35))
         }
     }
 

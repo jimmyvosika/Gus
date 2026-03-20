@@ -51,8 +51,10 @@ final class EmailActionLedger {
         record.skillPatternMatched = skillPatternMatched
         record.llmRawOutput = llmRawOutput
         record.actorType = result.actorType.rawValue
+        record.routeType = result.routeType.rawValue
         record.confidence = result.confidence
         record.validationSummary = result.validationSummary
+        record.sourceTag = result.sourceTag
 
         do {
             try modelContext.save()

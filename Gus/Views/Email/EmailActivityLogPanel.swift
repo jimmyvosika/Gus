@@ -179,26 +179,34 @@ struct EmailActivityLogPanel: View {
 
             // Row 5: Routing + destination
             HStack(spacing: 8) {
-                if !record.routingMethod.isEmpty {
-                    Label(record.routingMethod, systemImage: routingIcon(record.routingMethod))
-                        .font(.system(size: 9))
-                        .foregroundStyle(.blue.opacity(0.8))
-                }
+                let attribution = EmailAttributionMapper.attribution(
+                    actorType: record.actorType,
+                    routeType: record.routeType,
+                    sourceTag: record.sourceTag,
+                    routingMethod: record.routingMethod
+                )
+                ActionAttributionChips(
+                    sourceLabel: attribution.sourceLabel,
+                    sourceIcon: attribution.sourceIcon,
+                    routeLabel: attribution.routeLabel
+                )
                 if let accountID = record.accountID {
-                    Label(String(accountID.uuidString.prefix(6)), systemImage: "person.crop.circle")
+                    Label(String(accountID.uuidString.prefix(6)), systemImage: "at")
                         .font(.system(size: 9))
                         .foregroundStyle(.secondary)
-                }
-                if !record.actorType.isEmpty {
-                    Label(record.actorType, systemImage: "wand.and.stars")
-                        .font(.system(size: 9))
-                        .foregroundStyle(.mint.opacity(0.9))
                 }
                 if !record.destinationFolder.isEmpty {
                     Label(record.destinationFolder, systemImage: "folder")
                         .font(.system(size: 9))
                         .foregroundStyle(.purple.opacity(0.8))
                 }
+            }
+
+            if !record.sourceTag.isEmpty {
+                Text("Source tag: \(record.sourceTag)")
+                    .font(.system(size: 9))
+                    .foregroundStyle(.tertiary)
+                    .lineLimit(1)
             }
 
             // Row 6: Error detail
@@ -241,13 +249,6 @@ struct EmailActivityLogPanel: View {
             .background(color.opacity(0.12), in: Capsule())
     }
 
-    private func routingIcon(_ method: String) -> String {
-        if method.contains("skill") { return "bolt.fill" }
-        if method.contains("llm") { return "brain" }
-        if method.contains("auto") { return "gearshape" }
-        return "questionmark.circle"
-    }
-
     // MARK: - Copy
 
     private func copyAllToClipboard() {
@@ -258,5 +259,25 @@ struct EmailActivityLogPanel: View {
 
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(full, forType: .string)
+    }
+}
+
+struct ActionAttributionChips: View {
+    let sourceLabel: String
+    let sourceIcon: String
+    let routeLabel: String
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Label(sourceLabel, systemImage: sourceIcon)
+                .font(.system(size: 9))
+                .foregroundStyle(.mint.opacity(0.95))
+            Text(routeLabel)
+                .font(.system(size: 9))
+                .foregroundStyle(.blue.opacity(0.9))
+                .padding(.horizontal, 6)
+                .padding(.vertical, 1)
+                .background(.blue.opacity(0.1), in: Capsule())
+        }
     }
 }

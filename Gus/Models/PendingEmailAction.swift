@@ -29,3 +29,37 @@ enum PendingActionType: String, Codable, Sendable {
     case archive
     case move
 }
+
+extension PendingEmailAction {
+    /// Convert to pipeline mutation request for replay through shared execution path.
+    func toMutationRequest() -> EmailMutationRequest? {
+        let action: EmailMutationRequest.Action
+        switch self.action {
+        case .markRead:
+            action = .markRead(true)
+        case .markUnread:
+            action = .markRead(false)
+        case .star:
+            action = .setFlag(true)
+        case .unstar:
+            action = .setFlag(false)
+        case .delete:
+            action = .delete
+        case .archive:
+            action = .archive
+        case .move:
+            guard let folderID = parameters["destinationFolderID"] else { return nil }
+            action = .move(.folderID(folderID))
+        }
+        return EmailMutationRequest(
+            accountID: accountID,
+            providerMessageIDs: [providerMessageID],
+            action: action,
+            initiator: .automationEngine,
+            routeType: .rule,
+            sourceTag: "pending_action_replay_\(self.action.rawValue)",
+            automationRunID: nil,
+            automationStepID: nil
+        )
+    }
+}

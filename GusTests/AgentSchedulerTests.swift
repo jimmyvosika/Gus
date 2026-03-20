@@ -741,7 +741,7 @@ final class AgentSchedulerTests: XCTestCase {
         }
         wait(for: [expectation], timeout: 1.0)
 
-        XCTAssertNotNil(scheduler.lastScheduleError, "Error should be set when pmset fails")
+        XCTAssertNotNil(scheduler.lastScheduleError, "Error should be set when wake scheduling fails")
     }
 }
 
@@ -755,7 +755,7 @@ final class MockPowerExecutor: PowerCommandExecutor, @unchecked Sendable {
     func scheduleWake(at date: Date) async -> Result<Void, Error> {
         scheduledDates.append(date)
         if shouldFail {
-            return .failure(PowerSchedulerError.pmsetFailed("mock failure"))
+            return .failure(PowerSchedulerError.scheduleFailed("mock failure"))
         }
         return .success(())
     }
@@ -763,7 +763,7 @@ final class MockPowerExecutor: PowerCommandExecutor, @unchecked Sendable {
     func cancelScheduledWake(at date: Date) async -> Result<Void, Error> {
         cancelCount += 1
         if shouldFail {
-            return .failure(PowerSchedulerError.pmsetFailed("mock failure"))
+            return .failure(PowerSchedulerError.scheduleFailed("mock failure"))
         }
         return .success(())
     }

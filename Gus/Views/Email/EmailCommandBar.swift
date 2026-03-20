@@ -112,13 +112,18 @@ struct EmailCommandBar: View {
 
                 VStack(alignment: .leading, spacing: 6) {
                     HStack(spacing: 6) {
-                        Text(viewModel.lastRouteType.rawValue.capitalized)
-                            .font(.system(size: 10, weight: .semibold))
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(.blue.opacity(0.12), in: Capsule())
-                            .foregroundStyle(.blue)
-                        Text("Confidence \(Int(viewModel.lastConfidence * 100))%")
+                        ActionAttributionChips(
+                            sourceLabel: viewModel.lastRouteType == .manual ? "User" : "AI",
+                            sourceIcon: viewModel.lastRouteType == .manual ? "person.fill" : "sparkles",
+                            routeLabel: viewModel.lastRouteType.rawValue.capitalized
+                        )
+                        Text("\(viewModel.confidenceBandLabel) confidence (\(Int(viewModel.lastConfidence * 100))%)")
+                            .font(.system(size: 10))
+                            .foregroundStyle(.secondary)
+                    }
+
+                    if !viewModel.activeAccountDisplayName.isEmpty {
+                        Label(viewModel.activeAccountDisplayName, systemImage: "at")
                             .font(.system(size: 10))
                             .foregroundStyle(.secondary)
                     }
@@ -138,10 +143,55 @@ struct EmailCommandBar: View {
 
                     // Confirm mode: show action breakdown + confirm button
                     if viewModel.confirmBeforeActing && resp.followUpQuestion == nil {
+                        let affectedIDs = EmailCommandBarViewModel.affectedIDs(for: resp.intents)
+                        let previewLines = EmailCommandBarViewModel.previewLines(for: resp.intents)
+                        let affectedItems = viewModel.visibleEmails.filter { affectedIDs.contains($0.id) }
+                        VStack(alignment: .leading, spacing: 6) {
+                            if !previewLines.isEmpty {
+                                Text("Planned actions")
+                                    .font(.system(size: 11, weight: .semibold))
+                                ForEach(Array(previewLines.enumerated()), id: \.offset) { _, line in
+                                    Label(line.text, systemImage: line.isDestructive ? "exclamationmark.triangle.fill" : "checkmark.circle")
+                                        .font(.system(size: 11))
+                                        .foregroundStyle(line.isDestructive ? Color.orange : .secondary)
+                                }
+                            }
+                            if !affectedItems.isEmpty {
+                                Text("Affected messages")
+                                    .font(.system(size: 11, weight: .semibold))
+                                    .padding(.top, 2)
+                                ForEach(affectedItems.prefix(5), id: \.id) { item in
+                                    Text("• \(item.sender): \(item.subject)")
+                                        .font(.system(size: 10.5))
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(1)
+                                }
+                                if affectedItems.count > 5 {
+                                    Text("+\(affectedItems.count - 5) more")
+                                        .font(.system(size: 10))
+                                        .foregroundStyle(.tertiary)
+                                }
+                            }
+                            if previewLines.contains(where: \.isDestructive) {
+                                Text("This includes destructive actions and may not be reversible.")
+                                    .font(.system(size: 10.5))
+                                    .foregroundStyle(.orange)
+                            }
+                        }
+                        .padding(8)
+                        .background(.quaternary.opacity(0.35))
+                        .clipShape(RoundedRectangle(cornerRadius: 8))
+
                         HStack(spacing: 8) {
                             Button("Do it") { viewModel.confirmAndExecute() }
                                 .buttonStyle(.borderedProminent)
                                 .controlSize(.small)
+                            Button("Adjust") {
+                                viewModel.inputText = "Adjust: \(resp.summary)"
+                                viewModel.response = nil
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
                             Button("Cancel") { viewModel.response = nil }
                                 .buttonStyle(.bordered)
                                 .controlSize(.small)

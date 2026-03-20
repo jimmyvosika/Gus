@@ -46,6 +46,14 @@ final class AutomationApprovalQueueViewModel {
         executor.stepsForRun(run.id)
     }
 
+    func accountLabel(for accountID: UUID) -> String {
+        let descriptor = FetchDescriptor<EmailAccount>(predicate: #Predicate { $0.id == accountID })
+        if let account = try? modelContext.fetch(descriptor).first {
+            return account.emailAddress
+        }
+        return "Account \(String(accountID.uuidString.prefix(6)))"
+    }
+
     func approve(_ run: AutomationRun) async {
         guard !isProcessing else { return }
         isProcessing = true

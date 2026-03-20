@@ -38,6 +38,30 @@ struct SenderGroup: Identifiable {
 final class EmailInboxViewModel {
     private let modelContext: ModelContext
     let syncService: EmailSyncService
+    nonisolated private var _mutationPipeline: EmailMutationPipeline?
+    @MainActor private var mutationPipeline: EmailMutationPipeline {
+        if let pipeline = _mutationPipeline { return pipeline }
+        let pipeline = EmailMutationPipeline(
+            modelContext: modelContext,
+            folderService: syncService.folderService
+        ) { [weak self, weak syncService] accountID in
+            guard let self, let syncService else { return nil }
+            let descriptor = FetchDescriptor<EmailAccount>(predicate: #Predicate { $0.id == accountID })
+            guard let account = try? self.modelContext.fetch(descriptor).first,
+                  let token = account.accessTokenData.flatMap({ String(data: $0, encoding: .utf8) }) else {
+                return nil
+            }
+            return EmailMutationProviderContext(
+                provider: syncService.providerFor(account),
+                accessToken: token,
+                failureFallback: { pending in
+                    syncService.queueAction(pending)
+                }
+            )
+        }
+        _mutationPipeline = pipeline
+        return pipeline
+    }
 
     var selectedAccountID: UUID?
     var selectedFilter: EmailInboxFilter = .all
@@ -45,6 +69,19 @@ final class EmailInboxViewModel {
     var searchQuery: String = ""
     var selectedMessageIDs: Set<UUID> = []
     var messages: [EmailMessage] = []
+
+    /// Caps how many rows we load from SwiftData for the list (large-mailbox performance). Use `loadMoreInboxMessages()` to raise it.
+    var inboxListFetchLimit: Int = 2000
+    /// True when the last refresh hit the fetch cap (more matching rows may exist locally).
+    private(set) var inboxListMayHaveMore: Bool = false
+
+    /// Shown when a pipeline mutation fails after optimistic UI (read/star/archive/delete/move).
+    var lastMutationBanner: String?
+    /// Shown for successful/transparent action updates (user, automation, AI).
+    var lastActionBanner: String?
+    private var mutationBannerClearTask: Task<Void, Never>?
+    private var actionBannerClearTask: Task<Void, Never>?
+    private var lastAutomationFeedbackKey: String?
 
     var unreadCount: Int {
         messages.filter { !$0.isRead }.count
@@ -62,6 +99,108 @@ final class EmailInboxViewModel {
         self.syncService = syncService
     }
 
+    func loadMoreInboxMessages() {
+        inboxListFetchLimit += 2000
+        refresh()
+    }
+
+    @MainActor
+    private func scheduleMutationBannerClear() {
+        mutationBannerClearTask?.cancel()
+        mutationBannerClearTask = Task { @MainActor in
+            try? await Task.sleep(for: .seconds(6))
+            lastMutationBanner = nil
+        }
+    }
+
+    @MainActor
+    private func scheduleActionBannerClear() {
+        actionBannerClearTask?.cancel()
+        actionBannerClearTask = Task { @MainActor in
+            try? await Task.sleep(for: .seconds(5))
+            lastActionBanner = nil
+        }
+    }
+
+    @MainActor
+    private func presentMutationFailure(_ outcome: EmailMutationOutcome) {
+        guard !outcome.succeeded else { return }
+        if !outcome.errorDetail.isEmpty {
+            lastMutationBanner = outcome.errorDetail
+        } else if !outcome.validationSummary.isEmpty {
+            lastMutationBanner = outcome.validationSummary
+        } else {
+            lastMutationBanner = "That action couldn't be completed. Try syncing, then try again."
+        }
+        scheduleMutationBannerClear()
+    }
+
+    @MainActor
+    private func presentActionFeedback(_ message: String) {
+        guard !message.isEmpty else { return }
+        lastActionBanner = message
+        scheduleActionBannerClear()
+    }
+
+    private func accountLabel(_ accountID: UUID) -> String {
+        let descriptor = FetchDescriptor<EmailAccount>(predicate: #Predicate { $0.id == accountID })
+        if let account = try? modelContext.fetch(descriptor).first {
+            return account.emailAddress
+        }
+        return String(accountID.uuidString.prefix(6))
+    }
+
+    @MainActor
+    func refreshAutomationFeedbackIfNeeded() {
+        var descriptor = FetchDescriptor<AutomationRun>(sortBy: [SortDescriptor(\.updatedAt, order: .reverse)])
+        descriptor.fetchLimit = 15
+        let runs = (try? modelContext.fetch(descriptor)) ?? []
+        guard let latest = runs.first(where: { run in
+            if let selectedAccountID, run.accountID != selectedAccountID { return false }
+            return run.status == .completed || run.status == .failed || run.status == .rolledBack || run.status == .rejected
+        }) else { return }
+
+        let key = "\(latest.id.uuidString)-\(latest.status.rawValue)-\(latest.updatedAt.timeIntervalSince1970)"
+        guard key != lastAutomationFeedbackKey else { return }
+        lastAutomationFeedbackKey = key
+
+        let source = "Automation"
+        let account = accountLabel(latest.accountID)
+        switch latest.status {
+        case .completed:
+            presentActionFeedback("\(source): \(latest.ruleName.isEmpty ? "Run completed" : latest.ruleName) on \(account).")
+        case .rolledBack:
+            presentActionFeedback("\(source): rollback completed on \(account).")
+        case .failed:
+            presentActionFeedback("\(source): run failed on \(account).")
+        case .rejected:
+            presentActionFeedback("\(source): run rejected on \(account).")
+        default:
+            break
+        }
+    }
+
+    /// Applies DB cap, optional in-memory search filter, and optional post-search trim. Updates `inboxListMayHaveMore`.
+    private func finalizeMessageList(_ rows: [EmailMessage], hitDatabaseCap: Bool) -> [EmailMessage] {
+        var results = rows
+        if !searchQuery.isEmpty {
+            let query = searchQuery.lowercased()
+            results = results.filter {
+                $0.subject.lowercased().contains(query) ||
+                $0.fromAddress.lowercased().contains(query) ||
+                $0.fromName.lowercased().contains(query) ||
+                $0.snippet.lowercased().contains(query)
+            }
+        }
+        var mayHaveMore = hitDatabaseCap
+        if results.count > inboxListFetchLimit {
+            results = Array(results.prefix(inboxListFetchLimit))
+            mayHaveMore = true
+        }
+        inboxListMayHaveMore = mayHaveMore
+        return results
+    }
+
     func refresh() {
         // Folder-based selection takes priority over GUS filter
         if let folder = selectedFolder {
@@ -72,21 +211,15 @@ final class EmailInboxViewModel {
             } else {
                 predicate = #Predicate { $0.serverFolderID == folderID }
             }
-            let descriptor = FetchDescriptor<EmailMessage>(
+            var descriptor = FetchDescriptor<EmailMessage>(
                 predicate: predicate,
                 sortBy: [SortDescriptor(\.receivedAt, order: .reverse)]
             )
+            descriptor.fetchLimit = inboxListFetchLimit + 1
             var results = (try? modelContext.fetch(descriptor)) ?? []
-            if !searchQuery.isEmpty {
-                let query = searchQuery.lowercased()
-                results = results.filter {
-                    $0.subject.lowercased().contains(query) ||
-                    $0.fromAddress.lowercased().contains(query) ||
-                    $0.fromName.lowercased().contains(query) ||
-                    $0.snippet.lowercased().contains(query)
-                }
-            }
-            messages = results
+            let hitCap = results.count > inboxListFetchLimit
+            if hitCap { results.removeLast() }
+            messages = finalizeMessageList(results, hitDatabaseCap: hitCap)
             return
         }
 
@@ -101,7 +234,7 @@ final class EmailInboxViewModel {
             }
         case .inbox:
             if selectedAccountID == nil {
-                messages = fetchUnifiedInboxMessages(searchQuery: searchQuery)
+                messages = fetchUnifiedInboxMessages()
                 return
             }
             if let folderID = inboxFolderID(accountID: selectedAccountID) {
@@ -162,26 +295,18 @@ final class EmailInboxViewModel {
             }
         }
 
-        let descriptor = FetchDescriptor<EmailMessage>(
+        var descriptor = FetchDescriptor<EmailMessage>(
             predicate: predicate,
             sortBy: [SortDescriptor(\.receivedAt, order: .reverse)]
         )
+        descriptor.fetchLimit = inboxListFetchLimit + 1
         var results = (try? modelContext.fetch(descriptor)) ?? []
-
-        if !searchQuery.isEmpty {
-            let query = searchQuery.lowercased()
-            results = results.filter {
-                $0.subject.lowercased().contains(query) ||
-                $0.fromAddress.lowercased().contains(query) ||
-                $0.fromName.lowercased().contains(query) ||
-                $0.snippet.lowercased().contains(query)
-            }
-        }
-
-        messages = results
+        let hitCap = results.count > inboxListFetchLimit
+        if hitCap { results.removeLast() }
+        messages = finalizeMessageList(results, hitDatabaseCap: hitCap)
     }
 
-    private func fetchUnifiedInboxMessages(searchQuery: String) -> [EmailMessage] {
+    private func fetchUnifiedInboxMessages() -> [EmailMessage] {
         let inboxDescriptor = FetchDescriptor<EmailFolder>(
             predicate: #Predicate { $0.wellKnownName == "inbox" }
         )
@@ -189,11 +314,14 @@ final class EmailInboxViewModel {
         let inboxIDsByAccount = Dictionary(grouping: folders, by: \.accountID)
             .compactMapValues { $0.first?.folderID }
 
-        let messagesDescriptor = FetchDescriptor<EmailMessage>(
+        var messagesDescriptor = FetchDescriptor<EmailMessage>(
             predicate: #Predicate { !$0.isArchived },
             sortBy: [SortDescriptor(\.receivedAt, order: .reverse)]
         )
+        messagesDescriptor.fetchLimit = inboxListFetchLimit + 1
         var results = (try? modelContext.fetch(messagesDescriptor)) ?? []
+        let hitCap = results.count > inboxListFetchLimit
+        if hitCap { results.removeLast() }
 
         results = results.filter { message in
             if let inboxFolderID = inboxIDsByAccount[message.accountID] {
@@ -202,23 +330,14 @@ final class EmailInboxViewModel {
             return message.gusCategoryRaw == "inbox"
         }
 
-        if !searchQuery.isEmpty {
-            let query = searchQuery.lowercased()
-            results = results.filter {
-                $0.subject.lowercased().contains(query) ||
-                $0.fromAddress.lowercased().contains(query) ||
-                $0.fromName.lowercased().contains(query) ||
-                $0.snippet.lowercased().contains(query)
-            }
-        }
-
-        return results.sorted {
+        let sorted = results.sorted {
             if $0.receivedAt == $1.receivedAt {
                 return "\($0.accountID.uuidString)-\($0.providerMessageID)" >
                 "\($1.accountID.uuidString)-\($1.providerMessageID)"
             }
             return $0.receivedAt > $1.receivedAt
         }
+        return finalizeMessageList(sorted, hitDatabaseCap: hitCap)
     }
 
     var selectedMessage: EmailMessage? {
@@ -234,47 +353,141 @@ final class EmailInboxViewModel {
 
     @MainActor
     func markAsRead(_ message: EmailMessage) {
+        let prior = message.isRead
         message.isRead = true
         try? modelContext.save()
-        let svc = syncService
-        Task { await svc.pushMarkRead(message: message, isRead: true) }
+        Task { @MainActor in
+            let outcome = await mutationPipeline.execute(
+                EmailMutationRequest(
+                    accountID: message.accountID,
+                    providerMessageIDs: [message.providerMessageID],
+                    action: .markRead(true),
+                    initiator: .ui,
+                    routeType: .manual,
+                    sourceTag: "inbox_mark_read",
+                    automationRunID: nil,
+                    automationStepID: nil
+                )
+            )
+            if !outcome.succeeded {
+                message.isRead = prior
+                try? modelContext.save()
+                presentMutationFailure(outcome)
+            } else {
+                presentActionFeedback("User action: marked as read on \(accountLabel(message.accountID)).")
+            }
+        }
     }
 
     @MainActor
     func toggleStar(_ message: EmailMessage) {
+        let prior = message.isStarred
         message.isStarred.toggle()
         try? modelContext.save()
         let flagged = message.isStarred
-        let svc = syncService
-        Task { await svc.pushSetFlag(message: message, flagged: flagged) }
+        Task { @MainActor in
+            let outcome = await mutationPipeline.execute(
+                EmailMutationRequest(
+                    accountID: message.accountID,
+                    providerMessageIDs: [message.providerMessageID],
+                    action: .setFlag(flagged),
+                    initiator: .ui,
+                    routeType: .manual,
+                    sourceTag: "inbox_set_flag",
+                    automationRunID: nil,
+                    automationStepID: nil
+                )
+            )
+            if !outcome.succeeded {
+                message.isStarred = prior
+                try? modelContext.save()
+                presentMutationFailure(outcome)
+            } else {
+                presentActionFeedback("User action: \(flagged ? "starred" : "unstarred") on \(accountLabel(message.accountID)).")
+            }
+        }
     }
 
     @MainActor
     func archive(_ message: EmailMessage) {
+        let priorArchived = message.isArchived
         message.isArchived = true
         selectedMessageIDs.remove(message.id)
         try? modelContext.save()
-        let svc = syncService
-        Task { await svc.pushArchive(message: message) }
+        Task { @MainActor in
+            let outcome = await mutationPipeline.execute(
+                EmailMutationRequest(
+                    accountID: message.accountID,
+                    providerMessageIDs: [message.providerMessageID],
+                    action: .archive,
+                    initiator: .ui,
+                    routeType: .manual,
+                    sourceTag: "inbox_archive",
+                    automationRunID: nil,
+                    automationStepID: nil
+                )
+            )
+            if !outcome.succeeded {
+                message.isArchived = priorArchived
+                try? modelContext.save()
+                presentMutationFailure(outcome)
+            } else {
+                presentActionFeedback("User action: archived via pipeline on \(accountLabel(message.accountID)).")
+            }
+            refresh()
+        }
         refresh()
     }
 
     @MainActor
     func delete(_ message: EmailMessage) {
-        let svc = syncService
-        Task { await svc.pushDelete(message: message) }
-        modelContext.delete(message)
-        selectedMessageIDs.remove(message.id)
-        try? modelContext.save()
-        refresh()
+        Task { @MainActor in
+            let outcome = await mutationPipeline.execute(
+                EmailMutationRequest(
+                    accountID: message.accountID,
+                    providerMessageIDs: [message.providerMessageID],
+                    action: .delete,
+                    initiator: .ui,
+                    routeType: .manual,
+                    sourceTag: "inbox_delete",
+                    automationRunID: nil,
+                    automationStepID: nil
+                )
+            )
+            if outcome.succeeded {
+                modelContext.delete(message)
+                selectedMessageIDs.remove(message.id)
+                try? modelContext.save()
+                presentActionFeedback("User action: deleted via pipeline on \(accountLabel(message.accountID)).")
+            } else {
+                presentMutationFailure(outcome)
+            }
+            refresh()
+        }
     }
 
     @MainActor
     func moveToFolder(_ message: EmailMessage, folder: EmailFolder) {
-        let destID = folder.folderID
-        let svc = syncService
-        Task { await svc.pushMove(message: message, destinationFolderID: destID) }
-        refresh()
+        Task { @MainActor in
+            let outcome = await mutationPipeline.execute(
+                EmailMutationRequest(
+                    accountID: message.accountID,
+                    providerMessageIDs: [message.providerMessageID],
+                    action: .move(.folderID(folder.folderID)),
+                    initiator: .ui,
+                    routeType: .manual,
+                    sourceTag: "inbox_move",
+                    automationRunID: nil,
+                    automationStepID: nil
+                )
+            )
+            if !outcome.succeeded {
+                presentMutationFailure(outcome)
+            } else {
+                presentActionFeedback("User action: moved to \(folder.displayName) on \(accountLabel(message.accountID)).")
+            }
+            refresh()
+        }
     }
 
     @MainActor

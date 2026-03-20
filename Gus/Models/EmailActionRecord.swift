@@ -29,8 +29,10 @@ final class EmailActionRecord {
     var skillPatternMatched: String = "" // the regex/pattern that matched (if skill router)
     var llmRawOutput: String = ""       // raw LLM JSON output (if LLM path)
     var actorType: String = ""          // user, aiSkill, aiModel, automationEngine
+    var routeType: String = ""          // skill, model, rule, manual
     var confidence: Double = 0.0
     var validationSummary: String = ""
+    var sourceTag: String = ""
 
     // Destination — where did the email end up
     var destinationFolder: String = ""

@@ -1,0 +1,231 @@
+import Foundation
+import OSLog
+
+/// Centralized model selection for the cognitive layer.
+/// Reuses existing ModelRouter and FallbackChainExecutor where practical.
+/// Email-focused for v1.
+@MainActor
+final class ModelOrchestrator: @unchecked Sendable {
+    private let ollamaService: OllamaService
+    private let modelRouter: ModelRouter?
+    private let fallbackExecutor: FallbackChainExecutor?
+    private let logger = Logger(subsystem: "com.gus", category: "ModelOrchestrator")
+    
+    struct ModelSelection: Sendable {
+        let provider: String
+        let model: String
+        let apiKey: String
+        let alternatives: [String]
+        let reasoning: String
+        let estimatedCostCents: Double
+    }
+    
+    init(
+        ollamaService: OllamaService,
+        modelRouter: ModelRouter? = nil,
+        fallbackExecutor: FallbackChainExecutor? = nil
+    ) {
+        self.ollamaService = ollamaService
+        self.modelRouter = modelRouter
+        self.fallbackExecutor = fallbackExecutor
+    }
+    
+    /// Select the best model for an email command interpretation task.
+    /// Returns the selected model and alternatives considered.
+    func selectModelForEmailCommand(
+        preferredModelID: String? = nil,
+        forceLocal: Bool = false
+    ) async -> ModelSelection {
+        // Default: prefer local Ollama for email commands (fast, free, private)
+        if let preferred = preferredModelID, ollamaService.isRunning {
+            let installed = ollamaService.installedModels
+            if installed.contains(where: { $0.name.hasPrefix(preferred) }) {
+                let alternatives = installed.map { "ollama:\($0.name)" }
+                return ModelSelection(
+                    provider: "ollama",
+                    model: preferred,
+                    apiKey: "",
+                    alternatives: alternatives,
+                    reasoning: "Using preferred local model: \(preferred)",
+                    estimatedCostCents: 0
+                )
+            }
+        }
+        
+        // If we have ModelRouter, use it for smarter selection
+        if let router = modelRouter {
+            let models = await router.availableModels()
+            guard !models.isEmpty else {
+                // Fallback to Ollama if available
+                if ollamaService.isRunning, let first = ollamaService.installedModels.first {
+                    return ModelSelection(
+                        provider: "ollama",
+                        model: first.name,
+                        apiKey: "",
+                        alternatives: [],
+                        reasoning: "No models available via router, using first Ollama model",
+                        estimatedCostCents: 0
+                    )
+                }
+                return ModelSelection(
+                    provider: "none",
+                    model: "",
+                    apiKey: "",
+                    alternatives: [],
+                    reasoning: "No models available",
+                    estimatedCostCents: 0
+                )
+            }
+            
+            // Prefer local for email commands unless forceCloud
+            let localModels = models.filter { 
+                $0.tier == .local
+            }
+            if forceLocal || !localModels.isEmpty {
+                if let bestLocal = localModels.max(by: { $0.capabilityScore < $1.capabilityScore }) {
+                    let alternatives = models.map { "\($0.provider.rawValue):\($0.model)" }
+                    return ModelSelection(
+                        provider: bestLocal.provider.rawValue,
+                        model: bestLocal.model,
+                        apiKey: bestLocal.apiKey,
+                        alternatives: alternatives,
+                        reasoning: "Selected local model for cost efficiency: \(bestLocal.provider.rawValue):\(bestLocal.model) (score: \(String(format: "%.2f", bestLocal.capabilityScore)))",
+                        estimatedCostCents: 0
+                    )
+                }
+            }
+            
+            // Fallback to best available
+            if let best = models.first {
+                let alternatives = models.map { "\($0.provider.rawValue):\($0.model)" }
+                let cost = estimateCost(provider: best.provider, model: best.model)
+                return ModelSelection(
+                    provider: best.provider.rawValue,
+                    model: best.model,
+                    apiKey: best.apiKey,
+                    alternatives: alternatives,
+                    reasoning: "Selected best available model: \(best.provider.rawValue):\(best.model) (score: \(String(format: "%.2f", best.capabilityScore)))",
+                    estimatedCostCents: cost
+                )
+            }
+        }
+        
+        // Simple fallback: use first available Ollama model
+        if ollamaService.isRunning, let first = ollamaService.installedModels.first {
+            return ModelSelection(
+                provider: "ollama",
+                model: first.name,
+                apiKey: "",
+                alternatives: ["ollama:\(first.name)"],
+                reasoning: "Using first available Ollama model",
+                estimatedCostCents: 0
+            )
+        }
+        
+        return ModelSelection(
+            provider: "none",
+            model: "",
+            apiKey: "",
+            alternatives: [],
+            reasoning: "No models available",
+            estimatedCostCents: 0
+        )
+    }
+    
+    /// Execute a prompt with automatic fallback.
+    /// Returns the result and a DecisionRecord-compatible summary of the execution path.
+    func executeWithFallback(
+        prompt: String,
+        systemPrompt: String,
+        preferredProvider: String? = nil,
+        preferredModel: String? = nil,
+        label: String = "email_command"
+    ) async throws -> (output: String, record: DecisionRecord) {
+        guard let executor = fallbackExecutor else {
+            // Fallback: direct Ollama call
+            guard ollamaService.isRunning, let model = ollamaService.installedModels.first else {
+                throw ModelOrchestratorError.noModelsAvailable
+            }
+            let result = try await ollamaService.generate(
+                model: model.name,
+                prompt: prompt,
+                system: systemPrompt,
+                temperature: 0.0,
+                maxTokens: 512
+            )
+            return (
+                output: result.response,
+                record: DecisionRecord(
+                    initiator: "email_command",
+                    sourceCommand: prompt,
+                    chosenProvider: "ollama",
+                    chosenModel: model.name,
+                    alternativesConsidered: [],
+                    selectionReasoning: "Direct Ollama fallback (no executor available)",
+                    confidence: 0.7,
+                    reasoningSummary: "Executed via direct Ollama call",
+                    fallbackUsed: false,
+                    safetyOutcome: .bypassed,
+                    executionOutcome: .succeeded,
+                    estimatedCostCents: 0
+                )
+            )
+        }
+        
+        // Use FallbackChainExecutor
+        let provider: LLMProvider? = preferredProvider.flatMap { LLMProvider(rawValue: $0) }
+        let result = try await executor.execute(
+            prompt: "\(systemPrompt)\n\n\(prompt)",
+            stepType: .simple,
+            preferred: provider.map { (provider: $0, model: preferredModel ?? $0.defaultModel, apiKey: "") },
+            label: label,
+            localOnly: false
+        )
+        
+        let fallbackPath = result.didRetry ? [result.provider.rawValue] : []
+        return (
+            output: result.output,
+            record: DecisionRecord(
+                initiator: "email_command",
+                sourceCommand: prompt,
+                chosenProvider: result.provider.rawValue,
+                chosenModel: result.model,
+                alternativesConsidered: [],
+                selectionReasoning: "Selected via FallbackChainExecutor",
+                confidence: result.qualityGrade == .pass ? 0.8 : 0.6,
+                reasoningSummary: "Executed with quality grade: \(result.qualityGrade.rawValue)",
+                fallbackUsed: !fallbackPath.isEmpty,
+                fallbackPath: fallbackPath.isEmpty ? nil : fallbackPath,
+                retryCount: result.attemptCount - 1,
+                safetyOutcome: .bypassed,
+                executionOutcome: result.qualityGrade == .pass ? .succeeded : .partial,
+                estimatedCostCents: estimateCost(provider: result.provider, model: result.model, tokens: result.usage.totalTokens),
+                actualTokensUsed: result.usage.totalTokens
+            )
+        )
+    }
+    
+    private func estimateCost(provider: LLMProvider, model: String = "", tokens: Int = 1000) -> Double {
+        // Rough cost estimation (cents)
+        switch provider {
+        case .ollama, .bitnet:
+            return 0
+        case .gemini:
+            return Double(tokens) * 0.00001  // ~$0.01 per 1M tokens
+        case .openai, .grok:
+            return Double(tokens) * 0.0001   // ~$0.10 per 1M tokens
+        case .claude:
+            return Double(tokens) * 0.00015  // ~$0.15 per 1M tokens
+        }
+    }
+    
+    enum ModelOrchestratorError: LocalizedError {
+        case noModelsAvailable
+        
+        var errorDescription: String? {
+            switch self {
+            case .noModelsAvailable: "No LLM models available"
+            }
+        }
+    }
+}

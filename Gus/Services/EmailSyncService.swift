@@ -50,6 +50,31 @@ final class EmailSyncService: @unchecked Sendable {
         return svc
     }
 
+    nonisolated(unsafe) private var _mutationPipeline: EmailMutationPipeline?
+    @MainActor private var mutationPipeline: EmailMutationPipeline {
+        if let pipeline = _mutationPipeline { return pipeline }
+        let pipeline = EmailMutationPipeline(
+            modelContext: modelContext,
+            folderService: folderService
+        ) { [weak self] accountID in
+            guard let self else { return nil }
+            let descriptor = FetchDescriptor<EmailAccount>(predicate: #Predicate { $0.id == accountID })
+            guard let account = try? self.modelContext.fetch(descriptor).first,
+                  let token = self.accessToken(for: account) else {
+                return nil
+            }
+            return EmailMutationProviderContext(
+                provider: self.providerFor(account),
+                accessToken: token,
+                failureFallback: { [weak self] action in
+                    self?.queueAction(action)
+                }
+            )
+        }
+        _mutationPipeline = pipeline
+        return pipeline
+    }
+
     /// Queue of failed server actions awaiting retry
     private var pendingActions: [PendingEmailAction] = []
     /// Provider message IDs of messages GUS just moved — suppress @removed events for these
@@ -443,40 +468,26 @@ final class EmailSyncService: @unchecked Sendable {
                 remaining.append(action)
                 continue
             }
-            do {
-                try await executePendingAction(action, provider: provider, accessToken: accessToken)
-            } catch {
+            guard let request = action.toMutationRequest() else {
+                logger.warning("Skipping pending action \(action.action.rawValue) — invalid conversion")
+                remaining.append(action)
+                continue
+            }
+            let outcome = await mutationPipeline.execute(request)
+            if !outcome.succeeded {
                 action.retryCount += 1
                 if action.retryCount < 5 {
                     remaining.append(action)
+                    logger.debug("Pending action \(action.action.rawValue) failed, will retry (attempt \(action.retryCount)): \(outcome.errorDetail)")
                 } else {
-                    logger.warning("Dropping pending action \(action.action.rawValue) for \(action.providerMessageID) after 5 retries")
+                    logger.warning("Dropping pending action \(action.action.rawValue) for \(action.providerMessageID) after 5 retries. Last error: \(outcome.errorDetail)")
                 }
+            } else {
+                logger.debug("Replayed pending action \(action.action.rawValue) for \(action.providerMessageID) successfully")
             }
         }
         pendingActions = remaining
         savePendingActions()
-    }
-
-    private func executePendingAction(_ action: PendingEmailAction, provider: any EmailProviderProtocol, accessToken: String) async throws {
-        switch action.action {
-        case .markRead:
-            try await provider.markRead(accessToken: accessToken, messageID: action.providerMessageID, isRead: true)
-        case .markUnread:
-            try await provider.markRead(accessToken: accessToken, messageID: action.providerMessageID, isRead: false)
-        case .star:
-            try await provider.setFlag(accessToken: accessToken, messageID: action.providerMessageID, flagged: true)
-        case .unstar:
-            try await provider.setFlag(accessToken: accessToken, messageID: action.providerMessageID, flagged: false)
-        case .delete:
-            try await provider.delete(accessToken: accessToken, messageID: action.providerMessageID)
-        case .archive:
-            try await provider.archive(accessToken: accessToken, messageID: action.providerMessageID)
-        case .move:
-            if let folderID = action.parameters["destinationFolderID"] {
-                let _ = try await provider.moveMessage(accessToken: accessToken, messageID: action.providerMessageID, destinationFolderID: folderID)
-            }
-        }
     }
 
     // MARK: - Delta Sync
@@ -628,18 +639,22 @@ final class EmailSyncService: @unchecked Sendable {
                                 } else if let targetFolderID = folderSvc.gusFolderID(accountID: accountID, category: category) {
                                     // autoAct or fullyAutonomous — user has confirmed this pattern, OK to move
                                     let oldID = msg.providerMessageID
-                                    do {
-                                        let newID = try await provider.moveMessage(
-                                            accessToken: accessToken,
-                                            messageID: oldID,
-                                            destinationFolderID: targetFolderID
+                                    let outcome = await mutationPipeline.execute(
+                                        EmailMutationRequest(
+                                            accountID: accountID,
+                                            providerMessageIDs: [oldID],
+                                            action: .move(.folderID(targetFolderID)),
+                                            initiator: .automationEngine,
+                                            routeType: .rule,
+                                            sourceTag: "delta_sync_auto_move_\(category.rawValue)_\(tier == .autoAct ? "autoact" : "autonomous")",
+                                            automationRunID: nil,
+                                            automationStepID: nil
                                         )
+                                    )
+                                    if outcome.succeeded {
                                         pendingMoveIDs.insert(oldID)
                                         pendingMoveIDAge[oldID] = 0
-                                        if newID != oldID {
-                                            msg.providerMessageID = newID
-                                        }
-                                        msg.serverFolderID = targetFolderID
+                                        // Pipeline updates msg.serverFolderID and providerMessageID if changed
                                         if tier == .autoAct {
                                             let entry = AutoActDigestEntry(
                                                 accountID: accountID,
@@ -656,8 +671,8 @@ final class EmailSyncService: @unchecked Sendable {
                                         } else {
                                             logger.debug("Fully autonomous: moved \(dto.fromAddress) to \(category.label)")
                                         }
-                                    } catch {
-                                        logger.warning("Auto-move failed for \(oldID): \(error.localizedDescription)")
+                                    } else {
+                                        logger.warning("Auto-move failed for \(oldID): \(outcome.errorDetail)")
 
                                         // Self-healing: recreate missing GUS folders and retry once
                                         await folderSvc.ensureGusFoldersExist(
@@ -666,21 +681,24 @@ final class EmailSyncService: @unchecked Sendable {
                                             provider: provider
                                         )
                                         if let newFolderID = folderSvc.gusFolderID(accountID: accountID, category: category) {
-                                            do {
-                                                let newID = try await provider.moveMessage(
-                                                    accessToken: accessToken,
-                                                    messageID: oldID,
-                                                    destinationFolderID: newFolderID
+                                            let retryOutcome = await mutationPipeline.execute(
+                                                EmailMutationRequest(
+                                                    accountID: accountID,
+                                                    providerMessageIDs: [oldID],
+                                                    action: .move(.folderID(newFolderID)),
+                                                    initiator: .automationEngine,
+                                                    routeType: .rule,
+                                                    sourceTag: "delta_sync_auto_move_retry_\(category.rawValue)",
+                                                    automationRunID: nil,
+                                                    automationStepID: nil
                                                 )
+                                            )
+                                            if retryOutcome.succeeded {
                                                 pendingMoveIDs.insert(oldID)
                                                 pendingMoveIDAge[oldID] = 0
-                                                if newID != oldID {
-                                                    msg.providerMessageID = newID
-                                                }
-                                                msg.serverFolderID = newFolderID
                                                 logger.info("Self-healed: auto-moved \(oldID) after folder recreation")
-                                            } catch {
-                                                // Final fallback: queue for later retry
+                                            } else {
+                                                // Final fallback: queue for later retry (pipeline's failureFallback also queues, but explicit here for clarity)
                                                 queueAction(PendingEmailAction(
                                                     providerMessageID: oldID,
                                                     accountID: accountID,
@@ -751,99 +769,91 @@ final class EmailSyncService: @unchecked Sendable {
     /// Push a read/unread state change to the server. Falls back to pending queue on failure.
     @MainActor
     func pushMarkRead(message: EmailMessage, isRead: Bool) async {
-        guard let account = accountFor(message),
-              let token = accessToken(for: account) else { return }
-        let provider = providerFor(account)
-        guard provider.supportsMarkRead else { return }
-        do {
-            try await provider.markRead(accessToken: token, messageID: message.providerMessageID, isRead: isRead)
-        } catch {
-            queueAction(PendingEmailAction(
-                providerMessageID: message.providerMessageID,
+        _ = await mutationPipeline.execute(
+            EmailMutationRequest(
                 accountID: message.accountID,
-                action: isRead ? .markRead : .markUnread
-            ))
-        }
+                providerMessageIDs: [message.providerMessageID],
+                action: .markRead(isRead),
+                initiator: .ui,
+                routeType: .manual,
+                sourceTag: "sync_push_mark_read",
+                automationRunID: nil,
+                automationStepID: nil
+            )
+        )
     }
 
     /// Push a star/unstar change to the server.
     @MainActor
     func pushSetFlag(message: EmailMessage, flagged: Bool) async {
-        guard let account = accountFor(message),
-              let token = accessToken(for: account) else { return }
-        let provider = providerFor(account)
-        guard provider.supportsFlagging else { return }
-        do {
-            try await provider.setFlag(accessToken: token, messageID: message.providerMessageID, flagged: flagged)
-        } catch {
-            queueAction(PendingEmailAction(
-                providerMessageID: message.providerMessageID,
+        _ = await mutationPipeline.execute(
+            EmailMutationRequest(
                 accountID: message.accountID,
-                action: flagged ? .star : .unstar
-            ))
-        }
+                providerMessageIDs: [message.providerMessageID],
+                action: .setFlag(flagged),
+                initiator: .ui,
+                routeType: .manual,
+                sourceTag: "sync_push_set_flag",
+                automationRunID: nil,
+                automationStepID: nil
+            )
+        )
     }
 
     /// Delete a message on the server (move to Deleted Items).
     @MainActor
     func pushDelete(message: EmailMessage) async {
-        guard let account = accountFor(message),
-              let token = accessToken(for: account) else { return }
-        let provider = providerFor(account)
-        do {
-            try await provider.delete(accessToken: token, messageID: message.providerMessageID)
-        } catch {
-            queueAction(PendingEmailAction(
-                providerMessageID: message.providerMessageID,
+        _ = await mutationPipeline.execute(
+            EmailMutationRequest(
                 accountID: message.accountID,
-                action: .delete
-            ))
-        }
+                providerMessageIDs: [message.providerMessageID],
+                action: .delete,
+                initiator: .ui,
+                routeType: .manual,
+                sourceTag: "sync_push_delete",
+                automationRunID: nil,
+                automationStepID: nil
+            )
+        )
     }
 
     /// Archive a message on the server (move to Archive folder).
     @MainActor
     func pushArchive(message: EmailMessage) async {
-        guard let account = accountFor(message),
-              let token = accessToken(for: account) else { return }
-        let provider = providerFor(account)
-        do {
-            try await provider.archive(accessToken: token, messageID: message.providerMessageID)
-        } catch {
-            queueAction(PendingEmailAction(
-                providerMessageID: message.providerMessageID,
+        _ = await mutationPipeline.execute(
+            EmailMutationRequest(
                 accountID: message.accountID,
-                action: .archive
-            ))
-        }
+                providerMessageIDs: [message.providerMessageID],
+                action: .archive,
+                initiator: .ui,
+                routeType: .manual,
+                sourceTag: "sync_push_archive",
+                automationRunID: nil,
+                automationStepID: nil
+            )
+        )
     }
 
     /// Move a message to a specific folder on the server.
     @MainActor
     func pushMove(message: EmailMessage, destinationFolderID: String) async {
-        guard let account = accountFor(message),
-              let token = accessToken(for: account) else { return }
-        let provider = providerFor(account)
-        guard provider.supportsFolderMove else { return }
         let oldID = message.providerMessageID
-        do {
-            let newID = try await provider.moveMessage(accessToken: token, messageID: oldID, destinationFolderID: destinationFolderID)
-            // Track old ID so delta sync doesn't treat the @removed event as a deletion
+        let outcome = await mutationPipeline.execute(
+            EmailMutationRequest(
+                accountID: message.accountID,
+                providerMessageIDs: [oldID],
+                action: .move(.folderID(destinationFolderID)),
+                initiator: .ui,
+                routeType: .manual,
+                sourceTag: "sync_push_move",
+                automationRunID: nil,
+                automationStepID: nil
+            )
+        )
+        if outcome.succeeded {
             pendingMoveIDs.insert(oldID)
             pendingMoveIDAge[oldID] = 0
-            // Update message with new ID if it changed
-            if newID != oldID {
-                message.providerMessageID = newID
-            }
-            message.serverFolderID = destinationFolderID
             try? modelContext.save()
-        } catch {
-            queueAction(PendingEmailAction(
-                providerMessageID: oldID,
-                accountID: message.accountID,
-                action: .move,
-                parameters: ["destinationFolderID": destinationFolderID]
-            ))
         }
     }
 
@@ -920,16 +930,25 @@ final class EmailSyncService: @unchecked Sendable {
             aiConfidence: phishConfidence
         )
 
-        // Permanent delete
-        guard let account = accountFor(message),
-              let token = accessToken(for: account) else { return }
-        let provider = providerFor(account)
-        do {
-            try await provider.permanentDelete(accessToken: token, messageID: message.providerMessageID)
+        // Permanent delete via pipeline
+        let outcome = await mutationPipeline.execute(
+            EmailMutationRequest(
+                accountID: message.accountID,
+                providerMessageIDs: [message.providerMessageID],
+                action: .permanentDelete,
+                initiator: .ui,
+                routeType: .manual,
+                sourceTag: "confirm_phishing_permanent_delete",
+                automationRunID: nil,
+                automationStepID: nil
+            )
+        )
+        if outcome.succeeded {
             modelContext.delete(message)
             try? modelContext.save()
-        } catch {
-            logger.warning("Failed to permanently delete phishing message: \(error.localizedDescription)")
+        } else {
+            logger.warning("Failed to permanently delete phishing message: \(outcome.errorDetail)")
+            // Fallback to regular delete (pipeline's failureFallback also queues, but explicit here)
             await pushDelete(message: message)
         }
     }
@@ -1026,16 +1045,25 @@ final class EmailSyncService: @unchecked Sendable {
         }
         try? modelContext.save()
 
-        // Permanent delete the current message
-        guard let account = accountFor(message),
-              let token = accessToken(for: account) else { return }
-        let provider = providerFor(account)
-        do {
-            try await provider.permanentDelete(accessToken: token, messageID: message.providerMessageID)
+        // Permanent delete the current message via pipeline
+        let outcome = await mutationPipeline.execute(
+            EmailMutationRequest(
+                accountID: message.accountID,
+                providerMessageIDs: [message.providerMessageID],
+                action: .permanentDelete,
+                initiator: .ui,
+                routeType: .manual,
+                sourceTag: "block_sender_permanent_delete",
+                automationRunID: nil,
+                automationStepID: nil
+            )
+        )
+        if outcome.succeeded {
             modelContext.delete(message)
             try? modelContext.save()
-        } catch {
-            logger.warning("Failed to permanently delete blocked sender message: \(error.localizedDescription)")
+        } else {
+            logger.warning("Failed to permanently delete blocked sender message: \(outcome.errorDetail)")
+            // Fallback to regular delete (pipeline's failureFallback also queues, but explicit here)
             await pushDelete(message: message)
         }
     }

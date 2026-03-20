@@ -305,6 +305,9 @@
 		A1B2C3D4E5F6012345678907 /* AutomationTriggerService.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1B2C3D4E5F6012345678907 /* AutomationTriggerService.swift */; };
 		A1B2C3D4E5F6012345678908 /* AutomationApprovalQueueViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1B2C3D4E5F6012345678908 /* AutomationApprovalQueueViewModel.swift */; };
 		A1B2C3D4E5F6012345678909 /* AutomationApprovalQueueView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1B2C3D4E5F6012345678909 /* AutomationApprovalQueueView.swift */; };
+		A1B2C3D4E5F6012345678910 /* EmailMutationPipeline.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1B2C3D4E5F6012345678910 /* EmailMutationPipeline.swift */; };
+		A1B2C3D4E5F6012345678911 /* EmailMutationValidator.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1B2C3D4E5F6012345678911 /* EmailMutationValidator.swift */; };
+		A1B2C3D4E5F6012345678912 /* EmailMutationPipelineTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1B2C3D4E5F6012345678912 /* EmailMutationPipelineTests.swift */; };
 		AC8E854B10BC58C447D54996 /* ChannelServiceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5FEFF01E10DB5C10E3E90173 /* ChannelServiceTests.swift */; };
 		ACF31C1935D7E209A5441A3F /* PowerScheduler.swift in Sources */ = {isa = PBXBuildFile; fileRef = EBF88FDB05FFE1B7EA390B15 /* PowerScheduler.swift */; };
 		AD7897120836F3AEA14D3EB7 /* EnumsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7FA5680DD0909FBB27085FED /* EnumsTests.swift */; };
@@ -747,6 +750,9 @@
 		B1B2C3D4E5F6012345678907 /* AutomationTriggerService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Automation/AutomationTriggerService.swift"; sourceTree = "<group>"; };
 		B1B2C3D4E5F6012345678908 /* AutomationApprovalQueueViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AutomationApprovalQueueViewModel.swift; sourceTree = "<group>"; };
 		B1B2C3D4E5F6012345678909 /* AutomationApprovalQueueView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AutomationApprovalQueueView.swift; sourceTree = "<group>"; };
+		B1B2C3D4E5F6012345678910 /* EmailMutationPipeline.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Shared/EmailMutationPipeline.swift"; sourceTree = "<group>"; };
+		B1B2C3D4E5F6012345678911 /* EmailMutationValidator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Shared/EmailMutationValidator.swift"; sourceTree = "<group>"; };
+		B1B2C3D4E5F6012345678912 /* EmailMutationPipelineTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EmailMutationPipelineTests.swift; sourceTree = "<group>"; };
 		A0DB82157E62ECBF9879F68F /* TokenBudgetMonitorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TokenBudgetMonitorTests.swift; sourceTree = "<group>"; };
 		A160A7ABFABBF7A1E2CCA8F5 /* ProjectsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProjectsView.swift; sourceTree = "<group>"; };
 		A234A50F88BFB1C189093D31 /* EmailFolderService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EmailFolderService.swift; sourceTree = "<group>"; };
@@ -1070,6 +1076,7 @@
 				75CA1364A29C8061147500CD /* DeltaSyncTests.swift */,
 				AFF2BFB6C9BFDCB400E2ABBA /* DraftAttachmentMetadataTests.swift */,
 				C3496882A6BBC765BC15F28F /* EmailActionExecutorTests.swift */,
+				B1B2C3D4E5F6012345678912 /* EmailMutationPipelineTests.swift */,
 				E3F3F61AE726F4B03F91A949 /* EmailActionLedgerTests.swift */,
 				F2010A29A9A820291DBD6001 /* EmailActionRecordTests.swift */,
 				FCB7AE01FCD5966B9424382D /* EmailAutoRuleTests.swift */,
@@ -1337,6 +1344,8 @@
 				E5A754ECB4B10F9ADA206998 /* ConfirmationPatternService.swift */,
 				A2C5ECD9F9A418E570C4718D /* EmailActionExecutor.swift */,
 				CA704684A4BB1B59839A6D2C /* EmailActionLedger.swift */,
+				B1B2C3D4E5F6012345678910 /* EmailMutationPipeline.swift */,
+				B1B2C3D4E5F6012345678911 /* EmailMutationValidator.swift */,
 				774EA4558C3ECD5F05AEF58F /* EmailAttachmentService.swift */,
 				032BA3AB5E80DE9A7012F168 /* EmailCommandInterpreter.swift */,
 				6A0ED5AD61262A5B0E2E1F8A /* EmailFeatureExtractor.swift */,
@@ -1657,6 +1666,7 @@
 				CC801F1023B14C7065D371D8 /* DeltaSyncTests.swift in Sources */,
 				3584E374880D88BCAD61C51C /* DraftAttachmentMetadataTests.swift in Sources */,
 				65B33AD063A12CAD27B7EF58 /* EmailActionExecutorTests.swift in Sources */,
+				A1B2C3D4E5F6012345678912 /* EmailMutationPipelineTests.swift in Sources */,
 				5E1F75C3ABD64BF0D9100C5C /* EmailActionLedgerTests.swift in Sources */,
 				8A8017062BDF86D205721D79 /* EmailActionRecordTests.swift in Sources */,
 				56925A0B19E9186071E721CE /* EmailAutoRuleTests.swift in Sources */,
@@ -1887,6 +1897,8 @@
 				A1B2C3D4E5F6012345678907 /* AutomationTriggerService.swift in Sources */,
 				A1B2C3D4E5F6012345678908 /* AutomationApprovalQueueViewModel.swift in Sources */,
 				A1B2C3D4E5F6012345678909 /* AutomationApprovalQueueView.swift in Sources */,
+				A1B2C3D4E5F6012345678910 /* EmailMutationPipeline.swift in Sources */,
+				A1B2C3D4E5F6012345678911 /* EmailMutationValidator.swift in Sources */,
 				A1B2C3D4E5F6012345678901 /* AutomationRun.swift in Sources */,
 				A1B2C3D4E5F6012345678902 /* AutomationRunStep.swift in Sources */,
 				A1B2C3D4E5F6012345678903 /* AutomationTriggerReceipt.swift in Sources */,

@@ -140,17 +140,41 @@ final class AutomationExecutor {
 
         for step in approvedSteps {
             do {
-                let validated = try validate(step: step, run: run, syncService: syncService)
+                let action = try parseAction(step: step)
+                let pipeline = makeMutationPipeline(syncService: syncService)
+                let request = EmailMutationRequest(
+                    accountID: step.accountID,
+                    providerMessageIDs: [step.providerMessageID],
+                    action: action,
+                    initiator: .automationEngine,
+                    routeType: .rule,
+                    sourceTag: "automation_executor",
+                    automationRunID: run.id,
+                    automationStepID: step.id
+                )
                 step.status = .executing
                 step.startedAt = Date()
                 step.updatedAt = Date()
+                let outcome = await pipeline.execute(request)
 
-                let trace = try await executeValidatedStep(validated, syncService: syncService)
-                step.status = .completed
-                step.completedAt = Date()
-                step.updatedAt = Date()
-                step.traceSummary = trace
-                appendTrace("Step completed: \(trace)", to: run)
+                if outcome.succeeded {
+                    step.status = .completed
+                    step.completedAt = Date()
+                    step.updatedAt = Date()
+                    step.canUndo = outcome.canRollback
+                    if let rollback = outcome.rollbackPayload.first {
+                        step.previousFolderID = rollback.previousFolderID
+                        if let firstAffected = outcome.affectedMessageIDs.first {
+                            step.providerMessageID = firstAffected
+                        }
+                    }
+                    step.traceSummary = outcome.traceLines.joined(separator: " | ")
+                    appendTrace("Step completed: \(outcome.validationSummary)", to: run)
+                } else {
+                    throw AutomationExecutorError.invalidPayload(
+                        outcome.errorDetail.isEmpty ? outcome.validationSummary : outcome.errorDetail
+                    )
+                }
             } catch {
                 step.status = .failed
                 step.failedAt = Date()
@@ -177,21 +201,38 @@ final class AutomationExecutor {
         guard run.status == .completed else { return }
         let rollbackCandidates = stepsForRun(run.id).reversed().filter { $0.status == .completed && $0.canUndo }
         guard !rollbackCandidates.isEmpty else { return }
+        let pipeline = makeMutationPipeline(syncService: syncService)
 
         for step in rollbackCandidates {
-            do {
-                try await rollback(step: step, syncService: syncService)
+            guard !step.previousFolderID.isEmpty else {
+                continue
+            }
+            let request = EmailMutationRequest(
+                accountID: step.accountID,
+                providerMessageIDs: [step.providerMessageID],
+                action: .move(.folderID(step.previousFolderID)),
+                initiator: .automationEngine,
+                routeType: .rule,
+                sourceTag: "automation_rollback",
+                automationRunID: run.id,
+                automationStepID: step.id
+            )
+            let outcome = await pipeline.execute(request)
+            if outcome.succeeded {
                 step.status = .rolledBack
                 step.rolledBackAt = Date()
                 step.updatedAt = Date()
+                if let firstAffected = outcome.affectedMessageIDs.first {
+                    step.providerMessageID = firstAffected
+                }
                 step.traceSummary = "Rolled back to previous folder."
-            } catch {
-                step.errorDetail = "Rollback failed: \(error.localizedDescription)"
+            } else {
+                step.errorDetail = "Rollback failed: \(outcome.errorDetail)"
                 step.updatedAt = Date()
                 run.status = .failed
                 run.failedAt = Date()
                 run.updatedAt = Date()
-                run.errorDetail = "Rollback failed for step \(step.id.uuidString): \(error.localizedDescription)"
+                run.errorDetail = "Rollback failed for step \(step.id.uuidString): \(outcome.errorDetail)"
                 appendTrace(run.errorDetail, to: run)
                 try? modelContext.save()
                 return
@@ -204,43 +245,7 @@ final class AutomationExecutor {
         try? modelContext.save()
     }
 
-    private struct ValidatedStepContext {
-        let step: AutomationRunStep
-        let message: EmailMessage
-        let account: EmailAccount
-        let action: BulkEmailAction
-    }
-
-    private func validate(step: AutomationRunStep, run: AutomationRun, syncService: EmailSyncService) throws -> ValidatedStepContext {
-        guard step.accountID == run.accountID else {
-            throw AutomationExecutorError.invalidPayload("Step account does not match run account.")
-        }
-        guard !step.providerMessageID.isEmpty else {
-            throw AutomationExecutorError.invalidPayload("Step is missing provider message ID.")
-        }
-        guard let message = fetchMessage(accountID: step.accountID, providerMessageID: step.providerMessageID) else {
-            throw AutomationExecutorError.invalidPayload("Message not found for provider ID \(step.providerMessageID).")
-        }
-        let action = try parseAction(step: step)
-        let accountID = step.accountID
-        let accountDesc = FetchDescriptor<EmailAccount>(predicate: #Predicate { $0.id == accountID })
-        guard let account = try? modelContext.fetch(accountDesc).first else {
-            throw AutomationExecutorError.invalidPayload("Account not found for automation step.")
-        }
-        let provider = syncService.providerFor(account)
-        if case .markRead = action, !provider.supportsMarkRead {
-            throw AutomationExecutorError.unsupportedAction("Provider does not support markRead.")
-        }
-        if case .moveToFolder = action, !provider.supportsFolderMove {
-            throw AutomationExecutorError.unsupportedAction("Provider does not support folder moves.")
-        }
-        if case .permanentDelete = action, !provider.supportsPermanentDelete {
-            throw AutomationExecutorError.unsupportedAction("Provider does not support permanent delete.")
-        }
-        return ValidatedStepContext(step: step, message: message, account: account, action: action)
-    }
-
-    private func parseAction(step: AutomationRunStep) throws -> BulkEmailAction {
+    private func parseAction(step: AutomationRunStep) throws -> EmailMutationRequest.Action {
         switch step.actionType {
         case "archive":
             return .archive
@@ -249,90 +254,15 @@ final class AutomationExecutor {
         case "permanentDelete":
             return .permanentDelete
         case "markRead":
-            return .markRead
+            return .markRead(true)
         case "moveToFolder":
             guard !step.destinationFolder.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
                 throw AutomationExecutorError.invalidPayload("Move action missing destination folder.")
             }
-            return .moveToFolder(name: step.destinationFolder)
+            return .move(.folderName(step.destinationFolder))
         default:
             throw AutomationExecutorError.invalidPayload("Unsupported action type \(step.actionType).")
         }
-    }
-
-    private func executeValidatedStep(_ context: ValidatedStepContext, syncService: EmailSyncService) async throws -> String {
-        guard let token = context.account.accessTokenData.flatMap({ String(data: $0, encoding: .utf8) }) else {
-            throw AutomationExecutorError.invalidPayload("Missing access token for automation execution.")
-        }
-        let provider = syncService.providerFor(context.account)
-
-        switch context.action {
-        case .archive:
-            try await provider.archive(accessToken: token, messageID: context.message.providerMessageID)
-            return "Archived message \(context.message.providerMessageID)"
-        case .delete:
-            try await provider.delete(accessToken: token, messageID: context.message.providerMessageID)
-            return "Deleted message \(context.message.providerMessageID)"
-        case .permanentDelete:
-            try await provider.permanentDelete(accessToken: token, messageID: context.message.providerMessageID)
-            return "Permanently deleted message \(context.message.providerMessageID)"
-        case .markRead:
-            try await provider.markRead(accessToken: token, messageID: context.message.providerMessageID, isRead: true)
-            context.message.isRead = true
-            return "Marked message \(context.message.providerMessageID) as read"
-        case .moveToFolder(let destination):
-            guard let folderService = syncService.folderService,
-                  let destinationFolderID = resolveFolderID(name: destination, accountID: context.account.id, folderService: folderService) else {
-                throw AutomationExecutorError.invalidPayload("Could not resolve destination folder '\(destination)'.")
-            }
-            let oldID = context.message.providerMessageID
-            let newID = try await provider.moveMessage(
-                accessToken: token,
-                messageID: oldID,
-                destinationFolderID: destinationFolderID
-            )
-            context.step.previousFolderID = context.message.serverFolderID
-            context.message.serverFolderID = destinationFolderID
-            if newID != oldID {
-                context.message.providerMessageID = newID
-                context.step.providerMessageID = newID
-            }
-            return "Moved message \(oldID) to \(destination)"
-        }
-    }
-
-    private func rollback(step: AutomationRunStep, syncService: EmailSyncService) async throws {
-        guard !step.previousFolderID.isEmpty else {
-            throw AutomationExecutorError.rollbackUnavailable("Step has no reversible folder context.")
-        }
-        let accountID = step.accountID
-        let accountDesc = FetchDescriptor<EmailAccount>(predicate: #Predicate { $0.id == accountID })
-        guard let account = try? modelContext.fetch(accountDesc).first,
-              let token = account.accessTokenData.flatMap({ String(data: $0, encoding: .utf8) }),
-              let message = fetchMessage(accountID: accountID, providerMessageID: step.providerMessageID) else {
-            throw AutomationExecutorError.rollbackUnavailable("Rollback context is missing account or message state.")
-        }
-        let provider = syncService.providerFor(account)
-        let currentID = message.providerMessageID
-        let newID = try await provider.moveMessage(
-            accessToken: token,
-            messageID: currentID,
-            destinationFolderID: step.previousFolderID
-        )
-        message.serverFolderID = step.previousFolderID
-        if newID != currentID {
-            message.providerMessageID = newID
-            step.providerMessageID = newID
-        }
-    }
-
-    private func fetchMessage(accountID: UUID, providerMessageID: String) -> EmailMessage? {
-        let descriptor = FetchDescriptor<EmailMessage>(
-            predicate: #Predicate {
-                $0.accountID == accountID && $0.providerMessageID == providerMessageID
-            }
-        )
-        return try? modelContext.fetch(descriptor).first
     }
 
     private func runForID(_ runID: UUID) -> AutomationRun? {
@@ -340,18 +270,6 @@ final class AutomationExecutor {
             predicate: #Predicate { $0.id == runID }
         )
         return try? modelContext.fetch(descriptor).first
-    }
-
-    private func resolveFolderID(name: String, accountID: UUID, folderService: EmailFolderService) -> String? {
-        let normalized = name.lowercased()
-        let folders = folderService.foldersForAccount(accountID)
-        if let direct = folders.first(where: { $0.displayName.lowercased() == normalized }) {
-            return direct.folderID
-        }
-        if let byWellKnown = folders.first(where: { !$0.wellKnownName.isEmpty && $0.wellKnownName.lowercased() == normalized }) {
-            return byWellKnown.folderID
-        }
-        return nil
     }
 
     private func appendTrace(_ line: String, to run: AutomationRun) {
@@ -367,6 +285,27 @@ final class AutomationExecutor {
         case .permanentDelete: return "permanentDelete"
         case .markRead: return "markRead"
         case .moveToFolder: return "moveToFolder"
+        }
+    }
+
+    private func makeMutationPipeline(syncService: EmailSyncService) -> EmailMutationPipeline {
+        EmailMutationPipeline(
+            modelContext: modelContext,
+            folderService: syncService.folderService
+        ) { [weak self] accountID in
+            guard let self else { return nil }
+            let descriptor = FetchDescriptor<EmailAccount>(predicate: #Predicate { $0.id == accountID })
+            guard let account = try? self.modelContext.fetch(descriptor).first,
+                  let token = account.accessTokenData.flatMap({ String(data: $0, encoding: .utf8) }) else {
+                return nil
+            }
+            return EmailMutationProviderContext(
+                provider: syncService.providerFor(account),
+                accessToken: token,
+                failureFallback: { [weak syncService] action in
+                    syncService?.queueAction(action)
+                }
+            )
         }
     }
 }

@@ -10,94 +10,31 @@ struct EmailExecutionScope {
     let folderName: String
 }
 
-private final class EmailActionPreflightValidator {
-    private let modelContext: ModelContext
-    private let provider: any EmailProviderProtocol
-    private let executionScope: EmailExecutionScope
-
-    init(modelContext: ModelContext, provider: any EmailProviderProtocol, executionScope: EmailExecutionScope) {
-        self.modelContext = modelContext
-        self.provider = provider
-        self.executionScope = executionScope
-    }
-
-    func validate(intent: EmailCommandIntent) -> (Bool, String, String, Set<UUID>) {
-        switch intent {
-        case .bulkAction(let ids, let action, let exclude):
-            let targetIDs = Set(ids).subtracting(exclude)
-            let accountIDs = accountIDs(forProviderMessageIDs: Array(targetIDs))
-            if !accountIDs.isSubset(of: executionScope.accountIDs) {
-                return (false, "Cross-account action blocked.", "This action targets messages outside the active account scope.", accountIDs)
-            }
-            if case .moveToFolder = action, !provider.supportsFolderMove {
-                return (false, "Move is unsupported by this provider.", "Provider does not support moving messages between folders.", accountIDs)
-            }
-            if case .markRead = action, !provider.supportsMarkRead {
-                return (false, "Mark read is unsupported by this provider.", "Provider does not support read/unread mutation.", accountIDs)
-            }
-            if case .permanentDelete = action, !provider.supportsPermanentDelete {
-                return (false, "Permanent delete is unsupported.", "Provider does not support permanent delete.", accountIDs)
-            }
-            return (true, "", "", accountIDs)
-        case .unsubscribe(let ids):
-            let accountIDs = accountIDs(forProviderMessageIDs: ids)
-            if !accountIDs.isSubset(of: executionScope.accountIDs) {
-                return (false, "Cross-account unsubscribe blocked.", "Unsubscribe targets emails from a different account scope.", accountIDs)
-            }
-            return (true, "", "", accountIDs)
-        default:
-            return (true, "", "", executionScope.accountIDs)
-        }
-    }
-
-    private func accountIDs(forProviderMessageIDs ids: [String]) -> Set<UUID> {
-        guard !ids.isEmpty else { return [] }
-        let all = (try? modelContext.fetch(FetchDescriptor<EmailMessage>())) ?? []
-        return Set(all.filter { ids.contains($0.providerMessageID) }.map(\.accountID))
-    }
-}
-
+@MainActor
 final class EmailActionExecutor: @unchecked Sendable {
     private let modelContext: ModelContext
-    private let provider: any EmailProviderProtocol
-    private let accessToken: String
     private let accountID: UUID
-    private let folderService: EmailFolderService?
-    private let executionScope: EmailExecutionScope?
+    private let mutationPipeline: EmailMutationPipeline
     private let logger = Logger(subsystem: "com.gus", category: "EmailActionExecutor")
 
     init(modelContext: ModelContext, provider: any EmailProviderProtocol, accessToken: String, accountID: UUID, folderService: EmailFolderService?, executionScope: EmailExecutionScope? = nil) {
         self.modelContext = modelContext
-        self.provider = provider
-        self.accessToken = accessToken
         self.accountID = accountID
-        self.folderService = folderService
-        self.executionScope = executionScope
+        _ = executionScope
+        self.mutationPipeline = EmailMutationPipeline(
+            modelContext: modelContext,
+            folderService: folderService
+        ) { resolvedAccountID in
+            guard resolvedAccountID == accountID else { return nil }
+            return EmailMutationProviderContext(
+                provider: provider,
+                accessToken: accessToken,
+                failureFallback: nil
+            )
+        }
     }
 
     func execute(_ intent: EmailCommandIntent, folderContext: String) async -> EmailActionResult {
-        if let executionScope {
-            let validator = EmailActionPreflightValidator(modelContext: modelContext, provider: provider, executionScope: executionScope)
-            let preflight = validator.validate(intent: intent)
-            if !preflight.0 {
-                var blocked = EmailActionResult(
-                    actionType: "preflightBlocked",
-                    affectedEmailIDs: [],
-                    originalFolderID: "",
-                    summary: preflight.1.isEmpty ? "Action blocked by safety checks." : preflight.1,
-                    canUndo: false,
-                    ruleID: nil,
-                    taskID: nil,
-                    succeeded: false,
-                    errorDetail: preflight.2.isEmpty ? "Preflight failed." : preflight.2
-                )
-                blocked.accountID = preflight.3.first ?? accountID
-                blocked.actorType = .user
-                blocked.routeType = .manual
-                blocked.validationSummary = preflight.1.isEmpty ? "Preflight blocked" : preflight.1
-                return blocked
-            }
-        }
         switch intent {
         case .bulkAction(let emailIDs, let action, let excludeIDs):
             return await executeBulkAction(emailIDs: emailIDs, action: action, excludeIDs: excludeIDs)
@@ -154,7 +91,7 @@ final class EmailActionExecutor: @unchecked Sendable {
     private func executeBulkAction(emailIDs: [String], action: BulkEmailAction, excludeIDs: [String]) async -> EmailActionResult {
         let targets = emailIDs.filter { !excludeIDs.contains($0) }
         let emails = lookupEmails(targets)
-        if !targets.isEmpty, emails.isEmpty {
+        if targets.isEmpty {
             return EmailActionResult(
                 actionType: "invalidScope",
                 affectedEmailIDs: [],
@@ -167,123 +104,67 @@ final class EmailActionExecutor: @unchecked Sendable {
                 errorDetail: "No target emails matched active account scope."
             )
         }
-        let actionType: String
-        let canUndo: Bool
-        var originalFolderID: String = ""
-        var destinationFolder: String = ""
-        var errorDetail: String = ""
-        var succeeded = true
+        let actionType: String = {
+            switch action {
+            case .moveToFolder: return "bulkMove"
+            case .delete: return "delete"
+            case .permanentDelete: return "permanentDelete"
+            case .archive: return "archive"
+            case .markRead: return "markRead"
+            }
+        }()
+        let destinationLabel: String = {
+            switch action {
+            case .moveToFolder(let name): return name
+            case .delete: return "Deleted Items"
+            case .archive: return "Archive"
+            case .permanentDelete: return "[permanently deleted]"
+            case .markRead: return ""
+            }
+        }()
+        let mutationAction: EmailMutationRequest.Action = {
+            switch action {
+            case .moveToFolder(let name): return .move(.folderName(name))
+            case .delete: return .delete
+            case .permanentDelete: return .permanentDelete
+            case .archive: return .archive
+            case .markRead: return .markRead(true)
+            }
+        }()
+        let outcome = await mutationPipeline.execute(
+            EmailMutationRequest(
+                accountID: accountID,
+                providerMessageIDs: targets,
+                action: mutationAction,
+                initiator: .aiModel,
+                routeType: .model,
+                sourceTag: "email_command_executor",
+                automationRunID: nil,
+                automationStepID: nil
+            )
+        )
 
-        switch action {
-        case .moveToFolder(let name):
-            guard provider.supportsFolderMove else {
-                return EmailActionResult(
-                    actionType: "bulkMove",
-                    affectedEmailIDs: [],
-                    originalFolderID: "",
-                    summary: "Moving emails is not supported for this provider yet.",
-                    canUndo: false,
-                    ruleID: nil,
-                    taskID: nil,
-                    succeeded: false,
-                    errorDetail: "Provider does not support folder move actions."
-                )
+        let summary: String = {
+            if outcome.succeeded {
+                return "\(actionType.capitalized) \(outcome.affectedMessageIDs.count) email(s)"
             }
-            actionType = "bulkMove"
-            canUndo = true
-            destinationFolder = name
-            if let firstMsg = emails.first {
-                originalFolderID = firstMsg.serverFolderID
-            }
-            guard let folderID = resolveFolderID(name: name) else {
-                logger.warning("Executor: could not resolve folder '\(name)'")
-                var result = EmailActionResult(actionType: actionType, affectedEmailIDs: [], originalFolderID: "", summary: "Unknown folder: \(name)", canUndo: false, ruleID: nil, taskID: nil, succeeded: false, errorDetail: "Could not resolve folder '\(name)'")
-                return enrich(result, emails: emails, destination: name)
-            }
-            for id in targets {
-                do {
-                    try await provider.moveMessage(accessToken: accessToken, messageID: id, destinationFolderID: folderID)
-                } catch {
-                    errorDetail += "Move \(id) failed: \(error.localizedDescription); "
-                    succeeded = false
-                }
-            }
-        case .delete:
-            actionType = "delete"
-            canUndo = true
-            destinationFolder = "Deleted Items"
-            for id in targets {
-                do {
-                    try await provider.delete(accessToken: accessToken, messageID: id)
-                } catch {
-                    errorDetail += "Delete \(id) failed: \(error.localizedDescription); "
-                    succeeded = false
-                }
-            }
-        case .permanentDelete:
-            guard provider.supportsPermanentDelete else {
-                return EmailActionResult(
-                    actionType: "permanentDelete",
-                    affectedEmailIDs: [],
-                    originalFolderID: "",
-                    summary: "Permanent delete is not supported for this provider.",
-                    canUndo: false,
-                    ruleID: nil,
-                    taskID: nil,
-                    succeeded: false,
-                    errorDetail: "Provider does not support permanent delete."
-                )
-            }
-            actionType = "permanentDelete"
-            canUndo = false
-            destinationFolder = "[permanently deleted]"
-            for id in targets {
-                do {
-                    try await provider.permanentDelete(accessToken: accessToken, messageID: id)
-                } catch {
-                    errorDetail += "PermanentDelete \(id) failed: \(error.localizedDescription); "
-                    succeeded = false
-                }
-            }
-        case .archive:
-            actionType = "archive"
-            canUndo = true
-            destinationFolder = "Archive"
-            if let firstMsg = emails.first {
-                originalFolderID = firstMsg.serverFolderID
-            }
-            for id in targets {
-                do {
-                    try await provider.archive(accessToken: accessToken, messageID: id)
-                } catch {
-                    errorDetail += "Archive \(id) failed: \(error.localizedDescription); "
-                    succeeded = false
-                }
-            }
-        case .markRead:
-            guard provider.supportsMarkRead else {
-                return EmailActionResult(
-                    actionType: "markRead",
-                    affectedEmailIDs: [],
-                    originalFolderID: "",
-                    summary: "Mark as read is not supported for this provider.",
-                    canUndo: false,
-                    ruleID: nil,
-                    taskID: nil,
-                    succeeded: false,
-                    errorDetail: "Provider does not support mark read."
-                )
-            }
-            actionType = "markRead"
-            canUndo = false
-            for id in targets {
-                try? await provider.markRead(accessToken: accessToken, messageID: id, isRead: true)
-            }
-        }
-
-        let summary = "\(actionType.capitalized) \(targets.count) email(s)"
-        var result = EmailActionResult(actionType: actionType, affectedEmailIDs: targets, originalFolderID: originalFolderID, summary: summary, canUndo: canUndo, ruleID: nil, taskID: nil, succeeded: succeeded, errorDetail: errorDetail)
-        return enrich(result, emails: emails, destination: destinationFolder)
+            return outcome.validationSummary
+        }()
+        let originalFolderID = emails.first?.serverFolderID ?? ""
+        var result = EmailActionResult(
+            actionType: actionType,
+            affectedEmailIDs: outcome.affectedMessageIDs,
+            originalFolderID: originalFolderID,
+            summary: summary,
+            canUndo: outcome.canRollback,
+            ruleID: nil,
+            taskID: nil,
+            succeeded: outcome.succeeded,
+            errorDetail: outcome.errorDetail
+        )
+        result.validationSummary = outcome.validationSummary
+        result.sourceTag = "email_command_executor"
+        return enrich(result, emails: emails, destination: outcome.destinationLabel.isEmpty ? destinationLabel : outcome.destinationLabel)
     }
 
     // MARK: - Unsubscribe
@@ -305,7 +186,7 @@ final class EmailActionExecutor: @unchecked Sendable {
             }
         }
         let summary = "Unsubscribed from \(processed.count) sender(s). \(details.joined(separator: "; "))"
-        var result = EmailActionResult(actionType: "unsubscribe", affectedEmailIDs: processed, originalFolderID: "", summary: summary, canUndo: false, ruleID: nil, taskID: nil)
+        let result = EmailActionResult(actionType: "unsubscribe", affectedEmailIDs: processed, originalFolderID: "", summary: summary, canUndo: false, ruleID: nil, taskID: nil)
         return enrich(result, emails: emails)
     }
 
@@ -390,7 +271,7 @@ final class EmailActionExecutor: @unchecked Sendable {
         task.statusRaw = "open"
         modelContext.insert(task)
         try? modelContext.save()
-        var result = EmailActionResult(actionType: "createTask", affectedEmailIDs: [emailID], originalFolderID: "", summary: "Task created: \(suggestedTitle)", canUndo: true, ruleID: nil, taskID: task.id)
+        let result = EmailActionResult(actionType: "createTask", affectedEmailIDs: [emailID], originalFolderID: "", summary: "Task created: \(suggestedTitle)", canUndo: true, ruleID: nil, taskID: task.id)
         return enrich(result, emails: lookupEmails([emailID]))
     }
 
@@ -411,50 +292,11 @@ final class EmailActionExecutor: @unchecked Sendable {
             }
             modelContext.insert(rule)
             try? modelContext.save()
-            var result = EmailActionResult(actionType: "keepEmail", affectedEmailIDs: [emailID], originalFolderID: "", summary: "Keep rule set for \(message.fromName)", canUndo: true, ruleID: rule.id, taskID: nil)
+            let result = EmailActionResult(actionType: "keepEmail", affectedEmailIDs: [emailID], originalFolderID: "", summary: "Keep rule set for \(message.fromName)", canUndo: true, ruleID: rule.id, taskID: nil)
             return enrich(result, emails: emails)
         }
         return EmailActionResult(actionType: "keepEmail", affectedEmailIDs: [], originalFolderID: "", summary: "Email not found", canUndo: false, ruleID: nil, taskID: nil, succeeded: false, errorDetail: "Email not found in local database")
     }
 
     // MARK: - Helpers
-
-    /// Well-known folder aliases: the skill router and LLM may use different names
-    /// than what Exchange reports as the displayName.
-    private static let folderAliases: [String: [String]] = [
-        "junk email":    ["junkemail", "junk", "junk mail", "spam"],
-        "deleted items": ["deleteditems", "deleted", "trash", "bin"],
-        "sent items":    ["sentitems", "sent", "sent mail"],
-        "drafts":        ["draft"],
-        "inbox":         [],
-        "archive":       [],
-    ]
-
-    private func resolveFolderID(name: String) -> String? {
-        guard let service = folderService else { return nil }
-        let folders = service.foldersForAccount(accountID)
-        let lower = name.lowercased()
-
-        // Direct match first
-        if let folder = folders.first(where: { $0.displayName.lowercased() == lower }) {
-            return folder.folderID
-        }
-
-        // Try well-known aliases
-        for (canonical, aliases) in Self.folderAliases {
-            if lower == canonical || aliases.contains(lower) {
-                if let folder = folders.first(where: { $0.displayName.lowercased() == canonical }) {
-                    return folder.folderID
-                }
-            }
-        }
-
-        // Try wellKnownName (Exchange provides this for some folders)
-        if let folder = folders.first(where: { !$0.wellKnownName.isEmpty && $0.wellKnownName.lowercased() == lower }) {
-            return folder.folderID
-        }
-
-        logger.warning("Executor: no folder found for '\(name)'. Available: \(folders.map(\.displayName).joined(separator: ", "))")
-        return nil
-    }
 }
