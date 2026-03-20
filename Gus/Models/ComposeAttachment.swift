@@ -4,7 +4,7 @@ import Foundation
 /// A file attached to an outgoing email (compose, reply, forward).
 /// Stores a fileURL pointing to a staged file on disk — NOT an in-memory Data blob.
 /// Files are staged to ~/.gus/compose-staging/{composeSessionID}/{filename}.
-struct ComposeAttachment: Identifiable, Sendable {
+struct ComposeAttachment: Identifiable, Sendable, Equatable {
     let id: UUID
     let filename: String
     let contentType: String

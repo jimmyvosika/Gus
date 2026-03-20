@@ -1,5 +1,6 @@
 import SwiftUI
 import SwiftData
+import UniformTypeIdentifiers
 
 struct EmailComposeView: View {
     let modelContext: ModelContext
@@ -14,10 +15,36 @@ struct EmailComposeView: View {
     @State private var bccField: String = ""
     @State private var subject: String = ""
     @State private var bodyText: String = ""
+    @State private var bodyAttributedText = NSAttributedString()
     @State private var showCC: Bool = false
     @State private var isSending: Bool = false
     @State private var errorMessage: String?
     @State private var suggestions: [EmailSuggestionService.ReplySuggestion] = []
+    @State private var composeAttachments: [ComposeAttachment] = []
+    @State private var composeSessionID = UUID()
+    @State private var sizeWarning: String?
+
+    private let stagingService = ComposeStagingService()
+
+    /// Size limit in bytes per provider.
+    private var attachmentSizeLimit: Int {
+        guard let accountID = selectedAccountID,
+              let account = accounts.first(where: { $0.id == accountID }) else {
+            return 18 * 1024 * 1024 // default to Gmail limit
+        }
+        switch account.provider {
+        case .outlook: return 150 * 1024 * 1024
+        case .gmail:   return 18 * 1024 * 1024
+        }
+    }
+
+    private var totalAttachmentSize: Int {
+        composeAttachments.reduce(0) { $0 + $1.fileSize }
+    }
+
+    private var isSizeLimitExceeded: Bool {
+        totalAttachmentSize > attachmentSizeLimit
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -26,8 +53,11 @@ struct EmailComposeView: View {
                 Text(replyToMessage != nil ? "Reply" : "New Email")
                     .font(.headline)
                 Spacer()
-                Button("Cancel") { onDismiss() }
-                    .keyboardShortcut(.cancelAction)
+                Button("Cancel") {
+                    stagingService.cleanup(sessionID: composeSessionID)
+                    onDismiss()
+                }
+                .keyboardShortcut(.cancelAction)
             }
             .padding()
 
@@ -60,6 +90,26 @@ struct EmailComposeView: View {
                     .textFieldStyle(.plain)
             }
             .padding(.horizontal)
+            .onDrop(of: [.fileURL], isTargeted: nil) { providers in
+                handleHeaderDrop(providers)
+            }
+
+            Divider()
+
+            // Attachment bar (always visible — contains the Attach button)
+            ComposeAttachmentBar(
+                attachments: $composeAttachments,
+                onAttachFile: openFilePicker
+            )
+
+            // Size warning
+            if let warning = sizeWarning {
+                Text(warning)
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+                    .padding(.horizontal)
+                    .padding(.vertical, 2)
+            }
 
             Divider()
 
@@ -70,6 +120,7 @@ struct EmailComposeView: View {
                         ForEach(suggestions, id: \.label) { suggestion in
                             Button {
                                 bodyText = suggestion.body
+                                bodyAttributedText = NSAttributedString(string: suggestion.body)
                             } label: {
                                 Text(suggestion.label)
                                     .font(.caption)
@@ -87,10 +138,11 @@ struct EmailComposeView: View {
             }
 
             // Body editor
-            TextEditor(text: $bodyText)
-                .font(.body)
-                .padding(8)
-                .frame(minHeight: 200)
+            ComposeBodyEditor(
+                attributedText: $bodyAttributedText,
+                onNonImageDrop: handleNonImageDrop
+            )
+            .frame(minHeight: 200)
 
             if let error = errorMessage {
                 Text(error)
@@ -114,11 +166,11 @@ struct EmailComposeView: View {
                     }
                 }
                 .keyboardShortcut(.return, modifiers: .command)
-                .disabled(isSending || toField.isEmpty || selectedAccountID == nil)
+                .disabled(isSending || toField.isEmpty || selectedAccountID == nil || isSizeLimitExceeded)
             }
             .padding()
         }
-        .frame(width: 550, height: 500)
+        .frame(width: 550, height: 560)
         .onAppear {
             selectedAccountID = accounts.first?.id
             if let reply = replyToMessage {
@@ -126,7 +178,93 @@ struct EmailComposeView: View {
                 subject = reply.subject.hasPrefix("Re:") ? reply.subject : "Re: \(reply.subject)"
             }
         }
+        .onChange(of: composeAttachments) {
+            updateSizeWarning()
+        }
+        .onChange(of: selectedAccountID) {
+            updateSizeWarning()
+        }
     }
+
+    // MARK: - Size Validation
+
+    private func updateSizeWarning() {
+        if isSizeLimitExceeded {
+            let limitMB = attachmentSizeLimit / (1024 * 1024)
+            let totalMB = String(format: "%.1f", Double(totalAttachmentSize) / (1024 * 1024))
+            sizeWarning = "Attachments (\(totalMB) MB) exceed the \(limitMB) MB limit"
+        } else {
+            sizeWarning = nil
+        }
+    }
+
+    // MARK: - File Picker
+
+    private func openFilePicker() {
+        let panel = NSOpenPanel()
+        panel.allowsMultipleSelection = true
+        panel.canChooseDirectories = false
+        panel.canChooseFiles = true
+
+        guard panel.runModal() == .OK else { return }
+
+        for url in panel.urls {
+            stageAndAddAttachment(url: url)
+        }
+    }
+
+    // MARK: - Drop Handlers
+
+    private func handleNonImageDrop(_ urls: [URL]) {
+        for url in urls {
+            stageAndAddAttachment(url: url)
+        }
+    }
+
+    private func handleHeaderDrop(_ providers: [NSItemProvider]) -> Bool {
+        var handled = false
+        for provider in providers {
+            if provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
+                handled = true
+                provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier) { item, _ in
+                    guard let data = item as? Data,
+                          let url = URL(dataRepresentation: data, relativeTo: nil) else { return }
+                    Task { @MainActor in
+                        stageAndAddAttachment(url: url)
+                    }
+                }
+            }
+        }
+        return handled
+    }
+
+    // MARK: - Staging
+
+    private func stageAndAddAttachment(url: URL) {
+        let filename = url.lastPathComponent
+        do {
+            let stagedURL = try stagingService.stageFile(
+                sourceURL: url,
+                filename: filename,
+                sessionID: composeSessionID
+            )
+            let fileSize = (try? FileManager.default.attributesOfItem(atPath: stagedURL.path)[.size] as? Int) ?? 0
+            let contentType = UTType(filenameExtension: url.pathExtension)?.preferredMIMEType ?? "application/octet-stream"
+            let attachment = ComposeAttachment(
+                id: UUID(),
+                filename: filename,
+                contentType: contentType,
+                fileURL: stagedURL,
+                fileSize: fileSize,
+                isForwarded: false
+            )
+            composeAttachments.append(attachment)
+        } catch {
+            errorMessage = "Failed to attach \(filename): \(error.localizedDescription)"
+        }
+    }
+
+    // MARK: - Send
 
     private func sendEmail() {
         guard let accountID = selectedAccountID,
@@ -136,14 +274,23 @@ struct EmailComposeView: View {
         let ccAddresses = ccField.components(separatedBy: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
         let bccAddresses = bccField.components(separatedBy: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
 
-        let data = EmailComposeData(
+        // Extract body + inline images from the rich text editor
+        let extraction = ComposeBodyExtractor.extract(
+            from: bodyAttributedText,
+            sessionID: composeSessionID,
+            stagingService: stagingService
+        )
+
+        var data = EmailComposeData(
             toAddresses: toAddresses,
             ccAddresses: ccAddresses,
             bccAddresses: bccAddresses,
             subject: subject,
-            bodyText: bodyText,
-            bodyHTML: ""
+            bodyText: extraction.bodyText,
+            bodyHTML: extraction.bodyHTML
         )
+        data.attachments = composeAttachments
+        data.inlineImages = extraction.inlineImages
 
         isSending = true
         Task {
@@ -153,6 +300,7 @@ struct EmailComposeView: View {
                 } else {
                     try await composeService.send(account: account, data: data)
                 }
+                stagingService.cleanup(sessionID: composeSessionID)
                 await MainActor.run { onDismiss() }
             } catch {
                 await MainActor.run {
