@@ -1013,10 +1013,10 @@ final class CognitiveLayerTests: XCTestCase {
             context: cognitiveCtx,
             stepNumber: 1,
             stepTitle: "Write code",
+            firstCallRuntimePath: .smartFallbackChain,
             stepType: .code,
             stepComplexity: .medium,
-            personalityID: nil,
-            firstCallRuntimePath: .smartFallbackChain
+            personalityID: nil
         )
         
         // DecisionRecord should capture step-aware routing reasoning
@@ -1069,10 +1069,10 @@ final class CognitiveLayerTests: XCTestCase {
             context: cognitiveCtx,
             stepNumber: 1,
             stepTitle: "Step",
+            firstCallRuntimePath: .smartFallbackChain,
             stepType: nil,
             stepComplexity: nil,
-            personalityID: nil,
-            firstCallRuntimePath: .smartFallbackChain
+            personalityID: nil
         )
         
         // Should still work, using simple routing

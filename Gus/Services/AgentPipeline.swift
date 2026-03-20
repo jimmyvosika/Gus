@@ -2796,14 +2796,8 @@ final class AgentPipeline: @unchecked Sendable {
             }
         }()
         
-        // Get personality ID if available
-        let personalityID: String? = {
-            let tid = taskID
-            let taskDescriptor = FetchDescriptor<ProjectTask>(predicate: #Predicate { $0.id == tid })
-            guard let task = try? modelContext.fetch(taskDescriptor).first,
-                  let personality = task.personality else { return nil }
-            return personality.id
-        }()
+        // Get personality ID if available (from activePersonality, not task)
+        let personalityID: String? = activePersonality?.id
         
         let (output, record) = await cognitiveEngine.processTaskPipelineStepExecution(
             prompt: prompt,
