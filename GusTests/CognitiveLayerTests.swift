@@ -1268,4 +1268,191 @@ final class CognitiveLayerTests: XCTestCase {
         // At least verify the hash is different
         XCTAssertNotEqual(hash1, hash3, "Different versions should produce different hashes")
     }
+    
+    // MARK: - Quality Trace Tests (Phase D, Slice 1)
+    
+    @MainActor
+    func testDecisionRecordQualityGradeFromQualityGate() {
+        // Test that DecisionRecord can capture QualityGate results
+        let record = DecisionRecord(
+            initiator: "task_pipeline",
+            sourceCommand: "test step",
+            chosenProvider: "ollama",
+            chosenModel: "llama3",
+            confidence: 0.8,
+            reasoningSummary: "Quality gate passed",
+            safetyOutcome: .bypassed,
+            qualityGrade: "pass",
+            qualitySource: "quality-gate",
+            executionOutcome: .succeeded
+        )
+        
+        XCTAssertEqual(record.qualityGrade, "pass")
+        XCTAssertEqual(record.qualitySource, "quality-gate")
+        
+        // Test marginal grade
+        let marginalRecord = record.with(qualityGrade: "marginal")
+        XCTAssertEqual(marginalRecord.qualityGrade, "marginal")
+        XCTAssertEqual(marginalRecord.qualitySource, "quality-gate")
+        
+        // Test fail grade
+        let failRecord = record.with(qualityGrade: "fail")
+        XCTAssertEqual(failRecord.qualityGrade, "fail")
+    }
+    
+    @MainActor
+    func testDecisionRecordStepVerifierOutcome() {
+        // Test that DecisionRecord can capture StepVerifier results
+        let record = DecisionRecord(
+            initiator: "task_pipeline",
+            sourceCommand: "test step",
+            chosenProvider: "ollama",
+            chosenModel: "llama3",
+            confidence: 0.8,
+            reasoningSummary: "Step verified",
+            safetyOutcome: .bypassed,
+            verifierOutcome: DecisionRecord.VerifierOutcome.passed,
+            qualityIssues: nil,
+            qualitySource: "step-verifier",
+            executionOutcome: .succeeded
+        )
+        
+        XCTAssertEqual(record.verifierOutcome, DecisionRecord.VerifierOutcome.passed)
+        XCTAssertEqual(record.qualitySource, "step-verifier")
+        
+        // Test with issues
+        let recordWithIssues = record.with(
+            qualityIssues: ["Command failed (exit 1): rm /nonexistent"],
+            verifierOutcome: DecisionRecord.VerifierOutcome.failed
+        )
+        XCTAssertEqual(recordWithIssues.verifierOutcome, DecisionRecord.VerifierOutcome.failed)
+        XCTAssertEqual(recordWithIssues.qualityIssues?.count, 1)
+        XCTAssertEqual(recordWithIssues.qualityIssues?.first, "Command failed (exit 1): rm /nonexistent")
+        
+        // Test ambiguous outcome
+        let ambiguousRecord = record.with(
+            qualityIssues: ["Minor warning: output may be incomplete"],
+            verifierOutcome: DecisionRecord.VerifierOutcome.ambiguous
+        )
+        XCTAssertEqual(ambiguousRecord.verifierOutcome, DecisionRecord.VerifierOutcome.ambiguous)
+        XCTAssertEqual(ambiguousRecord.qualityIssues?.count, 1)
+    }
+    
+    @MainActor
+    func testDecisionRecordRefinementScore() {
+        // Test that DecisionRecord can capture RefinementEvaluator scores
+        let record = DecisionRecord(
+            initiator: "task_pipeline",
+            sourceCommand: "test step",
+            chosenProvider: "ollama",
+            chosenModel: "llama3",
+            confidence: 0.8,
+            reasoningSummary: "Refinement passed",
+            safetyOutcome: .bypassed,
+            refinementScore: 0.85,
+            qualitySource: "refinement-evaluator",
+            executionOutcome: .succeeded
+        )
+        
+        XCTAssertEqual(record.refinementScore, 0.85, accuracy: 0.01)
+        XCTAssertEqual(record.qualitySource, "refinement-evaluator")
+        
+        // Test updating refinement score
+        let updatedRecord = record.with(refinementScore: 0.92)
+        XCTAssertEqual(updatedRecord.refinementScore, 0.92, accuracy: 0.01)
+        
+        // Test low score
+        let lowScoreRecord = record.with(refinementScore: 0.45)
+        XCTAssertEqual(lowScoreRecord.refinementScore, 0.45, accuracy: 0.01)
+    }
+    
+    @MainActor
+    func testDecisionRecordQualityFieldsBackwardCompatibility() {
+        // Test that DecisionRecord works without quality fields (backward compatibility)
+        let record = DecisionRecord(
+            initiator: "email_command",
+            sourceCommand: "archive this",
+            chosenProvider: "ollama",
+            chosenModel: "llama3",
+            confidence: 0.8,
+            reasoningSummary: "Standard decision",
+            safetyOutcome: .approved,
+            executionOutcome: .succeeded
+        )
+        
+        // All quality fields should be nil
+        XCTAssertNil(record.qualityGrade)
+        XCTAssertNil(record.refinementScore)
+        XCTAssertNil(record.qualityIssues)
+        XCTAssertNil(record.qualitySource)
+        
+        // Record should still function normally
+        XCTAssertEqual(record.initiator, "email_command")
+        XCTAssertEqual(record.executionOutcome, .succeeded)
+    }
+    
+    @MainActor
+    func testDecisionRecordQualityFieldsCombined() {
+        // Test that all quality fields can be combined in one record
+        let record = DecisionRecord(
+            initiator: "task_pipeline",
+            sourceCommand: "complex step",
+            chosenProvider: "ollama",
+            chosenModel: "llama3",
+            confidence: 0.8,
+            reasoningSummary: "Full quality trace",
+            safetyOutcome: .bypassed,
+            qualityGrade: "pass",
+            refinementScore: 0.88,
+            qualityIssues: ["Minor formatting issue"],
+            qualitySource: "quality-gate",
+            executionOutcome: .succeeded
+        )
+        
+        XCTAssertEqual(record.qualityGrade, "pass")
+        XCTAssertEqual(record.refinementScore, 0.88, accuracy: 0.01)
+        XCTAssertEqual(record.qualityIssues?.count, 1)
+        XCTAssertEqual(record.qualitySource, "quality-gate")
+        
+        // Update with StepVerifier results
+        let updatedRecord = record.with(
+            qualityIssues: nil,  // Clear issues after verification passes
+            qualitySource: "step-verifier",
+            verifierOutcome: DecisionRecord.VerifierOutcome.passed
+        )
+        XCTAssertEqual(updatedRecord.verifierOutcome, DecisionRecord.VerifierOutcome.passed)
+        XCTAssertNil(updatedRecord.qualityIssues)
+        XCTAssertEqual(updatedRecord.qualitySource, "step-verifier")
+        // Original fields should be preserved
+        XCTAssertEqual(updatedRecord.qualityGrade, "pass")
+        XCTAssertEqual(updatedRecord.refinementScore, 0.88, accuracy: 0.01)
+    }
+    
+    @MainActor
+    func testDecisionRecordEntityQualityFieldsPersistence() {
+        // Test that quality fields persist correctly through DecisionRecordEntity
+        let record = DecisionRecord(
+            initiator: "task_pipeline",
+            sourceCommand: "test step",
+            chosenProvider: "ollama",
+            chosenModel: "llama3",
+            confidence: 0.8,
+            reasoningSummary: "Quality trace test",
+            safetyOutcome: .bypassed,
+            qualityGrade: "marginal",
+            refinementScore: 0.65,
+            qualityIssues: ["Issue 1", "Issue 2"],
+            qualitySource: "quality-gate",
+            executionOutcome: .succeeded
+        )
+        
+        let entity = DecisionRecordEntity(from: record)
+        let restored = entity.toRecord()
+        
+        XCTAssertEqual(restored.qualityGrade, "marginal")
+        XCTAssertEqual(restored.refinementScore, 0.65, accuracy: 0.01)
+        XCTAssertEqual(restored.qualityIssues?.count, 2)
+        XCTAssertEqual(restored.qualityIssues?.first, "Issue 1")
+        XCTAssertEqual(restored.qualitySource, "quality-gate")
+    }
 }

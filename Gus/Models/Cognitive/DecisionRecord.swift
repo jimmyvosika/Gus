@@ -38,6 +38,12 @@ struct DecisionRecord: Sendable {
     // Verifier outcome
     let verifierOutcome: VerifierOutcome?
     
+    // Quality / verification trace
+    let qualityGrade: String?           // "pass", "marginal", "fail" from QualityGate
+    let refinementScore: Double?        // 0.0-1.0 from RefinementEvaluator
+    let qualityIssues: [String]?       // Issues from StepVerifier or QualityGate
+    let qualitySource: String?         // "quality-gate", "step-verifier", "refinement-evaluator", "verifier-layer"
+    
     // Execution result
     let executionOutcome: ExecutionOutcome
     let affectedResourceIDs: [String]  // Email IDs, task IDs, etc.
@@ -94,6 +100,10 @@ struct DecisionRecord: Sendable {
         policyDecision: String? = nil,
         policyReason: String? = nil,
         verifierOutcome: VerifierOutcome? = nil,
+        qualityGrade: String? = nil,
+        refinementScore: Double? = nil,
+        qualityIssues: [String]? = nil,
+        qualitySource: String? = nil,
         executionOutcome: ExecutionOutcome,
         affectedResourceIDs: [String] = [],
         errorDetail: String? = nil,
@@ -123,6 +133,10 @@ struct DecisionRecord: Sendable {
         self.policyDecision = policyDecision
         self.policyReason = policyReason
         self.verifierOutcome = verifierOutcome
+        self.qualityGrade = qualityGrade
+        self.refinementScore = refinementScore
+        self.qualityIssues = qualityIssues
+        self.qualitySource = qualitySource
         self.executionOutcome = executionOutcome
         self.affectedResourceIDs = affectedResourceIDs
         self.errorDetail = errorDetail
@@ -130,6 +144,50 @@ struct DecisionRecord: Sendable {
         self.actualTokensUsed = actualTokensUsed
         self.shouldPersist = shouldPersist
         self.persistedAt = persistedAt
+    }
+    
+    /// Create a new DecisionRecord with updated quality fields (immutable update).
+    func with(
+        qualityGrade: String? = nil,
+        refinementScore: Double? = nil,
+        qualityIssues: [String]? = nil,
+        qualitySource: String? = nil,
+        verifierOutcome: VerifierOutcome? = nil
+    ) -> DecisionRecord {
+        return DecisionRecord(
+            id: self.id,
+            timestamp: self.timestamp,
+            initiator: self.initiator,
+            sourceCommand: self.sourceCommand,
+            chosenProvider: self.chosenProvider,
+            chosenModel: self.chosenModel,
+            alternativesConsidered: self.alternativesConsidered,
+            selectionReasoning: self.selectionReasoning,
+            modelExecutionMode: self.modelExecutionMode,
+            escalationOccurred: self.escalationOccurred,
+            escalationReason: self.escalationReason,
+            confidence: self.confidence,
+            reasoningSummary: self.reasoningSummary,
+            confidenceSource: self.confidenceSource,
+            fallbackUsed: self.fallbackUsed,
+            fallbackPath: self.fallbackPath,
+            retryCount: self.retryCount,
+            safetyOutcome: self.safetyOutcome,
+            policyDecision: self.policyDecision,
+            policyReason: self.policyReason,
+            verifierOutcome: verifierOutcome ?? self.verifierOutcome,
+            qualityGrade: qualityGrade ?? self.qualityGrade,
+            refinementScore: refinementScore ?? self.refinementScore,
+            qualityIssues: qualityIssues ?? self.qualityIssues,
+            qualitySource: qualitySource ?? self.qualitySource,
+            executionOutcome: self.executionOutcome,
+            affectedResourceIDs: self.affectedResourceIDs,
+            errorDetail: self.errorDetail,
+            estimatedCostCents: self.estimatedCostCents,
+            actualTokensUsed: self.actualTokensUsed,
+            shouldPersist: self.shouldPersist,
+            persistedAt: self.persistedAt
+        )
     }
 }
 
@@ -164,6 +222,11 @@ final class DecisionRecordEntity {
     
     var verifierOutcome: String?
     
+    var qualityGrade: String?
+    var refinementScore: Double?
+    var qualityIssues: Data?  // JSON array
+    var qualitySource: String?
+    
     var executionOutcome: String
     var affectedResourceIDs: Data  // JSON array
     var errorDetail: String?
@@ -193,6 +256,10 @@ final class DecisionRecordEntity {
         self.policyDecision = record.policyDecision
         self.policyReason = record.policyReason
         self.verifierOutcome = record.verifierOutcome?.rawValue
+        self.qualityGrade = record.qualityGrade
+        self.refinementScore = record.refinementScore
+        self.qualityIssues = record.qualityIssues.flatMap { try? JSONEncoder().encode($0) }
+        self.qualitySource = record.qualitySource
         self.executionOutcome = record.executionOutcome.rawValue
         self.affectedResourceIDs = (try? JSONEncoder().encode(record.affectedResourceIDs)) ?? Data()
         self.errorDetail = record.errorDetail
@@ -204,6 +271,7 @@ final class DecisionRecordEntity {
         let alternatives: [String] = (try? JSONDecoder().decode([String].self, from: alternativesConsidered)) ?? []
         let fallbackPath: [String]? = fallbackPath.flatMap { try? JSONDecoder().decode([String].self, from: $0) }
         let affectedIDs: [String] = (try? JSONDecoder().decode([String].self, from: affectedResourceIDs)) ?? []
+        let qualityIssuesList: [String]? = qualityIssues.flatMap { try? JSONDecoder().decode([String].self, from: $0) }
         
         return DecisionRecord(
             id: id,
@@ -227,6 +295,10 @@ final class DecisionRecordEntity {
             policyDecision: policyDecision,
             policyReason: policyReason,
             verifierOutcome: verifierOutcome.flatMap { DecisionRecord.VerifierOutcome(rawValue: $0) },
+            qualityGrade: qualityGrade,
+            refinementScore: refinementScore,
+            qualityIssues: qualityIssuesList,
+            qualitySource: qualitySource,
             executionOutcome: DecisionRecord.ExecutionOutcome(rawValue: executionOutcome) ?? .failed,
             affectedResourceIDs: affectedIDs,
             errorDetail: errorDetail,

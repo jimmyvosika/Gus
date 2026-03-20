@@ -355,6 +355,8 @@ final class ModelOrchestrator: @unchecked Sendable {
                 fallbackPath: fallbackPath.isEmpty ? nil : fallbackPath,
                 retryCount: result.attemptCount - 1,
                 safetyOutcome: .bypassed,
+                qualityGrade: result.qualityGrade.rawValue,
+                qualitySource: "quality-gate",
                 executionOutcome: result.qualityGrade == .pass ? .succeeded : .partial,
                 estimatedCostCents: estimateCost(provider: result.provider, model: result.model, tokens: result.usage.totalTokens),
                 actualTokensUsed: result.usage.totalTokens

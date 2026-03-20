@@ -1701,10 +1701,26 @@ final class AgentPipeline: @unchecked Sendable {
                         let issuesSummary = vResult.issues.isEmpty ? "" : ": " + vResult.issues.joined(separator: "; ")
                         postMessage(content: "\(emoji) Verified by \(vResult.verifierModel) — \(vResult.verdict.rawValue)\(issuesSummary)", type: .verification, timelineEvent: .verification, provider: .ollama, model: vResult.verifierModel, stepNumber: step.stepNumber)
 
+                        // Update DecisionRecord with StepVerifier results if available
+                        if var record = cognitiveRecord {
+                            let verifierOutcome: DecisionRecord.VerifierOutcome
+                            switch vResult.verdict {
+                            case .pass: verifierOutcome = .passed
+                            case .warn: verifierOutcome = .ambiguous
+                            case .fail: verifierOutcome = .failed
+                            }
+                            record = record.with(
+                                qualityIssues: vResult.issues.isEmpty ? nil : vResult.issues,
+                                qualitySource: record.qualitySource ?? "step-verifier",
+                                verifierOutcome: verifierOutcome
+                            )
+                            cognitiveRecord = record
+                        }
+
                         switch vResult.verdict {
                         case .pass:
                             // Run refinement evaluation before marking step done
-                            let refinementPassed = await runRefinementLoop(step: step, producerModelID: "\(currentProvider.label):\(effectiveModel)")
+                            let refinementPassed = await runRefinementLoop(step: step, producerModelID: "\(currentProvider.label):\(effectiveModel)", cognitiveRecord: &cognitiveRecord)
                             if refinementPassed || step.refinementAttempts >= step.maxRefinementIterations {
                                 postMessage(content: "Step \(step.stepNumber) completed: \(step.title)", type: .status, timelineEvent: .stepComplete, provider: currentProvider, model: effectiveModel, stepNumber: step.stepNumber)
                                 modelRouter?.recordOutcome(stepProvider: currentProvider, stepModel: effectiveModel, taskType: "general", succeeded: true)
@@ -1721,7 +1737,7 @@ final class AgentPipeline: @unchecked Sendable {
 
                         case .warn:
                             step.errorMessage = "Verification warning: " + vResult.issues.joined(separator: "; ")
-                            let refinementPassed = await runRefinementLoop(step: step, producerModelID: "\(currentProvider.label):\(effectiveModel)")
+                            let refinementPassed = await runRefinementLoop(step: step, producerModelID: "\(currentProvider.label):\(effectiveModel)", cognitiveRecord: &cognitiveRecord)
                             if refinementPassed || step.refinementAttempts >= step.maxRefinementIterations {
                                 postMessage(content: "Step \(step.stepNumber) completed (with warnings): \(step.title)", type: .status, timelineEvent: .stepComplete, provider: currentProvider, model: effectiveModel, stepNumber: step.stepNumber)
                                 modelRouter?.recordOutcome(stepProvider: currentProvider, stepModel: effectiveModel, taskType: "general", succeeded: true)
@@ -1745,7 +1761,7 @@ final class AgentPipeline: @unchecked Sendable {
                         }
                     } else {
                         // No verifier — run refinement directly
-                        let refinementPassed = await runRefinementLoop(step: step, producerModelID: "\(currentProvider.label):\(effectiveModel)")
+                        let refinementPassed = await runRefinementLoop(step: step, producerModelID: "\(currentProvider.label):\(effectiveModel)", cognitiveRecord: &cognitiveRecord)
                         if refinementPassed || step.refinementAttempts >= step.maxRefinementIterations {
                             postMessage(content: "Step \(step.stepNumber) completed: \(step.title)", type: .status, timelineEvent: .stepComplete, provider: currentProvider, model: effectiveModel, stepNumber: step.stepNumber)
                             modelRouter?.recordOutcome(stepProvider: currentProvider, stepModel: effectiveModel, taskType: "general", succeeded: true)
@@ -1975,10 +1991,26 @@ final class AgentPipeline: @unchecked Sendable {
                                     let issuesSummary = vResult.issues.isEmpty ? "" : ": " + vResult.issues.joined(separator: "; ")
                                     postMessage(content: "\(emoji) Verified by \(vResult.verifierModel) — \(vResult.verdict.rawValue)\(issuesSummary)", type: .verification, timelineEvent: .verification, provider: .ollama, model: vResult.verifierModel, stepNumber: step.stepNumber)
 
+                                    // Update DecisionRecord with StepVerifier results if available
+                                    if var record = legacyCognitiveRecord {
+                                        let verifierOutcome: DecisionRecord.VerifierOutcome
+                                        switch vResult.verdict {
+                                        case .pass: verifierOutcome = .passed
+                                        case .warn: verifierOutcome = .ambiguous
+                                        case .fail: verifierOutcome = .failed
+                                        }
+                                        record = record.with(
+                                            qualityIssues: vResult.issues.isEmpty ? nil : vResult.issues,
+                                            qualitySource: record.qualitySource ?? "step-verifier",
+                                            verifierOutcome: verifierOutcome
+                                        )
+                                        legacyCognitiveRecord = record
+                                    }
+
                                     switch vResult.verdict {
                                     case .pass:
                                         // Run refinement evaluation before marking step done
-                                        let refinementPassed = await runRefinementLoop(step: step, producerModelID: "\(genProvider.label):\(genModel)")
+                                        let refinementPassed = await runRefinementLoop(step: step, producerModelID: "\(genProvider.label):\(genModel)", cognitiveRecord: &legacyCognitiveRecord)
                                         if refinementPassed || step.refinementAttempts >= step.maxRefinementIterations {
                                             postMessage(content: "Step \(step.stepNumber) completed: \(step.title)", type: .status, timelineEvent: .stepComplete, provider: genProvider, model: genModel, stepNumber: step.stepNumber)
                                             modelRouter?.recordOutcome(stepProvider: genProvider, stepModel: genModel, taskType: "general", succeeded: true)
@@ -1993,7 +2025,7 @@ final class AgentPipeline: @unchecked Sendable {
 
                                     case .warn:
                                         step.errorMessage = "Verification warning: " + vResult.issues.joined(separator: "; ")
-                                        let refinementPassed = await runRefinementLoop(step: step, producerModelID: "\(genProvider.label):\(genModel)")
+                                        let refinementPassed = await runRefinementLoop(step: step, producerModelID: "\(genProvider.label):\(genModel)", cognitiveRecord: &legacyCognitiveRecord)
                                         if refinementPassed || step.refinementAttempts >= step.maxRefinementIterations {
                                             postMessage(content: "Step \(step.stepNumber) completed (with warnings): \(step.title)", type: .status, timelineEvent: .stepComplete, provider: genProvider, model: genModel, stepNumber: step.stepNumber)
                                             modelRouter?.recordOutcome(stepProvider: genProvider, stepModel: genModel, taskType: "general", succeeded: true)
@@ -2027,7 +2059,7 @@ final class AgentPipeline: @unchecked Sendable {
                                     }
                                 } else {
                                     // No verifier — still run refinement if verify role available
-                                    let refinementPassed = await runRefinementLoop(step: step, producerModelID: "\(genProvider.label):\(genModel)")
+                                    let refinementPassed = await runRefinementLoop(step: step, producerModelID: "\(genProvider.label):\(genModel)", cognitiveRecord: &legacyCognitiveRecord)
                                     if !refinementPassed && step.refinementAttempts < step.maxRefinementIterations {
                                         verificationCorrection = "REFINEMENT FEEDBACK: " + step.errorMessage
                                         step.status = .running
@@ -2352,7 +2384,8 @@ final class AgentPipeline: @unchecked Sendable {
     /// When false, the step's errorMessage contains the evaluator's feedback for re-execution.
     private func runRefinementLoop(
         step: AgentStep,
-        producerModelID: String
+        producerModelID: String,
+        cognitiveRecord: inout DecisionRecord?
     ) async -> Bool {
         // Skip if no verify role available (no role-aware evaluation possible)
         guard let verifyRole = roleForPhase("verify") else {
@@ -2414,6 +2447,15 @@ final class AgentPipeline: @unchecked Sendable {
             if let c = calibrated {
                 step.calibratedConfidence = c
             }
+        }
+
+        // Update DecisionRecord with refinement score if available
+        if var record = cognitiveRecord {
+            record = record.with(
+                refinementScore: evaluation.score,
+                qualitySource: record.qualitySource ?? "refinement-evaluator"
+            )
+            cognitiveRecord = record
         }
 
         if evaluation.passed {
@@ -2831,12 +2873,21 @@ final class AgentPipeline: @unchecked Sendable {
             cognitiveProvider = providerRaw
         }
 
+        // Extract quality grade from DecisionRecord if available
+        let qualityGrade: QualityGate.QualityGrade
+        if let qualityGradeRaw = record.qualityGrade,
+           let grade = QualityGate.QualityGrade(rawValue: qualityGradeRaw) {
+            qualityGrade = grade
+        } else {
+            qualityGrade = .pass  // Default if not available
+        }
+        
         let callResult = FallbackChainExecutor.CallResult(
             output: output,
             provider: cognitiveProvider,
             model: record.chosenModel,
             usage: usage,
-            qualityGrade: .pass,
+            qualityGrade: qualityGrade,
             didRetry: record.retryCount > 0,
             retryImproved: false,
             attemptCount: record.retryCount + 1
