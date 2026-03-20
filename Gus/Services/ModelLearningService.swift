@@ -53,12 +53,15 @@ final class ModelLearningService: @unchecked Sendable {
 
 extension ModelLearningService {
     /// Record the outcome of an LLM call with quality and retry information.
+    /// Optional stepVerifierVerdict ("pass"/"warn"/"fail") and refinementScore (0.0-1.0) feed into quality learning.
     func recordOutcome(
         provider: LLMProvider,
         model: String,
         stepType: String,
         succeeded: Bool,
         qualityGrade: QualityGate.QualityGrade? = nil,
+        stepVerifierVerdict: String? = nil,
+        refinementScore: Double? = nil,
         didRetry: Bool = false,
         retryImproved: Bool = false,
         costCents: Double = 0,
@@ -85,7 +88,7 @@ extension ModelLearningService {
         let currentTypeScore = rating.taskTypeScores[stepType] ?? 0.5
         rating.taskTypeScores[stepType] = currentTypeScore * 0.7 + newValue * 0.3
 
-        // Quality grade tracking (new)
+        // Quality grade tracking (QualityGate)
         if let grade = qualityGrade {
             let gradeValue: Double
             switch grade {
@@ -95,6 +98,24 @@ extension ModelLearningService {
             }
             let currentQuality = rating.qualityScores[stepType] ?? 0.5
             rating.qualityScores[stepType] = currentQuality * 0.7 + gradeValue * 0.3
+        }
+
+        // StepVerifier verdict → quality (Phase D learning integration)
+        if let verdict = stepVerifierVerdict?.lowercased() {
+            let verdictValue: Double
+            switch verdict {
+            case "pass": verdictValue = 1.0
+            case "warn": verdictValue = 0.7
+            default: verdictValue = 0.0  // fail or unknown
+            }
+            let currentQuality = rating.qualityScores[stepType] ?? 0.5
+            rating.qualityScores[stepType] = currentQuality * 0.7 + verdictValue * 0.3
+        }
+
+        // RefinementEvaluator score → quality (Phase D learning integration)
+        if let score = refinementScore, score >= 0, score <= 1 {
+            let currentQuality = rating.qualityScores[stepType] ?? 0.5
+            rating.qualityScores[stepType] = currentQuality * 0.7 + score * 0.3
         }
 
         // Coachability tracking (new)

@@ -416,12 +416,15 @@ final class ModelRouter: @unchecked Sendable {
     // MARK: - Learning
 
     /// Record the outcome of a step execution to improve future routing.
+    /// Optional stepVerifierVerdict and refinementScore feed into quality learning when learningService is set.
     func recordOutcome(
         stepProvider: LLMProvider,
         stepModel: String,
         taskType: String,
         succeeded: Bool,
         qualityGrade: QualityGate.QualityGrade? = nil,
+        stepVerifierVerdict: String? = nil,
+        refinementScore: Double? = nil,
         didRetry: Bool = false,
         retryImproved: Bool = false,
         costCents: Double = 0,
@@ -432,6 +435,8 @@ final class ModelRouter: @unchecked Sendable {
             ls.recordOutcome(
                 provider: stepProvider, model: stepModel, stepType: taskType,
                 succeeded: succeeded, qualityGrade: qualityGrade,
+                stepVerifierVerdict: stepVerifierVerdict,
+                refinementScore: refinementScore,
                 didRetry: didRetry, retryImproved: retryImproved,
                 costCents: costCents, totalTokens: totalTokens
             )

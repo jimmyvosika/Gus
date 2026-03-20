@@ -34,6 +34,8 @@ final class AgentScheduler: @unchecked Sendable {
     var tokenBudgetMonitor: TokenBudgetMonitor?
     var budgetEnforcementService: BudgetEnforcementService?
     var auditLedger: AuditLedgerService?
+    /// Optional outcome tracker — when set, pipeline records inferred outcomes on verification failure (Phase D).
+    var outcomeTracker: OutcomeTracker?
     private(set) var powerScheduler = PowerScheduler()
     private(set) var activePipelines: [UUID: AgentPipeline] = [:]
     private let logger = Logger(subsystem: "com.gus", category: "AgentScheduler")
@@ -1426,6 +1428,7 @@ final class AgentScheduler: @unchecked Sendable {
         pipeline.roleModelContext = modelContext
         pipeline.roleRecruitmentService = roleRecruitmentService
         pipeline.calibratedModelSelector = calibratedModelSelector
+        pipeline.outcomeTracker = outcomeTracker
         
         // Wire cognitive engine for investigation/decomposition phases
         // Cognitive engine components require MainActor isolation.

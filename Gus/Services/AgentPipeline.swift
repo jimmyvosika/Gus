@@ -60,6 +60,8 @@ final class AgentPipeline: @unchecked Sendable {
     var roleRecruitmentService: RoleRecruitmentService?
     /// Calibrated model selector — recommends best local model per role when calibration data exists.
     var calibratedModelSelector: CalibratedModelSelector?
+    /// Optional outcome tracker — when set, verification failures record inferred negative outcomes (Phase D learning).
+    var outcomeTracker: OutcomeTracker?
     /// Parent task ID — set when this pipeline is running a subtask.
     var parentTaskID: UUID? = nil
     /// Set to true by decompose() when parallel subtasks are created instead of steps.
@@ -1723,7 +1725,7 @@ final class AgentPipeline: @unchecked Sendable {
                             let refinementPassed = await runRefinementLoop(step: step, producerModelID: "\(currentProvider.label):\(effectiveModel)", cognitiveRecord: &cognitiveRecord)
                             if refinementPassed || step.refinementAttempts >= step.maxRefinementIterations {
                                 postMessage(content: "Step \(step.stepNumber) completed: \(step.title)", type: .status, timelineEvent: .stepComplete, provider: currentProvider, model: effectiveModel, stepNumber: step.stepNumber)
-                                modelRouter?.recordOutcome(stepProvider: currentProvider, stepModel: effectiveModel, taskType: "general", succeeded: true)
+                                modelRouter?.recordOutcome(stepProvider: currentProvider, stepModel: effectiveModel, taskType: "general", succeeded: true, stepVerifierVerdict: vResult.verdict.rawValue, refinementScore: step.refinementScore > 0 ? step.refinementScore : nil)
                                 succeeded = true
                                 break refinementLoop
                             } else {
@@ -1740,7 +1742,7 @@ final class AgentPipeline: @unchecked Sendable {
                             let refinementPassed = await runRefinementLoop(step: step, producerModelID: "\(currentProvider.label):\(effectiveModel)", cognitiveRecord: &cognitiveRecord)
                             if refinementPassed || step.refinementAttempts >= step.maxRefinementIterations {
                                 postMessage(content: "Step \(step.stepNumber) completed (with warnings): \(step.title)", type: .status, timelineEvent: .stepComplete, provider: currentProvider, model: effectiveModel, stepNumber: step.stepNumber)
-                                modelRouter?.recordOutcome(stepProvider: currentProvider, stepModel: effectiveModel, taskType: "general", succeeded: true)
+                                modelRouter?.recordOutcome(stepProvider: currentProvider, stepModel: effectiveModel, taskType: "general", succeeded: true, stepVerifierVerdict: vResult.verdict.rawValue, refinementScore: step.refinementScore > 0 ? step.refinementScore : nil)
                                 succeeded = true
                                 break refinementLoop
                             } else {
@@ -1756,7 +1758,10 @@ final class AgentPipeline: @unchecked Sendable {
                             step.completedAt = nil
                             step.errorMessage = "Verification failed: " + vResult.issues.joined(separator: "; ")
                             try? modelContext.save()
-                            modelRouter?.recordOutcome(stepProvider: currentProvider, stepModel: effectiveModel, taskType: "general", succeeded: false)
+                            modelRouter?.recordOutcome(stepProvider: currentProvider, stepModel: effectiveModel, taskType: "general", succeeded: false, stepVerifierVerdict: vResult.verdict.rawValue)
+                            // Inferred negative outcome for learning (Phase D)
+                            let modelID = "\(currentProvider.label):\(effectiveModel)"
+                            await outcomeTracker?.recordOutcome(taskID: taskID, modelID: modelID, roleSlug: "general", signal: .corrected, weight: 0.6, pipelinePhase: Phase.implement.rawValue)
                             break refinementLoop
                         }
                     } else {
@@ -1764,7 +1769,7 @@ final class AgentPipeline: @unchecked Sendable {
                         let refinementPassed = await runRefinementLoop(step: step, producerModelID: "\(currentProvider.label):\(effectiveModel)", cognitiveRecord: &cognitiveRecord)
                         if refinementPassed || step.refinementAttempts >= step.maxRefinementIterations {
                             postMessage(content: "Step \(step.stepNumber) completed: \(step.title)", type: .status, timelineEvent: .stepComplete, provider: currentProvider, model: effectiveModel, stepNumber: step.stepNumber)
-                            modelRouter?.recordOutcome(stepProvider: currentProvider, stepModel: effectiveModel, taskType: "general", succeeded: true)
+                            modelRouter?.recordOutcome(stepProvider: currentProvider, stepModel: effectiveModel, taskType: "general", succeeded: true, refinementScore: step.refinementScore > 0 ? step.refinementScore : nil)
                             succeeded = true
                             break refinementLoop
                         } else {
@@ -2013,7 +2018,7 @@ final class AgentPipeline: @unchecked Sendable {
                                         let refinementPassed = await runRefinementLoop(step: step, producerModelID: "\(genProvider.label):\(genModel)", cognitiveRecord: &legacyCognitiveRecord)
                                         if refinementPassed || step.refinementAttempts >= step.maxRefinementIterations {
                                             postMessage(content: "Step \(step.stepNumber) completed: \(step.title)", type: .status, timelineEvent: .stepComplete, provider: genProvider, model: genModel, stepNumber: step.stepNumber)
-                                            modelRouter?.recordOutcome(stepProvider: genProvider, stepModel: genModel, taskType: "general", succeeded: true)
+                                            modelRouter?.recordOutcome(stepProvider: genProvider, stepModel: genModel, taskType: "general", succeeded: true, stepVerifierVerdict: vResult.verdict.rawValue, refinementScore: step.refinementScore > 0 ? step.refinementScore : nil)
                                             succeeded = true
                                             break providerLoop
                                         } else {
@@ -2028,7 +2033,7 @@ final class AgentPipeline: @unchecked Sendable {
                                         let refinementPassed = await runRefinementLoop(step: step, producerModelID: "\(genProvider.label):\(genModel)", cognitiveRecord: &legacyCognitiveRecord)
                                         if refinementPassed || step.refinementAttempts >= step.maxRefinementIterations {
                                             postMessage(content: "Step \(step.stepNumber) completed (with warnings): \(step.title)", type: .status, timelineEvent: .stepComplete, provider: genProvider, model: genModel, stepNumber: step.stepNumber)
-                                            modelRouter?.recordOutcome(stepProvider: genProvider, stepModel: genModel, taskType: "general", succeeded: true)
+                                            modelRouter?.recordOutcome(stepProvider: genProvider, stepModel: genModel, taskType: "general", succeeded: true, stepVerifierVerdict: vResult.verdict.rawValue, refinementScore: step.refinementScore > 0 ? step.refinementScore : nil)
                                             succeeded = true
                                             break providerLoop
                                         } else {
@@ -2053,7 +2058,10 @@ final class AgentPipeline: @unchecked Sendable {
                                             step.completedAt = nil
                                             step.errorMessage = "Verification failed after \(maxRetries) attempts: " + vResult.issues.joined(separator: "; ")
                                             try? modelContext.save()
-                                            modelRouter?.recordOutcome(stepProvider: genProvider, stepModel: genModel, taskType: "general", succeeded: false)
+                                            modelRouter?.recordOutcome(stepProvider: genProvider, stepModel: genModel, taskType: "general", succeeded: false, stepVerifierVerdict: vResult.verdict.rawValue)
+                                            // Inferred negative outcome for learning (Phase D)
+                                            let modelID = "\(genProvider.label):\(genModel)"
+                                            await outcomeTracker?.recordOutcome(taskID: taskID, modelID: modelID, roleSlug: "general", signal: .corrected, weight: 0.6, pipelinePhase: Phase.implement.rawValue)
                                             break providerLoop
                                         }
                                     }
@@ -2067,7 +2075,7 @@ final class AgentPipeline: @unchecked Sendable {
                                         continue
                                     }
                                     postMessage(content: "Step \(step.stepNumber) completed: \(step.title)", type: .status, timelineEvent: .stepComplete, provider: genProvider, model: genModel, stepNumber: step.stepNumber)
-                                    modelRouter?.recordOutcome(stepProvider: genProvider, stepModel: genModel, taskType: "general", succeeded: true)
+                                    modelRouter?.recordOutcome(stepProvider: genProvider, stepModel: genModel, taskType: "general", succeeded: true, refinementScore: step.refinementScore > 0 ? step.refinementScore : nil)
                                     succeeded = true
                                     break providerLoop
                                 }
