@@ -109,4 +109,48 @@ struct ContextBuilder {
             projectIntelSnippets: Array(projectIntelSnippets.prefix(6))
         )
     }
+
+    /// Build cognitive context for task pipeline step execution.
+    /// Minimal step-scoped context for runtime decision alignment.
+    static func buildFromStepExecution(
+        taskTitle: String,
+        projectName: String?,
+        projectID: UUID?,
+        stepTitle: String,
+        stepInstruction: String,
+        stepNumber: Int,
+        executionType: String,
+        previousStepSummaries: [String],
+        taskSpecSummary: String?,
+        taskSuccessCriteria: [String],
+        recentTaskMessages: [String],
+        attachmentSummaries: [String],
+        projectIntelSnippets: [String]
+    ) -> CognitiveContext {
+        // Build task history from previous step summaries
+        let taskHistory = previousStepSummaries.isEmpty ? nil : previousStepSummaries
+        
+        return CognitiveContext(
+            folderName: "Inbox",
+            folderEmailCount: 0,
+            selectedEmailID: nil,
+            selectedEmailSender: nil,
+            selectedEmailSubject: nil,
+            hasSelectedMessage: false,
+            visibleEmailIDs: [],
+            visibleEmailSummaries: [],
+            recentActions: [],
+            accountID: nil,
+            accountDisplayName: nil,
+            projectID: projectID,
+            taskHistory: taskHistory,
+            taskTitle: taskTitle,
+            projectName: projectName,
+            taskSpecSummary: taskSpecSummary,
+            taskSuccessCriteria: taskSuccessCriteria,
+            recentTaskMessages: Array(recentTaskMessages.prefix(6)),
+            attachmentSummaries: Array(attachmentSummaries.prefix(6)),
+            projectIntelSnippets: Array(projectIntelSnippets.prefix(6))
+        )
+    }
 }

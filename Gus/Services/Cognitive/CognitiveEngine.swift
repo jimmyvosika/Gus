@@ -688,6 +688,139 @@ final class CognitiveEngine: @unchecked Sendable {
         }
     }
 
+    /// Process task pipeline step execution through the cognitive layer.
+    /// This aligns runtime step generation decisions with the cognitive decision infrastructure.
+    func processTaskPipelineStepExecution(
+        prompt: String,
+        context: CognitiveContext,
+        stepNumber: Int,
+        stepTitle: String,
+        preferredProvider: String? = nil,
+        preferredModel: String? = nil,
+        affectedTaskID: UUID? = nil,
+        affectedStepID: UUID? = nil,
+        legacyPreferredProvider: String? = nil,
+        legacyPreferredModel: String? = nil
+    ) async -> (output: String, record: DecisionRecord) {
+        var decisionRecord = DecisionRecord(
+            initiator: "task_pipeline",
+            sourceCommand: prompt,
+            chosenProvider: "unknown",
+            chosenModel: "unknown",
+            modelExecutionMode: "local",
+            escalationOccurred: false,
+            escalationReason: nil,
+            confidence: 0.6,
+            reasoningSummary: "Processing task pipeline step execution (step \(stepNumber): \(stepTitle))",
+            confidenceSource: "heuristic",
+            safetyOutcome: .bypassed,
+            executionOutcome: .succeeded
+        )
+
+        // Build comparison context: record whether cognitive path replaced executor and what legacy preferred was
+        var comparisonContext: [String] = []
+        if legacyPreferredProvider != nil || legacyPreferredModel != nil {
+            comparisonContext.append("Cognitive path replaced FallbackChainExecutor first-call path")
+            if let legacyProv = legacyPreferredProvider, let legacyMod = legacyPreferredModel {
+                comparisonContext.append("Legacy preferred: \(legacyProv):\(legacyMod)")
+            }
+        }
+        if let prefProv = preferredProvider, let prefMod = preferredModel {
+            comparisonContext.append("Cognitive preferred hint: \(prefProv):\(prefMod)")
+        }
+
+        let modelSelection = await modelOrchestrator.selectModelForTaskInterpretation(
+            preferredModelID: preferredModel
+        )
+        decisionRecord = decisionRecord.with(
+            chosenProvider: modelSelection.provider,
+            chosenModel: modelSelection.model,
+            alternativesConsidered: modelSelection.alternatives,
+            selectionReasoning: modelSelection.reasoning + (comparisonContext.isEmpty ? "" : " | Comparison: \(comparisonContext.joined(separator: "; "))"),
+            modelExecutionMode: modelSelection.mode,
+            escalationOccurred: modelSelection.escalationReason != nil,
+            escalationReason: modelSelection.escalationReason,
+            estimatedCostCents: modelSelection.estimatedCostCents
+        )
+
+        guard modelSelection.provider != "none" else {
+            decisionRecord = decisionRecord.with(
+                chosenProvider: "none",
+                chosenModel: "",
+                confidence: 0.0,
+                reasoningSummary: "No model available for task pipeline step execution",
+                confidenceSource: "heuristic",
+                executionOutcome: .failed,
+                errorDetail: "No models available"
+            )
+            let shouldPersist = decisionPersistence.shouldPersist(decisionRecord)
+            decisionRecord = decisionRecord.with(shouldPersist: shouldPersist)
+            if shouldPersist {
+                await decisionPersistence.persist(decisionRecord)
+            }
+            return (output: "", record: decisionRecord)
+        }
+
+        let systemPrompt = Self.buildTaskPipelineStepSystemPrompt(context: context, stepNumber: stepNumber, stepTitle: stepTitle)
+        do {
+            let execution = try await modelOrchestrator.executeWithFallback(
+                prompt: prompt,
+                systemPrompt: systemPrompt,
+                preferredProvider: modelSelection.provider,
+                preferredModel: modelSelection.model,
+                localFirst: true,
+                label: "task_pipeline_step_\(stepNumber)",
+                initiator: "task_pipeline"
+            )
+            var affected: [String] = []
+            if let affectedTaskID {
+                affected.append("task:\(affectedTaskID.uuidString)")
+            }
+            if let affectedStepID {
+                affected.append("step:\(affectedStepID.uuidString)")
+            }
+            var successSummary = "Task pipeline step \(stepNumber) executed via \(execution.record.chosenProvider):\(execution.record.chosenModel)"
+            successSummary += " | FallbackChainExecutor first-call skipped (cognitive path served generation)"
+            if !comparisonContext.isEmpty {
+                successSummary += " | \(comparisonContext.joined(separator: "; "))"
+            }
+            decisionRecord = decisionRecord.with(
+                chosenProvider: execution.record.chosenProvider,
+                chosenModel: execution.record.chosenModel,
+                modelExecutionMode: execution.record.modelExecutionMode,
+                escalationOccurred: execution.record.escalationOccurred,
+                escalationReason: execution.record.escalationReason,
+                confidence: execution.record.confidence,
+                reasoningSummary: successSummary,
+                confidenceSource: "model",
+                fallbackUsed: execution.record.fallbackUsed,
+                fallbackPath: execution.record.fallbackPath,
+                retryCount: execution.record.retryCount,
+                executionOutcome: .succeeded,
+                affectedResourceIDs: affected,
+                actualTokensUsed: execution.record.actualTokensUsed
+            )
+            let shouldPersist = decisionPersistence.shouldPersist(decisionRecord)
+            decisionRecord = decisionRecord.with(shouldPersist: shouldPersist)
+            await decisionPersistence.persist(decisionRecord)
+            return (output: execution.output, record: decisionRecord)
+        } catch {
+            decisionRecord = decisionRecord.with(
+                confidence: 0.0,
+                reasoningSummary: "Task pipeline step \(stepNumber) execution failed",
+                confidenceSource: "model",
+                executionOutcome: .failed,
+                errorDetail: error.localizedDescription
+            )
+            let shouldPersist = decisionPersistence.shouldPersist(decisionRecord)
+            decisionRecord = decisionRecord.with(shouldPersist: shouldPersist)
+            if shouldPersist {
+                await decisionPersistence.persist(decisionRecord)
+            }
+            return (output: "", record: decisionRecord)
+        }
+    }
+
     private static func buildTaskPipelineSystemPrompt(context: CognitiveContext, purpose: String, roleCatalog: String? = nil, isSubtask: Bool = false) -> String {
         var lines: [String] = []
         lines.append("You are helping with task pipeline \(purpose) in GUS.")
@@ -729,6 +862,43 @@ final class CognitiveEngine: @unchecked Sendable {
         }
         
         lines.append("Return only the requested JSON output shape for this task pipeline \(purpose) purpose.")
+        return lines.joined(separator: "\n")
+    }
+
+    private static func buildTaskPipelineStepSystemPrompt(context: CognitiveContext, stepNumber: Int, stepTitle: String) -> String {
+        var lines: [String] = []
+        lines.append("You are executing step \(stepNumber) of a multi-step task in GUS.")
+        if let projectName = context.projectName {
+            lines.append("Project: \(projectName).")
+        }
+        if let taskTitle = context.taskTitle {
+            lines.append("Task: \(taskTitle).")
+        }
+        lines.append("Step: \(stepTitle)")
+        if let taskSpecSummary = context.taskSpecSummary, !taskSpecSummary.isEmpty {
+            lines.append("Task spec summary: \(taskSpecSummary)")
+        }
+        if !context.taskSuccessCriteria.isEmpty {
+            lines.append("Success criteria:")
+            context.taskSuccessCriteria.prefix(8).forEach { lines.append("- \($0)") }
+        }
+        if let taskHistory = context.taskHistory, !taskHistory.isEmpty {
+            lines.append("Previous step results:")
+            taskHistory.prefix(3).forEach { lines.append("- \($0)") }
+        }
+        if !context.recentTaskMessages.isEmpty {
+            lines.append("Recent task messages:")
+            context.recentTaskMessages.prefix(6).forEach { lines.append("- \($0)") }
+        }
+        if !context.attachmentSummaries.isEmpty {
+            lines.append("Attachment summaries:")
+            context.attachmentSummaries.prefix(6).forEach { lines.append("- \($0)") }
+        }
+        if !context.projectIntelSnippets.isEmpty {
+            lines.append("Project intelligence snippets:")
+            context.projectIntelSnippets.prefix(6).forEach { lines.append("- \($0)") }
+        }
+        lines.append("Return your response as JSON with files, commands, summary, and confidence fields as specified in the prompt.")
         return lines.joined(separator: "\n")
     }
 }
