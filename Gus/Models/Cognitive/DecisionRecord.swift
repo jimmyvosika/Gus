@@ -16,10 +16,14 @@ struct DecisionRecord: Sendable {
     let chosenModel: String           // Model identifier
     let alternativesConsidered: [String]  // Other models that were available
     let selectionReasoning: String    // Why this model was chosen
+    let modelExecutionMode: String    // "local" or "cloud"
+    let escalationOccurred: Bool      // Did routing escalate from local preference to cloud?
+    let escalationReason: String?
     
     // Confidence & reasoning
     let confidence: Double             // 0.0-1.0
     let reasoningSummary: String       // Brief explanation of the decision
+    let confidenceSource: String       // "model", "verifier", "heuristic"
     
     // Fallback & retry
     let fallbackUsed: Bool             // Did we fall back to a different provider?
@@ -77,8 +81,12 @@ struct DecisionRecord: Sendable {
         chosenModel: String,
         alternativesConsidered: [String] = [],
         selectionReasoning: String = "",
+        modelExecutionMode: String = "local",
+        escalationOccurred: Bool = false,
+        escalationReason: String? = nil,
         confidence: Double,
         reasoningSummary: String,
+        confidenceSource: String = "heuristic",
         fallbackUsed: Bool = false,
         fallbackPath: [String]? = nil,
         retryCount: Int = 0,
@@ -102,8 +110,12 @@ struct DecisionRecord: Sendable {
         self.chosenModel = chosenModel
         self.alternativesConsidered = alternativesConsidered
         self.selectionReasoning = selectionReasoning
+        self.modelExecutionMode = modelExecutionMode
+        self.escalationOccurred = escalationOccurred
+        self.escalationReason = escalationReason
         self.confidence = confidence
         self.reasoningSummary = reasoningSummary
+        self.confidenceSource = confidenceSource
         self.fallbackUsed = fallbackUsed
         self.fallbackPath = fallbackPath
         self.retryCount = retryCount
@@ -134,9 +146,13 @@ final class DecisionRecordEntity {
     var chosenModel: String
     var alternativesConsidered: Data  // JSON array
     var selectionReasoning: String
+    var modelExecutionMode: String = "local"
+    var escalationOccurred: Bool = false
+    var escalationReason: String?
     
     var confidence: Double
     var reasoningSummary: String
+    var confidenceSource: String = "heuristic"
     
     var fallbackUsed: Bool
     var fallbackPath: Data?  // JSON array
@@ -164,8 +180,12 @@ final class DecisionRecordEntity {
         self.chosenModel = record.chosenModel
         self.alternativesConsidered = (try? JSONEncoder().encode(record.alternativesConsidered)) ?? Data()
         self.selectionReasoning = record.selectionReasoning
+        self.modelExecutionMode = record.modelExecutionMode
+        self.escalationOccurred = record.escalationOccurred
+        self.escalationReason = record.escalationReason
         self.confidence = record.confidence
         self.reasoningSummary = record.reasoningSummary
+        self.confidenceSource = record.confidenceSource
         self.fallbackUsed = record.fallbackUsed
         self.fallbackPath = record.fallbackPath.flatMap { try? JSONEncoder().encode($0) }
         self.retryCount = record.retryCount
@@ -194,8 +214,12 @@ final class DecisionRecordEntity {
             chosenModel: chosenModel,
             alternativesConsidered: alternatives,
             selectionReasoning: selectionReasoning,
+            modelExecutionMode: modelExecutionMode,
+            escalationOccurred: escalationOccurred,
+            escalationReason: escalationReason,
             confidence: confidence,
             reasoningSummary: reasoningSummary,
+            confidenceSource: confidenceSource,
             fallbackUsed: fallbackUsed,
             fallbackPath: fallbackPath,
             retryCount: retryCount,

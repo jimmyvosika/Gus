@@ -86,6 +86,13 @@ struct DecisionRecordInspectorView: View {
                             Text("\(record.chosenProvider) / \(record.chosenModel)")
                                 .font(.system(size: 12))
                         }
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("Mode")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            Text(record.modelExecutionMode.capitalized)
+                                .font(.system(size: 12))
+                        }
                         
                         VStack(alignment: .leading, spacing: 4) {
                             Text("Confidence")
@@ -151,6 +158,21 @@ struct DecisionRecordInspectorView: View {
                     .foregroundStyle(.orange)
                 }
                 
+                if record.escalationOccurred {
+                    HStack(spacing: 4) {
+                        Image(systemName: "arrow.up.forward.circle.fill")
+                            .font(.system(size: 10))
+                        Text("Escalated to cloud")
+                            .font(.caption)
+                        if let reason = record.escalationReason {
+                            Text("(\(reason))")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .foregroundStyle(.purple)
+                }
+                
                 // Policy decision (if present) - fix "ask" to not look like approval
                 if let policyDecision = record.policyDecision {
                     let (icon, color): (String, Color) = switch policyDecision {
@@ -184,6 +206,14 @@ struct DecisionRecordInspectorView: View {
                             .foregroundStyle(.secondary)
                             .textSelection(.enabled)
                     }
+                }
+                
+                HStack(spacing: 6) {
+                    Text("Confidence Source:")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Text(record.confidenceSource.capitalized)
+                        .font(.caption)
                 }
                 
                 // Affected resources

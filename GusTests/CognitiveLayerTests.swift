@@ -182,6 +182,8 @@ final class CognitiveLayerTests: XCTestCase {
         XCTAssertEqual(context.folderName, "Inbox")
         XCTAssertEqual(context.selectedEmailID, "email1")
         XCTAssertEqual(context.visibleEmailIDs, ["email1", "email2"])
+        XCTAssertTrue(context.hasSelectedMessage)
+        XCTAssertFalse(context.visibleEmailSummaries.isEmpty)
         XCTAssertEqual(context.accountID, accountID)
     }
     
@@ -200,6 +202,24 @@ final class CognitiveLayerTests: XCTestCase {
         XCTAssertTrue(UserDefaults.standard.bool(forKey: "email.useCognitiveLayer"), "Feature flag should persist to UserDefaults")
         
         // Reset
+        settings.useCognitiveLayerForEmail = initialValue
+    }
+
+    @MainActor
+    func testCognitiveSettingsPostsChangeNotification() {
+        let settings = CognitiveSettings.shared
+        let initialValue = settings.useCognitiveLayerForEmail
+        let expectation = expectation(description: "setting change notification")
+        let observer = NotificationCenter.default.addObserver(
+            forName: .emailCognitiveLayerSettingDidChange,
+            object: nil,
+            queue: .main
+        ) { _ in
+            expectation.fulfill()
+        }
+        settings.useCognitiveLayerForEmail.toggle()
+        wait(for: [expectation], timeout: 1.0)
+        NotificationCenter.default.removeObserver(observer)
         settings.useCognitiveLayerForEmail = initialValue
     }
     
@@ -276,7 +296,7 @@ final class CognitiveLayerTests: XCTestCase {
         )
         
         XCTAssertTrue(persistence.shouldPersist(destructiveRecord), "Destructive record should be persisted")
-        await persistence.persist(destructiveRecord)
+        await persistence.persist(destructiveRecord.with(shouldPersist: true))
         
         // Should be in SwiftData, not ephemeral buffer
         XCTAssertEqual(persistence.ephemeralCount, 0, "Destructive record should not be in ephemeral buffer")
@@ -333,6 +353,31 @@ final class CognitiveLayerTests: XCTestCase {
         // Fallback records should be persisted
         let persistence = DecisionPersistence(modelContext: context)
         XCTAssertTrue(persistence.shouldPersist(recordWithFallback), "Fallback records should be persisted")
+    }
+
+    @MainActor
+    func testDecisionRecordModelRoutingEnrichment() {
+        let record = DecisionRecord(
+            initiator: "email_command",
+            sourceCommand: "summarize inbox",
+            chosenProvider: "openai",
+            chosenModel: "gpt-4o-mini",
+            selectionReasoning: "Escalated for better reasoning quality",
+            modelExecutionMode: "cloud",
+            escalationOccurred: true,
+            escalationReason: "local_first_escalated_to_cloud",
+            confidence: 0.72,
+            reasoningSummary: "Interpretation via cloud fallback",
+            confidenceSource: "model",
+            fallbackUsed: true,
+            fallbackPath: ["preferred:ollama", "final:openai:gpt-4o-mini"],
+            safetyOutcome: .approved,
+            executionOutcome: .succeeded
+        )
+        XCTAssertEqual(record.modelExecutionMode, "cloud")
+        XCTAssertTrue(record.escalationOccurred)
+        XCTAssertEqual(record.confidenceSource, "model")
+        XCTAssertTrue(record.fallbackUsed)
     }
     
     // MARK: - Verifier Outcome Tests
@@ -583,7 +628,7 @@ final class CognitiveLayerTests: XCTestCase {
         let shouldPersistAfterExecution = persistence.shouldPersist(executedRecord)
         XCTAssertTrue(shouldPersistAfterExecution, "Executed record with affected resources should be persisted")
         
-        await persistence.persist(executedRecord)
+        await persistence.persist(executedRecord.with(shouldPersist: true))
         
         // Verify it was persisted
         let persisted = persistence.queryRecent(limit: 10)
@@ -609,7 +654,7 @@ final class CognitiveLayerTests: XCTestCase {
         )
         
         XCTAssertTrue(persistence.shouldPersist(deniedRecord), "Safety-denied record should be persisted")
-        await persistence.persist(deniedRecord)
+        await persistence.persist(deniedRecord.with(shouldPersist: true))
         
         // Should be in persisted store, not ephemeral
         let persisted = persistence.queryRecent(limit: 10)
