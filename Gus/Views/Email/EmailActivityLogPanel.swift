@@ -1,29 +1,34 @@
 // Gus/Views/Email/EmailActivityLogPanel.swift
 import SwiftUI
 import SwiftData
+import AppKit
 
 struct EmailActivityLogPanel: View {
     @Binding var isOpen: Bool
     @Query(sort: \EmailActionRecord.timestamp, order: .reverse) private var allRecords: [EmailActionRecord]
 
     @State private var activeFilter: LogFilter = .all
+    @State private var showClearConfirm = false
     var highlightedRecordIDs: [UUID] = []
+    var onClear: (() -> Void)? = nil
 
     enum LogFilter: String, CaseIterable {
         case all = "All"
         case moves = "Moves"
         case rules = "Rules"
         case deleted = "Deleted"
-        case unsubscribed = "Unsubscribed"
+        case unsubscribed = "Unsub"
+        case failed = "Failed"
     }
 
     var filteredRecords: [EmailActionRecord] {
         switch activeFilter {
         case .all: return allRecords
         case .moves: return allRecords.filter { $0.actionType == "bulkMove" || $0.actionType == "archive" }
-        case .rules: return allRecords.filter { $0.actionType == "createRule" }
+        case .rules: return allRecords.filter { $0.actionType == "createRule" || $0.actionType == "keepEmail" }
         case .deleted: return allRecords.filter { $0.actionType == "delete" || $0.actionType == "permanentDelete" }
         case .unsubscribed: return allRecords.filter { $0.actionType == "unsubscribe" }
+        case .failed: return allRecords.filter { !$0.succeeded }
         }
     }
 
@@ -33,7 +38,30 @@ struct EmailActivityLogPanel: View {
             HStack {
                 Text("Activity Log")
                     .font(.system(size: 13, weight: .semibold))
+                Text("(\(allRecords.count))")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
                 Spacer()
+                // Copy all to clipboard
+                Button {
+                    copyAllToClipboard()
+                } label: {
+                    Image(systemName: "doc.on.doc")
+                        .font(.system(size: 11))
+                }
+                .buttonStyle(.plain)
+                .help("Copy entire log to clipboard")
+                // Clear all
+                Button {
+                    showClearConfirm = true
+                } label: {
+                    Image(systemName: "trash")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.red.opacity(0.7))
+                }
+                .buttonStyle(.plain)
+                .help("Clear activity log")
+                // Close
                 Button(action: { withAnimation { isOpen = false } }) {
                     Image(systemName: "xmark").font(.system(size: 12)).foregroundStyle(.secondary)
                 }
@@ -71,50 +99,127 @@ struct EmailActivityLogPanel: View {
                 .listStyle(.plain)
             }
         }
-        .frame(width: 300)
+        .frame(width: 340)
         .background(.regularMaterial)
         .overlay(alignment: .leading) {
             Divider()
         }
+        .alert("Clear Activity Log?", isPresented: $showClearConfirm) {
+            Button("Clear All", role: .destructive) {
+                onClear?()
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("This will remove all \(allRecords.count) records. This cannot be undone.")
+        }
     }
+
+    // MARK: - Log Row
 
     @ViewBuilder
     private func logRow(_ record: EmailActionRecord) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: 5) {
+            // Row 1: Badge + timestamp
             HStack {
-                actionBadge(record.actionType)
+                actionBadge(record.actionType, succeeded: record.succeeded)
+                if record.undoExecuted {
+                    Text("UNDONE")
+                        .font(.system(size: 8, weight: .bold))
+                        .foregroundStyle(.orange)
+                        .padding(.horizontal, 4)
+                        .padding(.vertical, 1)
+                        .background(.orange.opacity(0.12), in: Capsule())
+                }
                 Spacer()
-                Text(record.timestamp, style: .date)
+                Text(record.timestamp, format: .dateTime.month(.abbreviated).day().hour().minute())
                     .font(.system(size: 10))
                     .foregroundStyle(.tertiary)
             }
-            Text(record.summary)
-                .font(.system(size: 11.5))
-                .foregroundStyle(.primary)
-            if !record.triggerDescription.isEmpty {
-                Text("\"\(record.triggerDescription)\"")
+
+            // Row 2: Sender + Subject
+            if !record.senderName.isEmpty || !record.senderAddress.isEmpty {
+                HStack(spacing: 4) {
+                    Image(systemName: "person.fill")
+                        .font(.system(size: 9))
+                        .foregroundStyle(.secondary)
+                    Text(record.senderName.isEmpty ? record.senderAddress : record.senderName)
+                        .font(.system(size: 11.5, weight: .medium))
+                        .lineLimit(1)
+                }
+            }
+
+            if !record.emailSubject.isEmpty {
+                Text(record.emailSubject)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.primary)
+                    .lineLimit(2)
+            }
+
+            // Row 3: Result summary
+            if !record.summary.isEmpty {
+                Text(record.summary)
                     .font(.system(size: 10.5))
                     .foregroundStyle(.secondary)
-                    .italic()
+                    .lineLimit(3)
             }
-            if !record.modelID.isEmpty {
-                Text(record.modelID)
-                    .font(.system(size: 10))
-                    .foregroundStyle(.tertiary)
+
+            // Row 4: Command that triggered this
+            if !record.triggerDescription.isEmpty {
+                HStack(spacing: 4) {
+                    Image(systemName: "text.bubble")
+                        .font(.system(size: 8))
+                        .foregroundStyle(.tertiary)
+                    Text("\"\(record.triggerDescription)\"")
+                        .font(.system(size: 10))
+                        .foregroundStyle(.tertiary)
+                        .italic()
+                        .lineLimit(1)
+                }
+            }
+
+            // Row 5: Routing + destination
+            HStack(spacing: 8) {
+                if !record.routingMethod.isEmpty {
+                    Label(record.routingMethod, systemImage: routingIcon(record.routingMethod))
+                        .font(.system(size: 9))
+                        .foregroundStyle(.blue.opacity(0.8))
+                }
+                if !record.destinationFolder.isEmpty {
+                    Label(record.destinationFolder, systemImage: "folder")
+                        .font(.system(size: 9))
+                        .foregroundStyle(.purple.opacity(0.8))
+                }
+            }
+
+            // Row 6: Error detail
+            if !record.succeeded && !record.errorDetail.isEmpty {
+                HStack(spacing: 4) {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 9))
+                        .foregroundStyle(.red)
+                    Text(record.errorDetail)
+                        .font(.system(size: 10))
+                        .foregroundStyle(.red.opacity(0.8))
+                        .lineLimit(2)
+                }
             }
         }
-        .padding(.vertical, 4)
+        .padding(.vertical, 6)
     }
 
+    // MARK: - Badges & Icons
+
     @ViewBuilder
-    private func actionBadge(_ actionType: String) -> some View {
+    private func actionBadge(_ actionType: String, succeeded: Bool) -> some View {
         let (label, color): (String, Color) = {
+            if !succeeded { return ("failed", .red) }
             switch actionType {
             case "bulkMove", "archive": return ("moved", .blue)
             case "delete", "permanentDelete": return ("deleted", .red)
-            case "createRule": return ("rule", .green)
+            case "createRule", "keepEmail": return ("rule", .green)
             case "unsubscribe": return ("unsubscribed", .orange)
             case "createTask": return ("task", .purple)
+            case "markRead": return ("read", .gray)
             default: return (actionType, Color.gray)
             }
         }()
@@ -124,5 +229,24 @@ struct EmailActivityLogPanel: View {
             .padding(.horizontal, 7)
             .padding(.vertical, 2)
             .background(color.opacity(0.12), in: Capsule())
+    }
+
+    private func routingIcon(_ method: String) -> String {
+        if method.contains("skill") { return "bolt.fill" }
+        if method.contains("llm") { return "brain" }
+        if method.contains("auto") { return "gearshape" }
+        return "questionmark.circle"
+    }
+
+    // MARK: - Copy
+
+    private func copyAllToClipboard() {
+        let header = "=== GUS Email Activity Log ===\nExported: \(Date().formatted())\nRecords: \(filteredRecords.count)\n"
+        let separator = "\n" + String(repeating: "─", count: 50) + "\n"
+        let body = filteredRecords.map(\.exportString).joined(separator: separator)
+        let full = header + separator + body + separator + "=== End of Log ==="
+
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(full, forType: .string)
     }
 }

@@ -27,12 +27,23 @@ final class EmailCommandInterpreter: @unchecked Sendable {
                 temperature: 0.0,
                 maxTokens: 512
             )
+            logger.info("Interpreter: raw LLM output [\(modelID)]: \(result.response)")
             let intents = Self.parseIntents(from: result.response)
             logger.info("Interpreter: parsed \(intents.count) intent(s) from command")
+            for (idx, intent) in intents.enumerated() {
+                logger.info("  Intent[\(idx)]: \(String(describing: intent))")
+            }
             return intents
         } catch {
             logger.error("Interpreter: OllamaService error — \(error.localizedDescription)")
-            return [.clarify(question: "I couldn't reach the local model. Is Ollama running?", options: [])]
+            let desc = error.localizedDescription
+            let message: String
+            if desc.contains("not found") {
+                message = "Model '\(modelID)' not found. Check Settings → Local Models."
+            } else {
+                message = "I couldn't reach the local model. Is Ollama running?"
+            }
+            return [.clarify(question: message, options: [])]
         }
     }
 
@@ -81,28 +92,63 @@ final class EmailCommandInterpreter: @unchecked Sendable {
     }
 
     static func parseIntents(from raw: String) -> [EmailCommandIntent] {
+        let parseLogger = Logger(subsystem: "com.gus", category: "IntentParser")
+
         // Strip markdown fences
-        let cleaned = raw
+        var cleaned = raw
             .trimmingCharacters(in: .whitespacesAndNewlines)
             .replacingOccurrences(of: "```json", with: "")
             .replacingOccurrences(of: "```", with: "")
             .trimmingCharacters(in: .whitespacesAndNewlines)
 
-        guard let data = cleaned.data(using: .utf8),
-              let array = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]],
-              !array.isEmpty else {
+        // If the LLM returned a single object (not wrapped in array), wrap it
+        if cleaned.hasPrefix("{") && !cleaned.hasPrefix("[") {
+            cleaned = "[\(cleaned)]"
+        }
+
+        guard let data = cleaned.data(using: .utf8) else {
+            parseLogger.error("parseIntents: Failed to convert cleaned output to UTF-8 data")
             return [.clarify(question: "I didn't understand that — could you rephrase?", options: [])]
         }
 
-        var results = [EmailCommandIntent]()
-        for obj in array {
-            if let intent = parseIntentObject(obj) {
-                results.append(intent)
+        // Try parsing as JSON array
+        if let array = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]], !array.isEmpty {
+            // Success — continue with parsing below
+            var results = [EmailCommandIntent]()
+            for obj in array {
+                if let intent = parseIntentObject(obj) {
+                    results.append(intent)
+                } else {
+                    parseLogger.warning("parseIntents: Failed to parse intent object: \(obj)")
+                }
+            }
+            return results.isEmpty
+                ? [.clarify(question: "I didn't understand that — could you rephrase?", options: [])]
+                : results
+        }
+
+        // JSON parse failed — log the raw output for debugging
+        parseLogger.error("parseIntents: JSON parse failed. Cleaned output: \(cleaned.prefix(500))")
+
+        // Last resort: try to extract JSON from prose (LLM sometimes wraps JSON in explanation)
+        if let bracketStart = cleaned.firstIndex(of: "["),
+           let bracketEnd = cleaned.lastIndex(of: "]") {
+            let jsonSlice = String(cleaned[bracketStart...bracketEnd])
+            if let sliceData = jsonSlice.data(using: .utf8),
+               let array = try? JSONSerialization.jsonObject(with: sliceData) as? [[String: Any]],
+               !array.isEmpty {
+                parseLogger.info("parseIntents: Recovered JSON from prose wrapper")
+                var results = [EmailCommandIntent]()
+                for obj in array {
+                    if let intent = parseIntentObject(obj) {
+                        results.append(intent)
+                    }
+                }
+                if !results.isEmpty { return results }
             }
         }
-        return results.isEmpty
-            ? [.clarify(question: "I didn't understand that — could you rephrase?", options: [])]
-            : results
+
+        return [.clarify(question: "I didn't understand that — could you rephrase?", options: [])]
     }
 
     private static func parseIntentObject(_ obj: [String: Any]) -> EmailCommandIntent? {

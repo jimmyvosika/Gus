@@ -70,4 +70,13 @@ struct EmailActionResult {
     let canUndo: Bool
     let ruleID: UUID?
     let taskID: UUID?
+
+    // Rich context
+    var senderName: String = ""
+    var senderAddress: String = ""
+    var emailSubject: String = ""
+    var emailSnippet: String = ""
+    var destinationFolder: String = ""
+    var succeeded: Bool = true
+    var errorDetail: String = ""
 }

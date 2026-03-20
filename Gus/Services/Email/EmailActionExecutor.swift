@@ -40,87 +40,170 @@ final class EmailActionExecutor: @unchecked Sendable {
         }
     }
 
+    // MARK: - Lookup Helper
+
+    /// Look up email message details from provider message IDs.
+    private func lookupEmails(_ ids: [String]) -> [EmailMessage] {
+        let all = (try? modelContext.fetch(FetchDescriptor<EmailMessage>())) ?? []
+        return ids.compactMap { id in all.first(where: { $0.providerMessageID == id }) }
+    }
+
+    /// Enrich an EmailActionResult with sender/subject/snippet from the first affected email.
+    private func enrich(_ result: EmailActionResult, emails: [EmailMessage] = [], destination: String = "") -> EmailActionResult {
+        var r = result
+        if let first = emails.first {
+            r.senderName = first.fromName
+            r.senderAddress = first.fromAddress
+            r.emailSubject = first.subject
+            r.emailSnippet = String(first.snippet.prefix(120))
+        }
+        if !destination.isEmpty {
+            r.destinationFolder = destination
+        }
+        return r
+    }
+
     // MARK: - Bulk Actions
 
     private func executeBulkAction(emailIDs: [String], action: BulkEmailAction, excludeIDs: [String]) async -> EmailActionResult {
         let targets = emailIDs.filter { !excludeIDs.contains($0) }
+        let emails = lookupEmails(targets)
         let actionType: String
         let canUndo: Bool
         var originalFolderID: String = ""
+        var destinationFolder: String = ""
+        var errorDetail: String = ""
+        var succeeded = true
 
         switch action {
         case .moveToFolder(let name):
             actionType = "bulkMove"
             canUndo = true
-            // Capture source folder ID from the first affected message before moving
-            if let firstID = targets.first {
-                let allMessages = (try? modelContext.fetch(FetchDescriptor<EmailMessage>())) ?? []
-                originalFolderID = allMessages.first(where: { $0.providerMessageID == firstID })?.serverFolderID ?? ""
+            destinationFolder = name
+            if let firstMsg = emails.first {
+                originalFolderID = firstMsg.serverFolderID
             }
             guard let folderID = resolveFolderID(name: name) else {
                 logger.warning("Executor: could not resolve folder '\(name)'")
-                return EmailActionResult(actionType: actionType, affectedEmailIDs: [], originalFolderID: "", summary: "Unknown folder: \(name)", canUndo: false, ruleID: nil, taskID: nil)
+                var result = EmailActionResult(actionType: actionType, affectedEmailIDs: [], originalFolderID: "", summary: "Unknown folder: \(name)", canUndo: false, ruleID: nil, taskID: nil, succeeded: false, errorDetail: "Could not resolve folder '\(name)'")
+                return enrich(result, emails: emails, destination: name)
             }
             for id in targets {
-                try? await provider.moveMessage(accessToken: accessToken, messageID: id, destinationFolderID: folderID)
+                do {
+                    try await provider.moveMessage(accessToken: accessToken, messageID: id, destinationFolderID: folderID)
+                } catch {
+                    errorDetail += "Move \(id) failed: \(error.localizedDescription); "
+                    succeeded = false
+                }
             }
         case .delete:
             actionType = "delete"
             canUndo = true
-            for id in targets { try? await provider.delete(accessToken: accessToken, messageID: id) }
+            destinationFolder = "Deleted Items"
+            for id in targets {
+                do {
+                    try await provider.delete(accessToken: accessToken, messageID: id)
+                } catch {
+                    errorDetail += "Delete \(id) failed: \(error.localizedDescription); "
+                    succeeded = false
+                }
+            }
         case .permanentDelete:
             actionType = "permanentDelete"
             canUndo = false
-            for id in targets { try? await provider.permanentDelete(accessToken: accessToken, messageID: id) }
+            destinationFolder = "[permanently deleted]"
+            for id in targets {
+                do {
+                    try await provider.permanentDelete(accessToken: accessToken, messageID: id)
+                } catch {
+                    errorDetail += "PermanentDelete \(id) failed: \(error.localizedDescription); "
+                    succeeded = false
+                }
+            }
         case .archive:
             actionType = "archive"
             canUndo = true
-            // Capture source folder ID from the first affected message before archiving
-            if let firstID = targets.first {
-                let allMessages = (try? modelContext.fetch(FetchDescriptor<EmailMessage>())) ?? []
-                originalFolderID = allMessages.first(where: { $0.providerMessageID == firstID })?.serverFolderID ?? ""
+            destinationFolder = "Archive"
+            if let firstMsg = emails.first {
+                originalFolderID = firstMsg.serverFolderID
             }
-            for id in targets { try? await provider.archive(accessToken: accessToken, messageID: id) }
+            for id in targets {
+                do {
+                    try await provider.archive(accessToken: accessToken, messageID: id)
+                } catch {
+                    errorDetail += "Archive \(id) failed: \(error.localizedDescription); "
+                    succeeded = false
+                }
+            }
         case .markRead:
             actionType = "markRead"
             canUndo = false
-            for id in targets { try? await provider.markRead(accessToken: accessToken, messageID: id, isRead: true) }
+            for id in targets {
+                try? await provider.markRead(accessToken: accessToken, messageID: id, isRead: true)
+            }
         }
 
         let summary = "\(actionType.capitalized) \(targets.count) email(s)"
-        return EmailActionResult(actionType: actionType, affectedEmailIDs: targets, originalFolderID: originalFolderID, summary: summary, canUndo: canUndo, ruleID: nil, taskID: nil)
+        var result = EmailActionResult(actionType: actionType, affectedEmailIDs: targets, originalFolderID: originalFolderID, summary: summary, canUndo: canUndo, ruleID: nil, taskID: nil, succeeded: succeeded, errorDetail: errorDetail)
+        return enrich(result, emails: emails, destination: destinationFolder)
     }
 
     // MARK: - Unsubscribe
 
     private func executeUnsubscribe(emailIDs: [String]) async -> EmailActionResult {
         var processed = [String]()
-        let emails = (try? modelContext.fetch(FetchDescriptor<EmailMessage>())) ?? []
+        var details = [String]()
+        let emails = lookupEmails(emailIDs)
         for emailID in emailIDs {
             if let message = emails.first(where: { $0.providerMessageID == emailID }),
                !message.unsubscribeURL.isEmpty {
-                await sendUnsubscribeRequest(url: message.unsubscribeURL)
+                let result = await sendUnsubscribeRequest(url: message.unsubscribeURL, sender: message.fromAddress)
                 processed.append(emailID)
+                details.append(result)
             } else {
+                let sender = emails.first(where: { $0.providerMessageID == emailID })?.fromAddress ?? emailID
+                details.append("⚠ \(sender): no unsubscribe link found")
                 logger.warning("Executor: no unsubscribeURL for email \(emailID)")
             }
         }
-        return EmailActionResult(actionType: "unsubscribe", affectedEmailIDs: processed, originalFolderID: "", summary: "Unsubscribed from \(processed.count) sender(s)", canUndo: false, ruleID: nil, taskID: nil)
+        let summary = "Unsubscribed from \(processed.count) sender(s). \(details.joined(separator: "; "))"
+        var result = EmailActionResult(actionType: "unsubscribe", affectedEmailIDs: processed, originalFolderID: "", summary: summary, canUndo: false, ruleID: nil, taskID: nil)
+        return enrich(result, emails: emails)
     }
 
-    private func sendUnsubscribeRequest(url: String) async {
-        guard let requestURL = URL(string: url) else { return }
-        if url.hasPrefix("https://") {
+    /// Returns a human-readable description of what happened.
+    private func sendUnsubscribeRequest(url: String, sender: String) async -> String {
+        guard let requestURL = URL(string: url) else {
+            logger.warning("Executor: invalid unsubscribe URL: \(url)")
+            return "⚠ \(sender): invalid URL"
+        }
+        if url.hasPrefix("https://") || url.hasPrefix("http://") {
             var request = URLRequest(url: requestURL)
             request.httpMethod = "POST"
             request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
             request.httpBody = "List-Unsubscribe=One-Click".data(using: .utf8)
-            _ = try? await URLSession.shared.data(for: request)
+            request.timeoutInterval = 10
+            do {
+                let (_, response) = try await URLSession.shared.data(for: request)
+                let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+                if (200..<400).contains(code) {
+                    logger.info("Executor: One-Click unsubscribe succeeded for \(sender) (HTTP \(code))")
+                    return "✓ \(sender): One-Click unsubscribe (HTTP \(code))"
+                } else {
+                    logger.warning("Executor: One-Click unsubscribe returned HTTP \(code) for \(sender)")
+                    return "⚠ \(sender): HTTP \(code) — may need manual unsubscribe"
+                }
+            } catch {
+                logger.warning("Executor: unsubscribe request failed for \(sender): \(error.localizedDescription)")
+                return "✗ \(sender): request failed — \(error.localizedDescription)"
+            }
         } else if url.hasPrefix("mailto:") {
-            // mailto: unsubscribe requires sending a blank email to the given address.
-            // Full compose-service integration is not implemented here; log a warning so
-            // the user knows manual action is needed.
-            logger.warning("Executor: mailto: unsubscribe not implemented, URL: \(url)")
+            let address = url.replacingOccurrences(of: "mailto:", with: "")
+            logger.warning("Executor: mailto: unsubscribe not automated, address: \(address)")
+            return "⚠ \(sender): mailto unsubscribe (send email to \(address) manually)"
+        } else {
+            logger.warning("Executor: unsupported unsubscribe URL scheme: \(url)")
+            return "⚠ \(sender): unsupported URL scheme"
         }
     }
 
@@ -162,14 +245,15 @@ final class EmailActionExecutor: @unchecked Sendable {
         task.statusRaw = "open"
         modelContext.insert(task)
         try? modelContext.save()
-        return EmailActionResult(actionType: "createTask", affectedEmailIDs: [emailID], originalFolderID: "", summary: "Task created: \(suggestedTitle)", canUndo: true, ruleID: nil, taskID: task.id)
+        var result = EmailActionResult(actionType: "createTask", affectedEmailIDs: [emailID], originalFolderID: "", summary: "Task created: \(suggestedTitle)", canUndo: true, ruleID: nil, taskID: task.id)
+        return enrich(result, emails: lookupEmails([emailID]))
     }
 
     // MARK: - Keep Email
 
     private func executeKeepEmail(emailID: String, preference: KeepPreference) -> EmailActionResult {
-        let emails = (try? modelContext.fetch(FetchDescriptor<EmailMessage>())) ?? []
-        if let message = emails.first(where: { $0.providerMessageID == emailID }) {
+        let emails = lookupEmails([emailID])
+        if let message = emails.first {
             let rule = EmailFilterRule(name: "Keep: \(message.fromName)")
             rule.fromPattern = "%\(message.fromAddress)%"
             rule.action = .label
@@ -180,16 +264,50 @@ final class EmailActionExecutor: @unchecked Sendable {
             }
             modelContext.insert(rule)
             try? modelContext.save()
-            return EmailActionResult(actionType: "keepEmail", affectedEmailIDs: [emailID], originalFolderID: "", summary: "Keep rule set for \(message.fromName)", canUndo: true, ruleID: rule.id, taskID: nil)
+            var result = EmailActionResult(actionType: "keepEmail", affectedEmailIDs: [emailID], originalFolderID: "", summary: "Keep rule set for \(message.fromName)", canUndo: true, ruleID: rule.id, taskID: nil)
+            return enrich(result, emails: emails)
         }
-        return EmailActionResult(actionType: "keepEmail", affectedEmailIDs: [], originalFolderID: "", summary: "Email not found", canUndo: false, ruleID: nil, taskID: nil)
+        return EmailActionResult(actionType: "keepEmail", affectedEmailIDs: [], originalFolderID: "", summary: "Email not found", canUndo: false, ruleID: nil, taskID: nil, succeeded: false, errorDetail: "Email not found in local database")
     }
 
     // MARK: - Helpers
 
+    /// Well-known folder aliases: the skill router and LLM may use different names
+    /// than what Exchange reports as the displayName.
+    private static let folderAliases: [String: [String]] = [
+        "junk email":    ["junkemail", "junk", "junk mail", "spam"],
+        "deleted items": ["deleteditems", "deleted", "trash", "bin"],
+        "sent items":    ["sentitems", "sent", "sent mail"],
+        "drafts":        ["draft"],
+        "inbox":         [],
+        "archive":       [],
+    ]
+
     private func resolveFolderID(name: String) -> String? {
         guard let service = folderService else { return nil }
         let folders = service.foldersForAccount(accountID)
-        return folders.first(where: { $0.displayName.lowercased() == name.lowercased() })?.folderID
+        let lower = name.lowercased()
+
+        // Direct match first
+        if let folder = folders.first(where: { $0.displayName.lowercased() == lower }) {
+            return folder.folderID
+        }
+
+        // Try well-known aliases
+        for (canonical, aliases) in Self.folderAliases {
+            if lower == canonical || aliases.contains(lower) {
+                if let folder = folders.first(where: { $0.displayName.lowercased() == canonical }) {
+                    return folder.folderID
+                }
+            }
+        }
+
+        // Try wellKnownName (Exchange provides this for some folders)
+        if let folder = folders.first(where: { !$0.wellKnownName.isEmpty && $0.wellKnownName.lowercased() == lower }) {
+            return folder.folderID
+        }
+
+        logger.warning("Executor: no folder found for '\(name)'. Available: \(folders.map(\.displayName).joined(separator: ", "))")
+        return nil
     }
 }

@@ -13,7 +13,15 @@ final class EmailActionLedger {
         self.modelContext = modelContext
     }
 
-    func record(_ result: EmailActionResult, triggerDescription: String, modelID: String, folderContext: String) {
+    func record(
+        _ result: EmailActionResult,
+        triggerDescription: String,
+        modelID: String,
+        folderContext: String,
+        routingMethod: String = "",
+        skillPatternMatched: String = "",
+        llmRawOutput: String = ""
+    ) {
         let record = EmailActionRecord()
         modelContext.insert(record)
         record.actionType = result.actionType
@@ -27,6 +35,21 @@ final class EmailActionLedger {
         record.undoDeadline = result.canUndo ? Date().addingTimeInterval(undoWindowSeconds) : nil
         record.undoExecuted = false
         record.folderContext = folderContext
+
+        // Rich context from executor
+        record.senderName = result.senderName
+        record.senderAddress = result.senderAddress
+        record.emailSubject = result.emailSubject
+        record.emailSnippet = result.emailSnippet
+        record.destinationFolder = result.destinationFolder
+        record.succeeded = result.succeeded
+        record.errorDetail = result.errorDetail
+
+        // Routing context from command bar
+        record.routingMethod = routingMethod
+        record.skillPatternMatched = skillPatternMatched
+        record.llmRawOutput = llmRawOutput
+
         do {
             try modelContext.save()
         } catch {
@@ -43,7 +66,7 @@ final class EmailActionLedger {
         return (try? modelContext.fetch(descriptor)) ?? []
     }
 
-    /// Full-text search across summary, trigger description, and action type.
+    /// Full-text search across summary, trigger description, sender, and subject.
     func query(containing filter: String) -> [EmailActionRecord] {
         let descriptor = FetchDescriptor<EmailActionRecord>(
             sortBy: [SortDescriptor(\.timestamp, order: .reverse)]
@@ -53,7 +76,10 @@ final class EmailActionLedger {
         return all.filter {
             $0.summary.lowercased().contains(lowered) ||
             $0.triggerDescription.lowercased().contains(lowered) ||
-            $0.actionType.lowercased().contains(lowered)
+            $0.actionType.lowercased().contains(lowered) ||
+            $0.senderName.lowercased().contains(lowered) ||
+            $0.senderAddress.lowercased().contains(lowered) ||
+            $0.emailSubject.lowercased().contains(lowered)
         }
     }
 
@@ -72,6 +98,16 @@ final class EmailActionLedger {
         } catch {
             logger.error("Ledger: failed to save undo — \(error.localizedDescription)")
         }
+    }
+
+    func clearAll() {
+        let descriptor = FetchDescriptor<EmailActionRecord>()
+        guard let all = try? modelContext.fetch(descriptor) else { return }
+        for record in all {
+            modelContext.delete(record)
+        }
+        try? modelContext.save()
+        logger.info("Ledger: cleared all \(all.count) records")
     }
 
     private func fetchRecord(id: UUID) -> EmailActionRecord? {
