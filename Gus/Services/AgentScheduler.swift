@@ -381,11 +381,54 @@ final class AgentScheduler: @unchecked Sendable {
 
     // MARK: - Agent Task Auto-Pickup
 
+    /// Query OutcomeRecord for a task and compute a learning signal adjustment.
+    /// Returns (adjustment, description) where adjustment is typically -10 to +5.
+    private func computeLearningSignalAdjustment(taskID: UUID) -> (adjustment: Double, description: String) {
+        let descriptor = FetchDescriptor<OutcomeRecord>(
+            predicate: #Predicate { $0.taskID == taskID }
+        )
+        guard let records = try? modelContext.fetch(descriptor), !records.isEmpty else {
+            return (0, "no outcome history")
+        }
+        
+        // Weight outcomes by recency (recent outcomes matter more)
+        let now = Date()
+        var weightedScore: Double = 0
+        var totalWeight: Double = 0
+        
+        for record in records {
+            let ageDays = now.timeIntervalSince(record.recordedAt) / 86400.0
+            let recencyWeight = max(0.1, 1.0 - (ageDays / 90.0)) // Decay over 90 days
+            let signalWeight = record.weight
+            let combinedWeight = recencyWeight * signalWeight
+            
+            weightedScore += record.signal.qualityScore * combinedWeight
+            totalWeight += combinedWeight
+        }
+        
+        guard totalWeight > 0 else {
+            return (0, "no weighted outcomes")
+        }
+        
+        let avgQuality = weightedScore / totalWeight
+        // Map quality (0-100) to adjustment (-10 to +5)
+        // 100 (accepted) → +5, 50 (neutral) → 0, 10 (reopened) → -10
+        let adjustment = ((avgQuality - 50.0) / 50.0) * 7.5 // Scale to roughly -7.5 to +7.5, then clamp
+        let clampedAdjustment = max(-10.0, min(5.0, adjustment))
+        
+        let signalCount = records.count
+        let description = String(format: "outcome history: %.0f%% avg (n=%d, adj=%.1f)", avgQuality, signalCount, clampedAdjustment)
+        
+        return (clampedAdjustment, description)
+    }
+
     /// Compute a human-readable breakdown of task scoring factors for DecisionRecord reasoning.
     private func computeScoringBreakdown(
         task: ProjectTask,
         score: Double,
-        resourceWeight: ResourceWeight
+        resourceWeight: ResourceWeight,
+        learningAdjustment: Double = 0,
+        learningDescription: String = ""
     ) -> String {
         var factors: [String] = []
         
@@ -443,6 +486,13 @@ final class AgentScheduler: @unchecked Sendable {
             factors.append("in-progress bonus (+5)")
         }
         
+        // 7. Learning signal (Phase B Slice 2)
+        if learningAdjustment != 0 {
+            factors.append(String(format: "learning signal (%@, %.1f)", learningDescription, learningAdjustment))
+        } else if !learningDescription.isEmpty {
+            factors.append(String(format: "learning signal (%@)", learningDescription))
+        }
+        
         return String(format: "Score: %.2f. Factors: %@", score, factors.joined(separator: ", "))
     }
 
@@ -470,9 +520,9 @@ final class AgentScheduler: @unchecked Sendable {
         }
         guard !eligible.isEmpty else { return }
 
-        // Score candidates with TaskScorer and sort descending
+        // Score candidates with TaskScorer, then augment with learning signals (Phase B Slice 2)
         let resourceWeight = ResourceWeight.lightweight // default for pickup scoring
-        let scored: [(ProjectTask, Double)] = eligible.map { task in
+        let scored: [(ProjectTask, Double, Double, String)] = eligible.map { task in
             let scorable = TaskScorer.ScorableTask(
                 taskID: task.id,
                 isUrgent: task.isUrgent,
@@ -483,28 +533,42 @@ final class AgentScheduler: @unchecked Sendable {
                 ownerRaw: task.ownerRaw,
                 progressRaw: task.progressRaw
             )
-            return (task, TaskScorer.score(scorable))
-        }.sorted { $0.1 > $1.1 }
+            let baseScore = TaskScorer.score(scorable)
+            
+            // Phase B Slice 2: Augment with learning signal (bounded, non-breaking)
+            let (learningAdjustment, learningDescription) = computeLearningSignalAdjustment(taskID: task.id)
+            let finalScore = baseScore + learningAdjustment
+            
+            return (task, baseScore, learningAdjustment, learningDescription)
+        }.sorted { $0.1 + $0.2 > $1.1 + $1.2 } // Sort by final score (base + learning)
 
         // Start pipelines while budget allows (new pipelines start lightweight)
         var remainingUnits = availableUnits
-        for (task, score) in scored {
+        for (task, baseScore, learningAdjustment, learningDescription) in scored {
             let cost = ResourceWeight.lightweight.capacityUnits // New pipelines start lightweight
             guard remainingUnits >= cost else { break }
             
-            // Phase B Slice 1: Create DecisionRecord for task selection traceability
-            let breakdown = computeScoringBreakdown(task: task, score: score, resourceWeight: resourceWeight)
+            let finalScore = baseScore + learningAdjustment
+            
+            // Phase B Slice 1+2: Create DecisionRecord for task selection traceability (includes learning signal)
+            let breakdown = computeScoringBreakdown(
+                task: task,
+                score: finalScore,
+                resourceWeight: resourceWeight,
+                learningAdjustment: learningAdjustment,
+                learningDescription: learningDescription
+            )
             let record = DecisionRecord(
                 initiator: "agent_scheduler",
                 sourceCommand: task.title,
                 chosenProvider: "task_scorer",
-                chosenModel: String(format: "score_%.2f", score),
-                alternativesConsidered: scored.filter { $0.0.id != task.id }.map { String(format: "%@ (%.2f)", $0.0.title, $0.1) },
+                chosenModel: String(format: "score_%.2f", finalScore),
+                alternativesConsidered: scored.filter { $0.0.id != task.id }.map { String(format: "%@ (%.2f)", $0.0.title, $0.1 + $0.2) },
                 selectionReasoning: breakdown,
                 modelExecutionMode: "local",
                 escalationOccurred: false,
                 escalationReason: nil,
-                confidence: min(1.0, max(0.0, score / 100.0)), // Normalize score to 0-1 range (rough heuristic)
+                confidence: min(1.0, max(0.0, finalScore / 100.0)), // Normalize score to 0-1 range (rough heuristic)
                 reasoningSummary: breakdown,
                 confidenceSource: DecisionRecord.confidenceSourceHeuristic,
                 fallbackUsed: false,
@@ -535,7 +599,7 @@ final class AgentScheduler: @unchecked Sendable {
             
             startAgentPipeline(for: task.id)
             remainingUnits -= cost
-            logger.info("Auto-picked up AI task for pipeline: \(task.title) (\(task.id)), score: \(score)")
+            logger.info("Auto-picked up AI task for pipeline: \(task.title) (\(task.id)), base: \(baseScore), learning: \(learningAdjustment), final: \(finalScore)")
         }
     }
 
