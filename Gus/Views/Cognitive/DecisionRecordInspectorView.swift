@@ -1,0 +1,276 @@
+import SwiftUI
+import SwiftData
+
+/// Reusable view for inspecting DecisionRecords.
+/// Shows required fields: timestamp, command, model, confidence, safety/verifier outcomes,
+/// fallback, persistence status, execution outcome.
+struct DecisionRecordInspectorView: View {
+    @Bindable var viewModel: DecisionRecordInspectorViewModel
+    @Environment(\.dismiss) private var dismiss
+    
+    var body: some View {
+        NavigationStack {
+            Group {
+                if viewModel.isLoading {
+                    ProgressView("Loading decision records...")
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else if viewModel.records.isEmpty {
+                    ContentUnavailableView(
+                        "No Decision Records",
+                        systemImage: "doc.text.magnifyingglass",
+                        description: Text("No decision records found. Records are created when using the cognitive layer.")
+                    )
+                } else {
+                    List {
+                        ForEach(viewModel.records, id: \.id) { record in
+                            recordRow(record)
+                        }
+                    }
+                }
+            }
+            .navigationTitle("Decision Records")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Close") {
+                        dismiss()
+                    }
+                }
+                ToolbarItem(placement: .primaryAction) {
+                    Button {
+                        viewModel.loadRecent()
+                    } label: {
+                        Image(systemName: "arrow.clockwise")
+                    }
+                }
+            }
+            .task {
+                viewModel.loadRecent()
+            }
+        }
+        .frame(minWidth: 600, minHeight: 400)
+    }
+    
+    @ViewBuilder
+    private func recordRow(_ record: DecisionRecord) -> some View {
+        Section {
+            VStack(alignment: .leading, spacing: 12) {
+                // Header: Timestamp + Persistence Status
+                HStack {
+                    Label(viewModel.formatTimestamp(record.timestamp), systemImage: "clock")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    persistenceBadge(record)
+                }
+                
+                // Command
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Command")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Text(record.sourceCommand)
+                        .font(.system(size: 13, weight: .medium))
+                        .textSelection(.enabled)
+                }
+                
+                // Model Selection
+                HStack(spacing: 16) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Model")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Text("\(record.chosenProvider) / \(record.chosenModel)")
+                            .font(.system(size: 12))
+                    }
+                    
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Confidence")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        HStack(spacing: 4) {
+                            Text(viewModel.formatConfidence(record.confidence))
+                                .font(.system(size: 12, weight: .semibold))
+                            confidenceIndicator(record.confidence)
+                        }
+                    }
+                }
+                
+                // Safety & Verifier Outcomes
+                HStack(spacing: 16) {
+                    outcomeBadge(
+                        label: "Safety",
+                        value: record.safetyOutcome.rawValue.capitalized,
+                        color: safetyColor(record.safetyOutcome)
+                    )
+                    
+                    if let verifier = record.verifierOutcome {
+                        outcomeBadge(
+                            label: "Verifier",
+                            value: verifier.rawValue.capitalized,
+                            color: verifierColor(verifier)
+                        )
+                    }
+                    
+                    outcomeBadge(
+                        label: "Execution",
+                        value: record.executionOutcome.rawValue.capitalized,
+                        color: executionColor(record.executionOutcome)
+                    )
+                }
+                
+                // Fallback indicator
+                if record.fallbackUsed {
+                    HStack(spacing: 4) {
+                        Image(systemName: "arrow.triangle.2.circlepath")
+                            .font(.system(size: 10))
+                        Text("Fallback used")
+                            .font(.caption)
+                        if let path = record.fallbackPath, !path.isEmpty {
+                            Text("(\(path.joined(separator: " → ")))")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .foregroundStyle(.orange)
+                }
+                
+                // Policy decision (if present)
+                if let policyDecision = record.policyDecision {
+                    HStack(spacing: 4) {
+                        Image(systemName: policyDecision == "deny" ? "xmark.shield.fill" : "checkmark.shield.fill")
+                            .font(.system(size: 10))
+                        Text("Policy: \(policyDecision.capitalized)")
+                            .font(.caption)
+                        if let reason = record.policyReason {
+                            Text("— \(reason)")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .foregroundStyle(policyDecision == "deny" ? .red : .green)
+                }
+                
+                // Reasoning summary
+                if !record.reasoningSummary.isEmpty {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Reasoning")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Text(record.reasoningSummary)
+                            .font(.system(size: 12))
+                            .foregroundStyle(.secondary)
+                            .textSelection(.enabled)
+                    }
+                }
+                
+                // Affected resources
+                if !record.affectedResourceIDs.isEmpty {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Affected Resources")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Text(record.affectedResourceIDs.joined(separator: ", "))
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                            .textSelection(.enabled)
+                    }
+                }
+                
+                // Error detail (if present)
+                if let error = record.errorDetail {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Error")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Text(error)
+                            .font(.system(size: 11))
+                            .foregroundStyle(.red)
+                            .textSelection(.enabled)
+                    }
+                }
+                
+                // Cost (if > 0)
+                if record.estimatedCostCents > 0 {
+                    HStack {
+                        Text("Estimated Cost:")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Text(viewModel.formatCost(record.estimatedCostCents))
+                            .font(.system(size: 12, weight: .medium))
+                    }
+                }
+            }
+            .padding(.vertical, 4)
+        }
+    }
+    
+    @ViewBuilder
+    private func persistenceBadge(_ record: DecisionRecord) -> some View {
+        let isPersisted = viewModel.isPersisted(record)
+        HStack(spacing: 4) {
+            Image(systemName: isPersisted ? "checkmark.circle.fill" : "circle")
+                .font(.system(size: 9))
+            Text(isPersisted ? "Persisted" : "Ephemeral")
+                .font(.caption2)
+        }
+        .foregroundStyle(isPersisted ? .green : .secondary)
+        .padding(.horizontal, 6)
+        .padding(.vertical, 2)
+        .background(isPersisted ? Color.green.opacity(0.1) : Color.secondary.opacity(0.1), in: Capsule())
+    }
+    
+    @ViewBuilder
+    private func confidenceIndicator(_ confidence: Double) -> some View {
+        Circle()
+            .fill(confidenceColor(confidence))
+            .frame(width: 8, height: 8)
+    }
+    
+    @ViewBuilder
+    private func outcomeBadge(label: String, value: String, color: Color) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(label)
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+            Text(value)
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(color)
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 4)
+        .background(color.opacity(0.1), in: RoundedRectangle(cornerRadius: 4))
+    }
+    
+    private func confidenceColor(_ confidence: Double) -> Color {
+        if confidence >= 0.8 { return .green }
+        if confidence >= 0.5 { return .orange }
+        return .red
+    }
+    
+    private func safetyColor(_ outcome: DecisionRecord.SafetyOutcome) -> Color {
+        switch outcome {
+        case .approved: return .green
+        case .denied: return .red
+        case .asked: return .orange
+        case .bypassed: return .secondary
+        }
+    }
+    
+    private func verifierColor(_ outcome: DecisionRecord.VerifierOutcome) -> Color {
+        switch outcome {
+        case .passed: return .green
+        case .failed: return .red
+        case .ambiguous: return .orange
+        case .skipped: return .secondary
+        }
+    }
+    
+    private func executionColor(_ outcome: DecisionRecord.ExecutionOutcome) -> Color {
+        switch outcome {
+        case .succeeded: return .green
+        case .failed: return .red
+        case .partial: return .orange
+        case .cancelled: return .secondary
+        }
+    }
+}

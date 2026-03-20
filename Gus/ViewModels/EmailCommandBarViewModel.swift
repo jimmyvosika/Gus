@@ -12,6 +12,7 @@ final class EmailCommandBarViewModel {
     var response: EmailCommandResponse? = nil
     var toastMessage: String? = nil
     var showLogPanel: Bool = false
+    var showDecisionRecordInspector: Bool = false
     var pendingUndoRecordID: UUID? = nil
     var lastRouteType: EmailExecutionRouteType = .manual
     var lastConfidence: Double = 1.0
@@ -254,6 +255,7 @@ final class EmailCommandBarViewModel {
     
     private func processViaCognitiveLayer(command: String, cognitiveEngine: CognitiveEngine) async {
         guard executor != nil else { return }
+        _ = cognitiveEngine  // Acknowledge parameter usage
         
         // Build cognitive context
         let cognitiveContext = ContextBuilder.buildFromEmail(

@@ -48,6 +48,19 @@ struct EmailCommandBar: View {
             }
             .buttonStyle(.plain)
             .help("Activity Log")
+            
+            // Decision Records inspector (only when cognitive layer is enabled)
+            if viewModel.useCognitiveLayer {
+                Button {
+                    viewModel.showDecisionRecordInspector = true
+                } label: {
+                    Image(systemName: "brain.head.profile")
+                        .font(.system(size: 14))
+                        .foregroundStyle(Color.secondary.opacity(0.5))
+                }
+                .buttonStyle(.plain)
+                .help("Decision Records")
+            }
             if viewModel.isProcessing {
                 ProgressView().scaleEffect(0.7)
             } else {

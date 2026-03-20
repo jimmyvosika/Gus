@@ -40,6 +40,17 @@ struct EmailInboxView: View {
                 AutomationApprovalQueueView(viewModel: automationQueueViewModel)
             }
         }
+        .sheet(isPresented: Binding(
+            get: { commandBarViewModel?.showDecisionRecordInspector ?? false },
+            set: { commandBarViewModel?.showDecisionRecordInspector = $0 }
+        )) {
+            DecisionRecordInspectorView(
+                viewModel: DecisionRecordInspectorViewModel(
+                    decisionPersistence: DecisionPersistence(modelContext: modelContext),
+                    modelContext: modelContext
+                )
+            )
+        }
         .onAppear {
             viewModel.refresh()
             configureCommandBar()
