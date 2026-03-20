@@ -75,6 +75,14 @@ struct DecisionRecordInspectorView: View {
                         .font(.system(size: 13, weight: .medium))
                         .textSelection(.enabled)
                 }
+
+                HStack(spacing: 6) {
+                    Text("Initiator:")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Text(record.initiator.replacingOccurrences(of: "_", with: " ").capitalized)
+                        .font(.caption)
+                }
                 
                 // Model Selection (only show if not skill path)
                 if record.chosenProvider != "skill" {

@@ -186,6 +186,25 @@ final class CognitiveLayerTests: XCTestCase {
         XCTAssertFalse(context.visibleEmailSummaries.isEmpty)
         XCTAssertEqual(context.accountID, accountID)
     }
+
+    @MainActor
+    func testContextBuilderFromTaskIntake() {
+        let context = ContextBuilder.buildFromTaskIntake(
+            taskTitle: "Implement OAuth callback",
+            projectName: "Gus",
+            taskSpecSummary: "Add callback route and token exchange",
+            taskSuccessCriteria: ["Callback works", "Token persisted"],
+            recentTaskMessages: ["Need to support Google", "Reuse existing keychain helper"],
+            attachmentSummaries: ["spec.md: OAuth flow notes"],
+            projectIntelSnippets: ["Auth stack: Swift + OAuthService"],
+            projectID: UUID()
+        )
+        XCTAssertEqual(context.taskTitle, "Implement OAuth callback")
+        XCTAssertEqual(context.projectName, "Gus")
+        XCTAssertFalse(context.taskSuccessCriteria.isEmpty)
+        XCTAssertFalse(context.recentTaskMessages.isEmpty)
+        XCTAssertFalse(context.attachmentSummaries.isEmpty)
+    }
     
     // MARK: - Feature Flag Routing Tests
     
@@ -378,6 +397,26 @@ final class CognitiveLayerTests: XCTestCase {
         XCTAssertTrue(record.escalationOccurred)
         XCTAssertEqual(record.confidenceSource, "model")
         XCTAssertTrue(record.fallbackUsed)
+    }
+
+    @MainActor
+    func testTaskIntakeDecisionRecordShouldPersistWhenTaskAffected() {
+        let persistence = DecisionPersistence(modelContext: context)
+        let record = DecisionRecord(
+            initiator: "task_intake",
+            sourceCommand: "Generate intake questions",
+            chosenProvider: "ollama",
+            chosenModel: "llama3.2",
+            modelExecutionMode: "local",
+            escalationOccurred: false,
+            confidence: 0.74,
+            reasoningSummary: "Task intake generate_questions interpreted via orchestrator",
+            confidenceSource: "model",
+            safetyOutcome: .bypassed,
+            executionOutcome: .succeeded,
+            affectedResourceIDs: ["task:\(UUID().uuidString)"]
+        )
+        XCTAssertTrue(persistence.shouldPersist(record), "Task-side cognitive records with task IDs should persist")
     }
     
     // MARK: - Verifier Outcome Tests
