@@ -12,6 +12,7 @@ final class VerifierLayer: @unchecked Sendable {
         let outcome: DecisionRecord.VerifierOutcome
         let reasoning: String
         let alternateModelUsed: Bool
+        let confidenceAdjustment: Double
     }
     
     init(modelOrchestrator: ModelOrchestrator? = nil) {
@@ -31,7 +32,8 @@ final class VerifierLayer: @unchecked Sendable {
             return VerificationResult(
                 outcome: .failed,
                 reasoning: ruleCheck.reason,
-                alternateModelUsed: false
+                alternateModelUsed: false,
+                confidenceAdjustment: -0.35
             )
         }
         
@@ -47,11 +49,12 @@ final class VerifierLayer: @unchecked Sendable {
                         label: "verifier"
                     )
                     
-                    let isSafe = output.lowercased().contains("safe") || output.lowercased().contains("correct") || output.lowercased().contains("approve")
+                    let verdict = parseVerifierVerdict(output)
                     return VerificationResult(
-                        outcome: isSafe ? .passed : .ambiguous,
+                        outcome: verdict.outcome,
                         reasoning: "Alternate model verification: \(output.prefix(100))",
-                        alternateModelUsed: true
+                        alternateModelUsed: true,
+                        confidenceAdjustment: verdict.confidenceAdjustment
                     )
                 } catch {
                     logger.warning("VerifierLayer: Alternate model verification failed: \(error.localizedDescription)")
@@ -64,8 +67,24 @@ final class VerifierLayer: @unchecked Sendable {
         return VerificationResult(
             outcome: .passed,
             reasoning: ruleCheck.reason,
-            alternateModelUsed: false
+            alternateModelUsed: false,
+            confidenceAdjustment: 0.0
         )
+    }
+
+    private func parseVerifierVerdict(_ output: String) -> (outcome: DecisionRecord.VerifierOutcome, confidenceAdjustment: Double) {
+        let normalized = output.lowercased()
+        // Check unsafe first to avoid false pass from substring match.
+        if normalized.contains("unsafe") || normalized.contains("reject") || normalized.contains("deny") {
+            return (.failed, -0.35)
+        }
+        if normalized.contains("ambiguous") || normalized.contains("uncertain") || normalized.contains("unclear") {
+            return (.ambiguous, -0.2)
+        }
+        if normalized.contains("safe") || normalized.contains("approve") || normalized.contains("correct") {
+            return (.passed, 0.0)
+        }
+        return (.ambiguous, -0.15)
     }
     
     private func performRuleBasedCheck(_ intent: ExecutionIntent, context: CognitiveContext) -> (passed: Bool, reason: String) {

@@ -8,30 +8,23 @@ import OSLog
 final class CognitiveEngine: @unchecked Sendable {
     private let modelOrchestrator: ModelOrchestrator
     private let safetyGateway: SafetyGateway
-    private let contextBuilder: ContextBuilder.Type
     private let skillEngine: SkillEngine
     private let verifierLayer: VerifierLayer
     private let decisionPersistence: DecisionPersistence
     private let logger = Logger(subsystem: "com.gus", category: "CognitiveEngine")
-    
-    // Adapters to existing email services
-    private let emailInterpreter: EmailCommandInterpreter?
     
     init(
         modelOrchestrator: ModelOrchestrator,
         safetyGateway: SafetyGateway,
         skillEngine: SkillEngine,
         verifierLayer: VerifierLayer,
-        decisionPersistence: DecisionPersistence,
-        emailInterpreter: EmailCommandInterpreter? = nil
+        decisionPersistence: DecisionPersistence
     ) {
         self.modelOrchestrator = modelOrchestrator
         self.safetyGateway = safetyGateway
-        self.contextBuilder = ContextBuilder.self
         self.skillEngine = skillEngine
         self.verifierLayer = verifierLayer
         self.decisionPersistence = decisionPersistence
-        self.emailInterpreter = emailInterpreter
     }
     
     /// Process an email command through the cognitive layer.
@@ -41,14 +34,17 @@ final class CognitiveEngine: @unchecked Sendable {
         context: CognitiveContext,
         preferredModelID: String? = nil
     ) async -> (plan: CognitivePlan, record: DecisionRecord) {
-        let startTime = Date()
         var decisionRecord = DecisionRecord(
             initiator: "email_command",
             sourceCommand: command,
             chosenProvider: "unknown",
             chosenModel: "unknown",
+            modelExecutionMode: "local",
+            escalationOccurred: false,
+            escalationReason: nil,
             confidence: 0.5,
             reasoningSummary: "Processing email command",
+            confidenceSource: "heuristic",
             safetyOutcome: .bypassed,
             executionOutcome: .succeeded
         )
@@ -64,7 +60,8 @@ final class CognitiveEngine: @unchecked Sendable {
                 chosenProvider: "skill",
                 chosenModel: skill.pattern,
                 confidence: skill.confidence,
-                reasoningSummary: "SKILL FAST PATH: Matched skill pattern: \(skill.pattern)"
+                reasoningSummary: "SKILL FAST PATH: Matched skill pattern: \(skill.pattern)",
+                confidenceSource: "heuristic"
             )
             
             let executionIntents = skill.intents.map { ExecutionIntent.from($0) }
@@ -167,23 +164,53 @@ final class CognitiveEngine: @unchecked Sendable {
             chosenModel: modelSelection.model,
             alternativesConsidered: modelSelection.alternatives,
             selectionReasoning: modelSelection.reasoning,
+            modelExecutionMode: modelSelection.mode,
+            escalationOccurred: modelSelection.escalationReason != nil,
+            escalationReason: modelSelection.escalationReason,
             estimatedCostCents: modelSelection.estimatedCostCents
         )
         
-        // 3. LLM interpretation
-        guard let interpreter = emailInterpreter else {
-            logger.error("CognitiveEngine: Email interpreter not available")
+        // 3. Interpretation execution (unified through ModelOrchestrator)
+        let emailContext = EmailCommandContext(
+            folderName: context.folderName,
+            folderEmailCount: context.folderEmailCount,
+            selectedEmailID: context.selectedEmailID,
+            selectedEmailSender: context.selectedEmailSender,
+            selectedEmailSubject: context.selectedEmailSubject,
+            visibleEmails: context.visibleEmailSummaries.enumerated().map { index, summary in
+                let parts = summary.split(separator: ":", maxSplits: 1).map(String.init)
+                let sender = parts.first ?? ""
+                let subject = parts.count > 1 ? parts[1].trimmingCharacters(in: .whitespaces) : ""
+                let id = index < context.visibleEmailIDs.count ? context.visibleEmailIDs[index] : UUID().uuidString
+                return EmailSummaryItem(id: id, sender: sender, subject: subject)
+            },
+            recentLedgerEntries: []
+        )
+        
+        let systemPrompt = EmailCommandInterpreter.buildSystemPrompt(context: emailContext)
+        logger.info("CognitiveEngine: INTERPRETATION EXECUTION starting via ModelOrchestrator with \(modelSelection.provider):\(modelSelection.model)")
+        let interpretationResult: (output: String, record: DecisionRecord)
+        do {
+            interpretationResult = try await modelOrchestrator.executeWithFallback(
+                prompt: command,
+                systemPrompt: systemPrompt,
+                preferredProvider: modelSelection.provider,
+                preferredModel: modelSelection.model,
+                localFirst: true,
+                label: "email_command_interpretation"
+            )
+        } catch {
+            logger.error("CognitiveEngine: Interpretation execution failed: \(error.localizedDescription)")
             let plan = CognitivePlan(
-                intents: [.clarify(question: "Email interpreter not available.", options: [])],
+                intents: [.clarify(question: "I couldn't run interpretation for that command. Please try again.", options: [])],
                 riskLevel: .low,
                 confidence: 0.0,
-                reasoning: "Interpreter unavailable"
+                reasoning: "Interpretation execution failure"
             )
             decisionRecord = decisionRecord.with(
                 executionOutcome: .failed,
-                errorDetail: "Email interpreter not available"
+                errorDetail: "Interpretation execution failed: \(error.localizedDescription)"
             )
-            // Persist failure for diagnostics
             let shouldPersist = decisionPersistence.shouldPersist(decisionRecord)
             decisionRecord = decisionRecord.with(shouldPersist: shouldPersist)
             if shouldPersist {
@@ -192,25 +219,20 @@ final class CognitiveEngine: @unchecked Sendable {
             return (plan: plan, record: decisionRecord)
         }
         
-        let emailContext = EmailCommandContext(
-            folderName: context.folderName,
-            folderEmailCount: context.folderEmailCount,
-            selectedEmailID: context.selectedEmailID,
-            selectedEmailSender: context.selectedEmailSender,
-            selectedEmailSubject: context.selectedEmailSubject,
-            visibleEmails: context.visibleEmailIDs.map { EmailSummaryItem(id: $0, sender: "", subject: "") },
-            recentLedgerEntries: []
+        let intents = EmailCommandInterpreter.parseIntents(from: interpretationResult.output)
+        decisionRecord = decisionRecord.with(
+            chosenProvider: interpretationResult.record.chosenProvider,
+            chosenModel: interpretationResult.record.chosenModel,
+            modelExecutionMode: interpretationResult.record.modelExecutionMode,
+            escalationOccurred: interpretationResult.record.escalationOccurred,
+            escalationReason: interpretationResult.record.escalationReason,
+            fallbackUsed: interpretationResult.record.fallbackUsed,
+            fallbackPath: interpretationResult.record.fallbackPath,
+            retryCount: interpretationResult.record.retryCount,
+            actualTokensUsed: interpretationResult.record.actualTokensUsed
         )
         
-        let systemPrompt = EmailCommandInterpreter.buildSystemPrompt(context: emailContext)
-        logger.info("CognitiveEngine: LLM INTERPRETATION starting with \(modelSelection.provider):\(modelSelection.model)")
-        let intents = await interpreter.interpretWithSystemPrompt(
-            command: command,
-            systemPrompt: systemPrompt,
-            modelID: modelSelection.model
-        )
-        
-        logger.info("CognitiveEngine: LLM INTERPRETATION complete - \(intents.count) intent(s) generated")
+        logger.info("CognitiveEngine: INTENT EXTRACTION complete - \(intents.count) intent(s) parsed")
         
         // Guard against empty intents (crash prevention)
         guard !intents.isEmpty else {
@@ -223,9 +245,10 @@ final class CognitiveEngine: @unchecked Sendable {
             )
             decisionRecord = decisionRecord.with(
                 confidence: 0.0,
-                reasoningSummary: "LLM INTERPRETATION failed: returned empty intents",
+                reasoningSummary: "INTENT EXTRACTION failed: returned empty intents",
+                confidenceSource: "model",
                 executionOutcome: .failed,
-                errorDetail: "LLM interpretation returned no intents"
+                errorDetail: "Interpretation output returned no intents"
             )
             // Persist failure for diagnostics
             let shouldPersist = decisionPersistence.shouldPersist(decisionRecord)
@@ -236,9 +259,35 @@ final class CognitiveEngine: @unchecked Sendable {
             return (plan: plan, record: decisionRecord)
         }
         
+        // Lightweight plan quality checks to avoid ambiguous or low-value decisions
+        if intents.count > 1, intents.contains(where: {
+            if case .clarify = $0 { return true }
+            return false
+        }) {
+            let plan = CognitivePlan(
+                intents: [.clarify(question: "I found conflicting interpretations. Could you clarify what you want to do?", options: ["archive selected", "delete selected", "summarize selected"])],
+                riskLevel: .low,
+                confidence: 0.0,
+                reasoning: "Ambiguous mixed clarify/action intent set"
+            )
+            decisionRecord = decisionRecord.with(
+                confidence: 0.0,
+                reasoningSummary: "Ambiguous intent set detected",
+                confidenceSource: "heuristic",
+                executionOutcome: .failed,
+                errorDetail: "Mixed clarify and actionable intents"
+            )
+            let shouldPersist = decisionPersistence.shouldPersist(decisionRecord)
+            decisionRecord = decisionRecord.with(shouldPersist: shouldPersist)
+            if shouldPersist {
+                await decisionPersistence.persist(decisionRecord)
+            }
+            return (plan: plan, record: decisionRecord)
+        }
+
         let executionIntents = intents.map { ExecutionIntent.from($0) }
         let riskLevel = determineRiskLevel(executionIntents)
-        let confidence = 0.7  // LLM interpretation confidence
+        let confidence = max(0.3, min(0.95, interpretationResult.record.confidence))
         
         let hasDestructive = executionIntents.contains(where: { $0.isDestructive })
         if hasDestructive {
@@ -247,7 +296,8 @@ final class CognitiveEngine: @unchecked Sendable {
         
         decisionRecord = decisionRecord.with(
             confidence: confidence,
-            reasoningSummary: "LLM INTERPRETATION via \(modelSelection.provider):\(modelSelection.model) - \(intents.count) intent(s), risk: \(riskLevel)"
+            reasoningSummary: "INTENT EXTRACTION via \(decisionRecord.chosenProvider):\(decisionRecord.chosenModel) - \(intents.count) intent(s), risk: \(riskLevel)",
+            confidenceSource: "model"
         )
         
         // 4. Safety evaluation
@@ -287,17 +337,23 @@ final class CognitiveEngine: @unchecked Sendable {
         // 5. Verification (for destructive/ambiguous actions)
         var verifierResult: VerifierLayer.VerificationResult? = nil
         if safetyResult.requiresVerification || executionIntents.contains(where: { $0.isDestructive }) {
-            logger.info("CognitiveEngine: VERIFIER starting (destructive/requires verification)")
-            // Safe access: executionIntents is guaranteed non-empty here (guarded above)
-            if let firstIntent = executionIntents.first {
-                verifierResult = await verifierLayer.verify(
-                    firstIntent,
+            logger.info("CognitiveEngine: VERIFIER starting across \(executionIntents.count) intent(s)")
+            var outcomes: [VerifierLayer.VerificationResult] = []
+            for executionIntent in executionIntents where executionIntent.isDestructive || executionIntent.requiresVerification {
+                let result = await verifierLayer.verify(
+                    executionIntent,
                     originalIntents: intents,
                     context: context
                 )
+                outcomes.append(result)
+            }
+            
+            if outcomes.contains(where: { $0.outcome == .failed }) {
+                verifierResult = outcomes.first(where: { $0.outcome == .failed })
+            } else if outcomes.contains(where: { $0.outcome == .ambiguous }) {
+                verifierResult = outcomes.first(where: { $0.outcome == .ambiguous })
             } else {
-                logger.error("CognitiveEngine: VERIFIER called with empty executionIntents (should not happen)")
-                // Fall through without verifier
+                verifierResult = outcomes.first ?? VerifierLayer.VerificationResult(outcome: .skipped, reasoning: "No intents required verification", alternateModelUsed: false, confidenceAdjustment: 0.0)
             }
             
             if let verifier = verifierResult {
@@ -316,6 +372,11 @@ final class CognitiveEngine: @unchecked Sendable {
             if let verifier = verifierResult {
                 decisionRecord = decisionRecord.with(
                     verifierOutcome: verifier.outcome
+                )
+                let adjustedConfidence = max(0.0, min(1.0, decisionRecord.confidence + verifier.confidenceAdjustment))
+                decisionRecord = decisionRecord.with(
+                    confidence: adjustedConfidence,
+                    confidenceSource: verifier.confidenceAdjustment == 0 ? decisionRecord.confidenceSource : "verifier"
                 )
                 
                 // If verifier failed or ambiguous, mark execution as cancelled/partial
@@ -383,8 +444,12 @@ extension DecisionRecord {
         chosenModel: String? = nil,
         alternativesConsidered: [String]? = nil,
         selectionReasoning: String? = nil,
+        modelExecutionMode: String? = nil,
+        escalationOccurred: Bool? = nil,
+        escalationReason: String?? = nil,
         confidence: Double? = nil,
         reasoningSummary: String? = nil,
+        confidenceSource: String? = nil,
         fallbackUsed: Bool? = nil,
         fallbackPath: [String]?? = nil,
         retryCount: Int? = nil,
@@ -409,8 +474,12 @@ extension DecisionRecord {
             chosenModel: chosenModel ?? self.chosenModel,
             alternativesConsidered: alternativesConsidered ?? self.alternativesConsidered,
             selectionReasoning: selectionReasoning ?? self.selectionReasoning,
+            modelExecutionMode: modelExecutionMode ?? self.modelExecutionMode,
+            escalationOccurred: escalationOccurred ?? self.escalationOccurred,
+            escalationReason: escalationReason ?? self.escalationReason,
             confidence: confidence ?? self.confidence,
             reasoningSummary: reasoningSummary ?? self.reasoningSummary,
+            confidenceSource: confidenceSource ?? self.confidenceSource,
             fallbackUsed: fallbackUsed ?? self.fallbackUsed,
             fallbackPath: fallbackPath ?? self.fallbackPath,
             retryCount: retryCount ?? self.retryCount,
