@@ -16,6 +16,7 @@ struct ContextBuilder {
         accountDisplayName: String?
     ) -> CognitiveContext {
         let visibleIDs = visibleEmails.map(\.id)
+        let visibleSummaries = visibleEmails.prefix(15).map { "\($0.sender): \($0.subject)" }
         let recentActions = recentLedgerEntries.prefix(5).map { $0.summary }
         
         return CognitiveContext(
@@ -24,7 +25,9 @@ struct ContextBuilder {
             selectedEmailID: selectedEmailID,
             selectedEmailSender: selectedEmailSender,
             selectedEmailSubject: selectedEmailSubject,
+            hasSelectedMessage: selectedEmailID != nil,
             visibleEmailIDs: visibleIDs,
+            visibleEmailSummaries: visibleSummaries,
             recentActions: recentActions,
             accountID: accountID,
             accountDisplayName: accountDisplayName,

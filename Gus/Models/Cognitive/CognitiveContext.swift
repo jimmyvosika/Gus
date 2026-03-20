@@ -9,7 +9,9 @@ struct CognitiveContext: Sendable {
     let selectedEmailID: String?
     let selectedEmailSender: String?
     let selectedEmailSubject: String?
+    let hasSelectedMessage: Bool
     let visibleEmailIDs: [String]
+    let visibleEmailSummaries: [String]
     let recentActions: [String]  // Recent action summaries
     
     // Account context
@@ -26,7 +28,9 @@ struct CognitiveContext: Sendable {
         selectedEmailID: String? = nil,
         selectedEmailSender: String? = nil,
         selectedEmailSubject: String? = nil,
+        hasSelectedMessage: Bool = false,
         visibleEmailIDs: [String] = [],
+        visibleEmailSummaries: [String] = [],
         recentActions: [String] = [],
         accountID: UUID? = nil,
         accountDisplayName: String? = nil,
@@ -38,7 +42,9 @@ struct CognitiveContext: Sendable {
         self.selectedEmailID = selectedEmailID
         self.selectedEmailSender = selectedEmailSender
         self.selectedEmailSubject = selectedEmailSubject
+        self.hasSelectedMessage = hasSelectedMessage
         self.visibleEmailIDs = visibleEmailIDs
+        self.visibleEmailSummaries = visibleEmailSummaries
         self.recentActions = recentActions
         self.accountID = accountID
         self.accountDisplayName = accountDisplayName
