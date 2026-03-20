@@ -246,20 +246,20 @@ final class AgentPipelineTests: XCTestCase {
     }
 
     @MainActor
-    func testExecuteStepsNotMigrated() throws {
-        // Verify executeSteps() is NOT migrated in this milestone
-        // Similar to decompose test - structural verification
+    func testExecuteStepsCognitiveEngineWiring() throws {
+        // v1.6 M1: executeSteps() smart path can use cognitiveEngine for first generation call; nil falls back
         let config = ModelConfiguration(isStoredInMemoryOnly: true)
         let container = try ModelContainer(
             for: ProjectTask.self, Project.self, TaskMessage.self, AgentStep.self,
-            TokenUsageRecord.self,
+            TokenUsageRecord.self, DecisionRecordEntity.self,
             configurations: config
         )
         let context = container.mainContext
         let router = QuestionRouter()
         let pipeline = AgentPipeline(taskID: UUID(), modelContext: context, questionRouter: router)
 
-        // Set cognitiveEngine
+        XCTAssertNil(pipeline.cognitiveEngine)
+
         let mockOllama = OllamaService()
         let orchestrator = ModelOrchestrator(
             ollamaService: mockOllama,
@@ -278,8 +278,35 @@ final class AgentPipelineTests: XCTestCase {
             decisionPersistence: persistence
         )
 
-        // executeSteps() should NOT use cognitiveEngine in this milestone
-        // The fact that we can set cognitiveEngine without breaking executeSteps() is the test
         XCTAssertNotNil(pipeline.cognitiveEngine)
+    }
+
+    /// MCP tool follow-up loops must remain on FallbackChainExecutor only (v1.6 M1 non-goal).
+    func testExecuteStepsMcpFollowUpStillUsesExecutorExecuteOnly() {
+        var dir = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+        var agentPath: URL?
+        for _ in 0..<10 {
+            let candidate = dir.appendingPathComponent("Gus/Services/AgentPipeline.swift")
+            if FileManager.default.fileExists(atPath: candidate.path) {
+                agentPath = candidate
+                break
+            }
+            guard dir.path != "/" else { break }
+            dir.deleteLastPathComponent()
+        }
+        guard let path = agentPath, let source = try? String(contentsOf: path, encoding: .utf8) else {
+            XCTFail("Could not locate Gus/Services/AgentPipeline.swift walking up from \(#filePath)")
+            return
+        }
+        guard let range = source.range(of: "Re-call LLM with tool results") else {
+            XCTFail("Expected MCP follow-up comment in AgentPipeline")
+            return
+        }
+        let window = source[range.lowerBound...].prefix(500)
+        XCTAssertTrue(
+            window.contains("executor.execute"),
+            "MCP follow-up should use executor.execute"
+        )
+        XCTAssertFalse(window.contains("cognitiveEngine"), "MCP follow-up must not use cognitiveEngine (v1.6 M1)")
     }
 }

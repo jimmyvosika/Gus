@@ -700,4 +700,85 @@ final class CognitiveLayerTests: XCTestCase {
         XCTAssertTrue(persisted.contains(where: { $0.id == deniedRecord.id }), "Denied record should be persisted immediately")
         XCTAssertEqual(persistence.ephemeralCount, 0, "Denied record should not be in ephemeral buffer")
     }
+
+    // MARK: - v1.6 Milestone 1: Step execution cognitive path
+
+    @MainActor
+    func testBuildFromStepExecutionPopulatesContext() {
+        let ctx = ContextBuilder.buildFromStepExecution(
+            taskTitle: "Ship feature",
+            projectName: "Acme",
+            projectID: UUID(),
+            stepTitle: "Implement API",
+            stepInstruction: "Add REST handler",
+            stepNumber: 2,
+            executionType: "api",
+            previousStepSummaries: ["Step 1 (Design): schema done"],
+            taskSpecSummary: "API for orders",
+            taskSuccessCriteria: ["Tests pass"],
+            recentTaskMessages: ["[ai] Starting"],
+            attachmentSummaries: [],
+            projectIntelSnippets: []
+        )
+        XCTAssertEqual(ctx.taskTitle, "Ship feature")
+        XCTAssertEqual(ctx.projectName, "Acme")
+        XCTAssertEqual(ctx.taskHistory?.count, 1)
+        XCTAssertTrue(ctx.taskHistory?.first?.contains("Step 1") ?? false)
+        XCTAssertEqual(ctx.taskSpecSummary, "API for orders")
+        XCTAssertEqual(ctx.taskSuccessCriteria, ["Tests pass"])
+    }
+
+    @MainActor
+    func testProcessTaskPipelineStepExecutionInitiatorAndLegacyComparison() async {
+        let config = ModelConfiguration(isStoredInMemoryOnly: true)
+        let container = try! ModelContainer(for: DecisionRecordEntity.self, configurations: config)
+        let ctx = ModelContext(container)
+        let mockOllama = OllamaService()
+        let orchestrator = ModelOrchestrator(
+            ollamaService: mockOllama,
+            modelRouter: nil,
+            fallbackExecutor: nil
+        )
+        let engine = CognitiveEngine(
+            modelOrchestrator: orchestrator,
+            safetyGateway: SafetyGateway(policyEngine: nil),
+            skillEngine: SkillEngine(skillRouter: EmailSkillRouter()),
+            verifierLayer: VerifierLayer(modelOrchestrator: orchestrator),
+            decisionPersistence: DecisionPersistence(modelContext: ctx)
+        )
+        let cognitiveCtx = ContextBuilder.buildFromStepExecution(
+            taskTitle: "T",
+            projectName: "P",
+            projectID: nil,
+            stepTitle: "S",
+            stepInstruction: "inst",
+            stepNumber: 1,
+            executionType: "api",
+            previousStepSummaries: [],
+            taskSpecSummary: nil,
+            taskSuccessCriteria: [],
+            recentTaskMessages: [],
+            attachmentSummaries: [],
+            projectIntelSnippets: []
+        )
+        let (_, record) = await engine.processTaskPipelineStepExecution(
+            prompt: "{\"summary\":\"x\"}",
+            context: cognitiveCtx,
+            stepNumber: 1,
+            stepTitle: "S",
+            legacyPreferredProvider: "gemini",
+            legacyPreferredModel: "gemini-2.0-flash"
+        )
+        XCTAssertEqual(record.initiator, "task_pipeline")
+        XCTAssertTrue(
+            record.selectionReasoning.contains("Cognitive path replaced") || record.selectionReasoning.contains("Legacy preferred"),
+            "Comparison context should mention cognitive vs legacy routing; got: \(record.selectionReasoning)"
+        )
+        if record.executionOutcome == .succeeded, !record.reasoningSummary.isEmpty {
+            XCTAssertTrue(
+                record.reasoningSummary.contains("FallbackChainExecutor first-call skipped") || record.reasoningSummary.contains("step 1"),
+                "Success path should document executor skip or step; got: \(record.reasoningSummary)"
+            )
+        }
+    }
 }
