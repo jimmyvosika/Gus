@@ -147,6 +147,18 @@ final class ModelOrchestrator: @unchecked Sendable {
             escalationReason: "no_models_available"
         )
     }
+
+    /// Select model for task-intake interpretation.
+    /// v1.4 keeps the same local-first behavior used by email.
+    func selectModelForTaskInterpretation(
+        preferredModelID: String? = nil,
+        forceLocal: Bool = false
+    ) async -> ModelSelection {
+        await selectModelForEmailCommand(
+            preferredModelID: preferredModelID,
+            forceLocal: forceLocal
+        )
+    }
     
     /// Execute a prompt with automatic fallback.
     /// Returns the result and a DecisionRecord-compatible summary of the execution path.

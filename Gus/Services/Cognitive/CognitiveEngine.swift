@@ -435,6 +435,146 @@ final class CognitiveEngine: @unchecked Sendable {
         }
         return .low
     }
+
+    /// Process task-intake interpretation through the cognitive layer.
+    /// This aligns decision/routing/recording for intake understanding without migrating execution runtime.
+    func processTaskInterpretation(
+        prompt: String,
+        context: CognitiveContext,
+        purpose: String,
+        preferredModelID: String? = nil,
+        affectedTaskID: UUID? = nil
+    ) async -> (output: String, record: DecisionRecord) {
+        var decisionRecord = DecisionRecord(
+            initiator: "task_intake",
+            sourceCommand: prompt,
+            chosenProvider: "unknown",
+            chosenModel: "unknown",
+            modelExecutionMode: "local",
+            escalationOccurred: false,
+            escalationReason: nil,
+            confidence: 0.6,
+            reasoningSummary: "Processing task intake request",
+            confidenceSource: "heuristic",
+            safetyOutcome: .bypassed,
+            executionOutcome: .succeeded
+        )
+
+        let modelSelection = await modelOrchestrator.selectModelForTaskInterpretation(
+            preferredModelID: preferredModelID
+        )
+        decisionRecord = decisionRecord.with(
+            chosenProvider: modelSelection.provider,
+            chosenModel: modelSelection.model,
+            alternativesConsidered: modelSelection.alternatives,
+            selectionReasoning: modelSelection.reasoning,
+            modelExecutionMode: modelSelection.mode,
+            escalationOccurred: modelSelection.escalationReason != nil,
+            escalationReason: modelSelection.escalationReason,
+            estimatedCostCents: modelSelection.estimatedCostCents
+        )
+
+        guard modelSelection.provider != "none" else {
+            decisionRecord = decisionRecord.with(
+                chosenProvider: "none",
+                chosenModel: "",
+                confidence: 0.0,
+                reasoningSummary: "No model available for task intake interpretation",
+                confidenceSource: "heuristic",
+                executionOutcome: .failed,
+                errorDetail: "No models available"
+            )
+            let shouldPersist = decisionPersistence.shouldPersist(decisionRecord)
+            decisionRecord = decisionRecord.with(shouldPersist: shouldPersist)
+            if shouldPersist {
+                await decisionPersistence.persist(decisionRecord)
+            }
+            return (output: "", record: decisionRecord)
+        }
+
+        let systemPrompt = Self.buildTaskInterpretationSystemPrompt(context: context, purpose: purpose)
+        do {
+            let execution = try await modelOrchestrator.executeWithFallback(
+                prompt: prompt,
+                systemPrompt: systemPrompt,
+                preferredProvider: modelSelection.provider,
+                preferredModel: modelSelection.model,
+                localFirst: true,
+                label: "task_intake_\(purpose)"
+            )
+            var affected: [String] = []
+            if let affectedTaskID {
+                affected.append("task:\(affectedTaskID.uuidString)")
+            }
+            decisionRecord = decisionRecord.with(
+                chosenProvider: execution.record.chosenProvider,
+                chosenModel: execution.record.chosenModel,
+                modelExecutionMode: execution.record.modelExecutionMode,
+                escalationOccurred: execution.record.escalationOccurred,
+                escalationReason: execution.record.escalationReason,
+                confidence: execution.record.confidence,
+                reasoningSummary: "Task intake \(purpose) interpreted via \(execution.record.chosenProvider):\(execution.record.chosenModel)",
+                confidenceSource: "model",
+                fallbackUsed: execution.record.fallbackUsed,
+                fallbackPath: execution.record.fallbackPath,
+                retryCount: execution.record.retryCount,
+                executionOutcome: .succeeded,
+                affectedResourceIDs: affected,
+                actualTokensUsed: execution.record.actualTokensUsed
+            )
+            let shouldPersist = decisionPersistence.shouldPersist(decisionRecord)
+            decisionRecord = decisionRecord.with(shouldPersist: shouldPersist)
+            await decisionPersistence.persist(decisionRecord)
+            return (output: execution.output, record: decisionRecord)
+        } catch {
+            decisionRecord = decisionRecord.with(
+                confidence: 0.0,
+                reasoningSummary: "Task intake \(purpose) interpretation failed",
+                confidenceSource: "model",
+                executionOutcome: .failed,
+                errorDetail: error.localizedDescription
+            )
+            let shouldPersist = decisionPersistence.shouldPersist(decisionRecord)
+            decisionRecord = decisionRecord.with(shouldPersist: shouldPersist)
+            if shouldPersist {
+                await decisionPersistence.persist(decisionRecord)
+            }
+            return (output: "", record: decisionRecord)
+        }
+    }
+
+    private static func buildTaskInterpretationSystemPrompt(context: CognitiveContext, purpose: String) -> String {
+        var lines: [String] = []
+        lines.append("You are helping with task intake understanding in GUS.")
+        lines.append("Purpose: \(purpose).")
+        if let projectName = context.projectName {
+            lines.append("Project: \(projectName).")
+        }
+        if let taskTitle = context.taskTitle {
+            lines.append("Task: \(taskTitle).")
+        }
+        if let taskSpecSummary = context.taskSpecSummary, !taskSpecSummary.isEmpty {
+            lines.append("Existing task spec summary: \(taskSpecSummary)")
+        }
+        if !context.taskSuccessCriteria.isEmpty {
+            lines.append("Success criteria:")
+            context.taskSuccessCriteria.prefix(8).forEach { lines.append("- \($0)") }
+        }
+        if !context.recentTaskMessages.isEmpty {
+            lines.append("Recent task messages:")
+            context.recentTaskMessages.prefix(8).forEach { lines.append("- \($0)") }
+        }
+        if !context.attachmentSummaries.isEmpty {
+            lines.append("Attachment summaries:")
+            context.attachmentSummaries.prefix(6).forEach { lines.append("- \($0)") }
+        }
+        if !context.projectIntelSnippets.isEmpty {
+            lines.append("Project intelligence snippets:")
+            context.projectIntelSnippets.prefix(8).forEach { lines.append("- \($0)") }
+        }
+        lines.append("Return only the requested JSON output shape for this task-intake purpose.")
+        return lines.joined(separator: "\n")
+    }
 }
 
 // Helper extension for DecisionRecord immutability
