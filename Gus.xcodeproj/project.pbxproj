@@ -376,6 +376,7 @@
 		CF14AD032F6DA7A8009962DA /* ContextBuilder.swift in Sources */ = {isa = PBXBuildFile; fileRef = CF14ACF82F6DA7A8009962DA /* ContextBuilder.swift */; };
 		CF14AD042F6DA7A8009962DA /* SafetyGateway.swift in Sources */ = {isa = PBXBuildFile; fileRef = CF14ACFB2F6DA7A8009962DA /* SafetyGateway.swift */; };
 		CF14AD052F6DA7A8009962DA /* CognitiveEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = CF14ACF72F6DA7A8009962DA /* CognitiveEngine.swift */; };
+		CF14AD082F6DA7A8009962DA /* CognitiveSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = CF14AD092F6DA7A8009962DA /* CognitiveSettings.swift */; };
 		CF14AD072F6DA7CC009962DA /* CognitiveLayerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = CF14AD062F6DA7CC009962DA /* CognitiveLayerTests.swift */; };
 		CF17A19BF3CF72D7DA622149 /* AgentRoleTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D9E61105CF5836B517C591FE /* AgentRoleTests.swift */; };
 		D032A8409177F51809E8AB88 /* MainWindowView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 90093B7BE36D1A30B1FDB1EB /* MainWindowView.swift */; };
@@ -861,6 +862,7 @@
 		CF14ACFB2F6DA7A8009962DA /* SafetyGateway.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SafetyGateway.swift; sourceTree = "<group>"; };
 		CF14ACFC2F6DA7A8009962DA /* SkillEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SkillEngine.swift; sourceTree = "<group>"; };
 		CF14ACFD2F6DA7A8009962DA /* VerifierLayer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VerifierLayer.swift; sourceTree = "<group>"; };
+		CF14AD092F6DA7A8009962DA /* CognitiveSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CognitiveSettings.swift; sourceTree = "<group>"; };
 		CF14AD062F6DA7CC009962DA /* CognitiveLayerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CognitiveLayerTests.swift; sourceTree = "<group>"; };
 		CF2A3C5A712FD6AFFA113309 /* EmailAttachment.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EmailAttachment.swift; sourceTree = "<group>"; };
 		CF7A1B5196F8EB89484C2A94 /* ProjectContextIndex.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProjectContextIndex.swift; sourceTree = "<group>"; };
@@ -1366,6 +1368,7 @@
 				CF14ACFB2F6DA7A8009962DA /* SafetyGateway.swift */,
 				CF14ACFC2F6DA7A8009962DA /* SkillEngine.swift */,
 				CF14ACFD2F6DA7A8009962DA /* VerifierLayer.swift */,
+				CF14AD092F6DA7A8009962DA /* CognitiveSettings.swift */,
 			);
 			path = Cognitive;
 			sourceTree = "<group>";
@@ -1984,6 +1987,7 @@
 				CF14AD032F6DA7A8009962DA /* ContextBuilder.swift in Sources */,
 				CF14AD042F6DA7A8009962DA /* SafetyGateway.swift in Sources */,
 				CF14AD052F6DA7A8009962DA /* CognitiveEngine.swift in Sources */,
+				CF14AD082F6DA7A8009962DA /* CognitiveSettings.swift in Sources */,
 				6EBB5D928879969BC1F40294 /* IntakeQuestion.swift in Sources */,
 				AA8433F35B5B715FC4B255CD /* IntakeQuestionCard.swift in Sources */,
 				40AF31590A35727D8DEC0E67 /* InteractionTracker.swift in Sources */,

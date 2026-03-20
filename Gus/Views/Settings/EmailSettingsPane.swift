@@ -108,6 +108,14 @@ struct EmailSettingsPane: View {
                 Text("When on, GUS shows you a preview of what it will do and waits for your confirmation. When off, actions execute immediately with an 8-second undo window.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                
+                Toggle("Use Cognitive Layer", isOn: Binding(
+                    get: { CognitiveSettings.shared.useCognitiveLayerForEmail },
+                    set: { CognitiveSettings.shared.useCognitiveLayerForEmail = $0 }
+                ))
+                Text("When on, email commands use the unified cognitive layer (model orchestration, safety gateway, decision records). When off, uses the legacy direct routing path.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
 
             Section("Data") {

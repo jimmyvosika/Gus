@@ -32,10 +32,12 @@ final class EmailCommandBarViewModel {
         set { UserDefaults.standard.set(newValue, forKey: "email.confirmBeforeExecuting") }
     }
     
+    /// Centralized cognitive settings (observable, single source of truth)
+    private let cognitiveSettings = CognitiveSettings.shared
+    
     /// Feature flag: Use cognitive layer for email command processing
-    static var useCognitiveLayer: Bool {
-        get { UserDefaults.standard.bool(forKey: "email.useCognitiveLayer") }
-        set { UserDefaults.standard.set(newValue, forKey: "email.useCognitiveLayer") }
+    var useCognitiveLayer: Bool {
+        cognitiveSettings.useCognitiveLayerForEmail
     }
 
     // MARK: - Dependencies
@@ -51,8 +53,43 @@ final class EmailCommandBarViewModel {
     private var lastExecutedIntents: [EmailCommandIntent]?
     private var learnTask: Task<Void, Never>?
     
-    // Cognitive layer (optional, created on demand)
+    // Cognitive layer (optional, created on demand, can be recreated at runtime)
     private var cognitiveEngine: CognitiveEngine?
+    
+    // Dependencies needed for cognitive engine creation (stored for runtime switching)
+    private let modelRouter: ModelRouter?
+    private let fallbackExecutor: FallbackChainExecutor?
+    private let policyEngine: PolicyEngine?
+    private let ollamaService: OllamaService?
+    private let folderService: EmailFolderService?
+    
+    /// Recreate cognitive engine if settings changed (supports runtime switching)
+    private func ensureCognitiveEngine() {
+        guard let ollama = ollamaService, executor != nil, interpreter != nil else { return }
+        
+        if cognitiveSettings.useCognitiveLayerForEmail && cognitiveEngine == nil {
+            let modelOrchestrator = ModelOrchestrator(
+                ollamaService: ollama,
+                modelRouter: modelRouter,
+                fallbackExecutor: fallbackExecutor
+            )
+            let safetyGateway = SafetyGateway(policyEngine: policyEngine)
+            let skillEngine = SkillEngine(skillRouter: skillRouter)
+            let verifierLayer = VerifierLayer(modelOrchestrator: modelOrchestrator)
+            let decisionPersistence = DecisionPersistence(modelContext: modelContext)
+            self.cognitiveEngine = CognitiveEngine(
+                modelOrchestrator: modelOrchestrator,
+                safetyGateway: safetyGateway,
+                skillEngine: skillEngine,
+                verifierLayer: verifierLayer,
+                decisionPersistence: decisionPersistence,
+                emailInterpreter: interpreter
+            )
+        } else if !cognitiveSettings.useCognitiveLayerForEmail {
+            // Clear cognitive engine when disabled
+            cognitiveEngine = nil
+        }
+    }
 
     struct IntentPreviewLine: Equatable {
         let text: String
@@ -65,6 +102,14 @@ final class EmailCommandBarViewModel {
         self.interpreterModelID = interpreterModelID
         self.skillRouter = EmailSkillRouter()
         self.activeAccountID = accountID
+        
+        // Store dependencies for runtime cognitive engine creation
+        self.modelRouter = modelRouter
+        self.fallbackExecutor = fallbackExecutor
+        self.policyEngine = policyEngine
+        self.ollamaService = ollamaService
+        self.folderService = folderService
+        
         let executionScope = EmailExecutionScope(
             accountIDs: [accountID],
             selectedProviderMessageID: nil,
@@ -83,25 +128,7 @@ final class EmailCommandBarViewModel {
             self.interpreter = EmailCommandInterpreter(ollamaService: ollama)
             
             // Initialize cognitive engine if feature flag is enabled
-            if Self.useCognitiveLayer {
-                let modelOrchestrator = ModelOrchestrator(
-                    ollamaService: ollama,
-                    modelRouter: modelRouter,
-                    fallbackExecutor: fallbackExecutor
-                )
-                let safetyGateway = SafetyGateway(policyEngine: policyEngine)
-                let skillEngine = SkillEngine(skillRouter: skillRouter)
-                let verifierLayer = VerifierLayer(modelOrchestrator: modelOrchestrator)
-                let decisionPersistence = DecisionPersistence(modelContext: modelContext)
-                self.cognitiveEngine = CognitiveEngine(
-                    modelOrchestrator: modelOrchestrator,
-                    safetyGateway: safetyGateway,
-                    skillEngine: skillEngine,
-                    verifierLayer: verifierLayer,
-                    decisionPersistence: decisionPersistence,
-                    emailInterpreter: interpreter
-                )
-            }
+            ensureCognitiveEngine()
         } else {
             self.executor = nil
             self.interpreter = nil
@@ -128,8 +155,11 @@ final class EmailCommandBarViewModel {
             return
         }
         
+        // Ensure cognitive engine is created if setting is enabled (supports runtime switching)
+        ensureCognitiveEngine()
+        
         // COGNITIVE LAYER PATH (if enabled)
-        if Self.useCognitiveLayer, let cognitive = cognitiveEngine {
+        if cognitiveSettings.useCognitiveLayerForEmail, let cognitive = cognitiveEngine {
             await processViaCognitiveLayer(command: command, cognitiveEngine: cognitive)
             return
         }
@@ -223,7 +253,7 @@ final class EmailCommandBarViewModel {
     // MARK: - Cognitive Layer Path
     
     private func processViaCognitiveLayer(command: String, cognitiveEngine: CognitiveEngine) async {
-        guard let executor else { return }
+        guard executor != nil else { return }
         
         // Build cognitive context
         let cognitiveContext = ContextBuilder.buildFromEmail(
@@ -363,7 +393,7 @@ final class EmailCommandBarViewModel {
                 try? await Task.sleep(for: .seconds(10))
                 guard let self, !Task.isCancelled else { return }
                 // Use cognitive layer skill engine if available, otherwise legacy router
-                if Self.useCognitiveLayer, let cognitive = self.cognitiveEngine {
+                if self.cognitiveSettings.useCognitiveLayerForEmail, let cognitive = self.cognitiveEngine {
                     // SkillEngine learning is handled internally
                 } else {
                     self.skillRouter.learn(command: cmd, intents: learnIntents)
