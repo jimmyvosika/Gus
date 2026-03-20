@@ -315,7 +315,7 @@ final class ModelSanityChecker: @unchecked Sendable {
         lock.unlock()
         saveReports()
     }
-
+	
     private func saveReports() {
         lock.lock()
         let snapshot = reports
