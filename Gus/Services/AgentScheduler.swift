@@ -1422,6 +1422,7 @@ final class AgentScheduler: @unchecked Sendable {
         pipeline.tokenBudgetMonitor = tokenBudgetMonitor
         pipeline.budgetEnforcementService = budgetEnforcementService
         pipeline.auditLedger = auditLedger
+        pipeline.policyEngine = policyEngine
         pipeline.roleModelContext = modelContext
         pipeline.roleRecruitmentService = roleRecruitmentService
         pipeline.calibratedModelSelector = calibratedModelSelector

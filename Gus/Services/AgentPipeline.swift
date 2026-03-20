@@ -38,6 +38,8 @@ final class AgentPipeline: @unchecked Sendable {
     var intakeEngine: IntakeEngine?
     /// Optional cognitive engine — when set, investigation/decomposition use the cognitive layer.
     var cognitiveEngine: CognitiveEngine?
+    /// Optional policy engine — when set, evaluates commands before execution.
+    var policyEngine: PolicyEngine?
     /// Skip the intake phase (for overnight/scheduled tasks that already have a TaskSpec).
     var skipIntake: Bool = false
     /// Optional personality — when set, the personality's system prompt is injected into all LLM calls.
@@ -1546,7 +1548,12 @@ final class AgentPipeline: @unchecked Sendable {
                     // Token usage will be set below with cost accounting
 
                     // Process structured output: write files + run commands
-                    let stepResult = processStepOutput(from: finalOutput, projectFolder: projectFolder)
+                    let stepResult = await processStepOutput(from: finalOutput, projectFolder: projectFolder, step: step)
+                    
+                    // Check if policy ask paused the pipeline
+                    if isPaused {
+                        return
+                    }
 
                     if !stepResult.isEmpty {
                         // Store artifact paths
@@ -1820,7 +1827,12 @@ final class AgentPipeline: @unchecked Sendable {
                                 step.totalTokens = result.usage.totalTokens
 
                                 // Process structured output: write files + run commands
-                                let stepResult = processStepOutput(from: result.output, projectFolder: projectFolder)
+                                let stepResult = await processStepOutput(from: result.output, projectFolder: projectFolder, step: step)
+                                
+                                // Check if policy ask paused the pipeline
+                                if isPaused {
+                                    return
+                                }
 
                                 if !stepResult.isEmpty {
                                     // Store artifact paths
@@ -2583,6 +2595,59 @@ final class AgentPipeline: @unchecked Sendable {
         return available
     }
 
+    // MARK: - Policy Decision Record Creation
+
+    /// Create and persist a DecisionRecord for a policy decision at command execution boundary.
+    private func createPolicyDecisionRecord(
+        command: String,
+        step: AgentStep,
+        policyDecision: PolicyDecision,
+        outcome: DecisionRecord.ExecutionOutcome
+    ) async {
+        let safetyOutcome: DecisionRecord.SafetyOutcome
+        switch policyDecision.decision {
+        case "deny": safetyOutcome = .denied
+        case "ask": safetyOutcome = .asked
+        default: safetyOutcome = .bypassed
+        }
+        
+        // Map risk level to confidence (0.0-1.0 scale)
+        let confidence: Double
+        switch policyDecision.riskLevel?.lowercased() {
+        case "low": confidence = 0.8
+        case "medium": confidence = 0.5
+        case "high": confidence = 0.3
+        case "critical": confidence = 0.1
+        default: confidence = 0.5
+        }
+        
+        let record = DecisionRecord(
+            initiator: "task_pipeline",
+            sourceCommand: command,
+            chosenProvider: "policy-engine",
+            chosenModel: "",
+            confidence: confidence,
+            reasoningSummary: "Policy decision: \(policyDecision.decision) — \(policyDecision.reason ?? "no reason provided")",
+            confidenceSource: "policy",
+            safetyOutcome: safetyOutcome,
+            policyDecision: policyDecision.decision,
+            policyReason: policyDecision.reason,
+            executionOutcome: outcome,
+            affectedResourceIDs: ["step:\(step.id.uuidString)", "task:\(taskID.uuidString)"],
+            errorDetail: policyDecision.decision == "deny" ? "Command blocked by policy" : nil
+        )
+        
+        // Persist via DecisionPersistence (create temporary instance since we're not @MainActor)
+        await MainActor.run {
+            let persistence = DecisionPersistence(modelContext: modelContext)
+            let shouldPersist = persistence.shouldPersist(record)
+            let recordWithPersist = record.with(shouldPersist: shouldPersist)
+            Task {
+                await persistence.persist(recordWithPersist)
+            }
+        }
+    }
+
     // MARK: - Step execution cognitive first call (v1.6)
 
     private struct StepExecutionCognitiveFirstCallOutcome {
@@ -2875,7 +2940,7 @@ final class AgentPipeline: @unchecked Sendable {
     ///
     /// Execution order: files are written first, then commands run.
     /// This allows commands (e.g., `python3 script.py`) to reference files created in the same step.
-    private func processStepOutput(from output: String, projectFolder: String) -> StepOutputResult {
+    private func processStepOutput(from output: String, projectFolder: String, step: AgentStep) async -> StepOutputResult {
         var result = StepOutputResult()
         guard !projectFolder.isEmpty else { return result }
 
@@ -2942,6 +3007,79 @@ final class AgentPipeline: @unchecked Sendable {
                     continue
                 }
 
+                // Policy check (after allowlist, before execution)
+                if let policyEngine = policyEngine {
+                    let policyRequest = buildPolicyRequestForCommand(command: command, projectFolder: projectFolder)
+                    let policyDecision = policyEngine.evaluate(request: policyRequest)
+                    
+                    switch policyDecision.decision {
+                    case "deny":
+                        // Block command, create DecisionRecord, continue to next command
+                        let blocked = CommandResult(
+                            command: command,
+                            description: description,
+                            output: "Blocked by policy: \(policyDecision.reason ?? "policy denied")",
+                            exitCode: -1
+                        )
+                        result.commandResults.append(blocked)
+                        logger.warning("Policy denied command: \(command) — \(policyDecision.reason ?? "")")
+                        postMessage(content: "🚫 Blocked by policy: \(policyDecision.reason ?? "policy denied"). Command: `\(command)`", type: .status)
+                        
+                        // Create DecisionRecord for policy denial
+                        await createPolicyDecisionRecord(
+                            command: command,
+                            step: step,
+                            policyDecision: policyDecision,
+                            outcome: .failed
+                        )
+                        continue
+                        
+                    case "ask":
+                        // Pause pipeline, set step pending, create DecisionRecord, return
+                        isPaused = true
+                        step.status = .pending
+                        step.blockedReason = "Policy ask: \(policyDecision.reason ?? "approval required")"
+                        try? modelContext.save()
+                        
+                        logger.warning("Policy asks for approval: \(command) — \(policyDecision.reason ?? "")")
+                        postMessage(
+                            content: "⏸️ Paused: Policy requires approval. \(policyDecision.reason ?? "approval required"). Command: `\(command)`",
+                            type: .status
+                        )
+                        
+                        // Create DecisionRecord for policy ask
+                        await createPolicyDecisionRecord(
+                            command: command,
+                            step: step,
+                            policyDecision: policyDecision,
+                            outcome: .cancelled
+                        )
+                        
+                        // Record audit event
+                        auditLedger?.recordPolicy(
+                            .policyDecision(
+                                action: "Bash",
+                                riskLevel: policyDecision.riskLevel ?? "unknown",
+                                approved: false,
+                                ruleID: policyDecision.ruleID
+                            ),
+                            taskID: taskID
+                        )
+                        
+                        // Return early - pipeline is paused
+                        return result
+                        
+                    case "approve":
+                        // Continue to execution
+                        break
+                        
+                    default:
+                        // Unknown decision - log warning but continue (fail open for safety)
+                        logger.warning("Unknown policy decision: \(policyDecision.decision), continuing with execution")
+                        break
+                    }
+                }
+
                 logger.info("Running command: \(command)")
                 postMessage(content: "Running: \(description)", type: .status)
 
@@ -2960,6 +3098,22 @@ final class AgentPipeline: @unchecked Sendable {
         }
 
         return result
+    }
+
+    // MARK: - Policy Request Builder
+
+    /// Build a PolicyRequest for a parsed command at the runtime execution boundary.
+    private func buildPolicyRequestForCommand(
+        command: String,
+        projectFolder: String
+    ) -> PolicyRequest {
+        PolicyRequest(
+            sessionID: nil,
+            agent: "agent-pipeline",
+            tool: "Bash",
+            arguments: ["command": command],
+            cwd: projectFolder
+        )
     }
 
     // MARK: - Shell Command Execution
