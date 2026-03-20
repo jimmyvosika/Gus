@@ -8,6 +8,11 @@ final class ModelLearningService: @unchecked Sendable {
     private let lock = NSLock()
     private(set) var ratings: [String: EnrichedModelRating] = [:]
 
+    /// Phase E Slice 1: Dedupe `consumeDecisionRecord` when the same record is processed twice (e.g. re-persist).
+    /// Ring buffer of recent IDs; not persisted across launches (acceptable for this slice).
+    private var consumedDecisionRecordIDs: [UUID] = []
+    private let maxConsumedDecisionRecordIDs = 512
+
     struct EnrichedModelRating: Codable, Sendable {
         var successCount: Int = 0
         var failureCount: Int = 0
@@ -142,6 +147,116 @@ extension ModelLearningService {
 
         ratings[key] = rating
         save()
+    }
+}
+
+// MARK: - DecisionRecord learning bridge (Phase E Slice 1)
+
+extension ModelLearningService {
+    /// Consumes a persisted or finalized `DecisionRecord` and updates **only** per-step-type `qualityScores`
+    /// via the same 0.7/0.3 EMA used for quality in `recordOutcome`. Does **not** mutate success/failure
+    /// counts, `avgQuality`, `taskTypeScores`, or coachability — those remain owned by `recordOutcome` /
+    /// `FallbackChainExecutor` to avoid double-counting binary outcomes.
+    ///
+    /// **Valid learning signal (at least one required):**
+    /// - `qualityGrade`: exactly `pass`, `marginal`, or `fail` (case-insensitive); other strings ignored.
+    /// - `refinementScore`: in 0...1.
+    /// - `verifierOutcome`: `passed`, `failed`, or `ambiguous` (`skipped` = no verifier judgment).
+    ///
+    /// **Skipped (no update):** invalid/unknown provider, empty model id, `agent_scheduler` initiator,
+    /// `executionOutcome == .cancelled`, or no valid signal above.
+    ///
+    /// A record id is deduped only **after** those gates pass, so an incomplete trace does not block
+    /// a later learning update for the same id (same bounded slice: callers should pass finalized records).
+    func consumeDecisionRecord(_ record: DecisionRecord) {
+        lock.lock()
+        defer { lock.unlock() }
+
+        if consumedDecisionRecordIDs.contains(record.id) {
+            logger.debug("consumeDecisionRecord: skip duplicate record id \(record.id.uuidString)")
+            return
+        }
+
+        let providerKey = record.chosenProvider.lowercased()
+        let skipProviders: Set<String> = ["skill", "policy-engine", "task_scorer", "unknown"]
+        if skipProviders.contains(providerKey) { return }
+        if record.initiator == "agent_scheduler" { return }
+        guard let provider = LLMProvider(rawValue: providerKey) else { return }
+
+        let modelTrimmed = record.chosenModel.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !modelTrimmed.isEmpty else { return }
+        if record.executionOutcome == .cancelled { return }
+
+        let gradeRaw = record.qualityGrade?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let hasKnownGrade = gradeRaw == "pass" || gradeRaw == "marginal" || gradeRaw == "fail"
+        let hasRefinement = record.refinementScore.map { (0.0 ... 1.0).contains($0) } ?? false
+        let hasVerifierJudgment: Bool = {
+            guard let v = record.verifierOutcome else { return false }
+            switch v {
+            case .passed, .failed, .ambiguous: return true
+            case .skipped: return false
+            }
+        }()
+        guard hasKnownGrade || hasRefinement || hasVerifierJudgment else { return }
+
+        appendConsumedDecisionRecordID(record.id)
+
+        let stepType = Self.stepTypeBucket(forInitiator: record.initiator)
+        let key = "\(provider.rawValue):\(modelTrimmed)"
+        var rating = ratings[key] ?? EnrichedModelRating()
+
+        if hasKnownGrade, let g = gradeRaw {
+            let gradeValue: Double
+            switch g {
+            case "pass": gradeValue = 1.0
+            case "marginal": gradeValue = 0.5
+            case "fail": gradeValue = 0.0
+            default: return
+            }
+            applyQualityEMA(to: &rating, stepType: stepType, sample: gradeValue)
+        }
+
+        if let v = record.verifierOutcome {
+            let verdictValue: Double?
+            switch v {
+            case .passed: verdictValue = 1.0
+            case .failed: verdictValue = 0.0
+            case .ambiguous: verdictValue = 0.5
+            case .skipped: verdictValue = nil
+            }
+            if let verdictValue {
+                applyQualityEMA(to: &rating, stepType: stepType, sample: verdictValue)
+            }
+        }
+
+        if let score = record.refinementScore, score >= 0, score <= 1 {
+            applyQualityEMA(to: &rating, stepType: stepType, sample: score)
+        }
+
+        ratings[key] = rating
+        save()
+    }
+
+    private func appendConsumedDecisionRecordID(_ id: UUID) {
+        consumedDecisionRecordIDs.append(id)
+        if consumedDecisionRecordIDs.count > maxConsumedDecisionRecordIDs {
+            consumedDecisionRecordIDs.removeFirst(consumedDecisionRecordIDs.count - maxConsumedDecisionRecordIDs)
+        }
+    }
+
+    private func applyQualityEMA(to rating: inout EnrichedModelRating, stepType: String, sample: Double) {
+        let current = rating.qualityScores[stepType] ?? 0.5
+        rating.qualityScores[stepType] = current * 0.7 + sample * 0.3
+    }
+
+    /// Single bucket for step-type learning until initiator→stepType mapping is unified (Phase E later).
+    private static func stepTypeBucket(forInitiator initiator: String) -> String {
+        switch initiator {
+        case "task_intake":
+            return "general"
+        default:
+            return "general"
+        }
     }
 }
 
