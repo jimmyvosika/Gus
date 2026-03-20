@@ -70,4 +70,43 @@ struct ContextBuilder {
             projectIntelSnippets: Array(projectIntelSnippets.prefix(6))
         )
     }
+
+    /// Build cognitive context for task pipeline investigation/decomposition phases.
+    /// Grounded in the same information AgentPipeline.buildTaskContext() uses.
+    static func buildFromTaskPipeline(
+        taskTitle: String,
+        projectName: String?,
+        projectID: UUID?,
+        taskSpecSummary: String?,
+        taskSuccessCriteria: [String],
+        taskDeliverables: [String],
+        taskTechDecisions: [String: String],
+        taskUserPreferences: [String: String],
+        recentTaskMessages: [String],
+        attachmentSummaries: [String],
+        projectIntelSnippets: [String]
+    ) -> CognitiveContext {
+        CognitiveContext(
+            folderName: "Inbox",
+            folderEmailCount: 0,
+            selectedEmailID: nil,
+            selectedEmailSender: nil,
+            selectedEmailSubject: nil,
+            hasSelectedMessage: false,
+            visibleEmailIDs: [],
+            visibleEmailSummaries: [],
+            recentActions: [],
+            accountID: nil,
+            accountDisplayName: nil,
+            projectID: projectID,
+            taskHistory: nil,
+            taskTitle: taskTitle,
+            projectName: projectName,
+            taskSpecSummary: taskSpecSummary,
+            taskSuccessCriteria: taskSuccessCriteria,
+            recentTaskMessages: Array(recentTaskMessages.prefix(6)),
+            attachmentSummaries: Array(attachmentSummaries.prefix(6)),
+            projectIntelSnippets: Array(projectIntelSnippets.prefix(6))
+        )
+    }
 }

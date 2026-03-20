@@ -36,6 +36,8 @@ final class AgentPipeline: @unchecked Sendable {
     var intelService: ProjectIntelService?
     /// Optional intake engine — when set, the pipeline supports the `.intake` phase.
     var intakeEngine: IntakeEngine?
+    /// Optional cognitive engine — when set, investigation/decomposition use the cognitive layer.
+    var cognitiveEngine: CognitiveEngine?
     /// Skip the intake phase (for overnight/scheduled tasks that already have a TaskSpec).
     var skipIntake: Bool = false
     /// Optional personality — when set, the personality's system prompt is injected into all LLM calls.
@@ -462,12 +464,78 @@ final class AgentPipeline: @unchecked Sendable {
         \(fullContext)
         """
 
-        // 6. Call LLM with provider fallback
+        // 6. Try cognitive path first if available
         var investigateResult: APIProviderExecutor.Result?
         var usedProvider: LLMProvider?
+        var cognitiveRecord: DecisionRecord?
 
-        if let executor = fallbackExecutor {
-            do {
+        if let cognitiveEngine = cognitiveEngine {
+            logger.info("AgentPipeline: Using cognitive path for investigation")
+            let cognitiveContext = buildCognitiveContext(for: task)
+            let (output, record) = await cognitiveEngine.processTaskPipelineInterpretation(
+                prompt: prompt,
+                context: cognitiveContext,
+                purpose: "investigate",
+                affectedTaskID: taskID
+            )
+            cognitiveRecord = record
+
+            if !output.isEmpty {
+                // Convert cognitive output to APIProviderExecutor.Result format
+                // Use DecisionRecord token data if available, otherwise estimate
+                let totalTokens = record.actualTokensUsed ?? 0
+                let estimatedInputTokens = max(1000, totalTokens * 2 / 3) // Rough estimate if not available
+                let estimatedOutputTokens = max(output.count / 4, totalTokens > 0 ? totalTokens - estimatedInputTokens : 500)
+                let usage = APIProviderExecutor.TokenUsage(
+                    inputTokens: totalTokens > 0 ? estimatedInputTokens : estimatedInputTokens,
+                    outputTokens: totalTokens > 0 ? (totalTokens - estimatedInputTokens) : estimatedOutputTokens,
+                    totalTokens: totalTokens > 0 ? totalTokens : (estimatedInputTokens + estimatedOutputTokens)
+                )
+                investigateResult = APIProviderExecutor.Result(
+                    output: output,
+                    exitCode: 0,
+                    usage: usage
+                )
+                // Extract provider from record
+                if let providerRaw = LLMProvider(rawValue: record.chosenProvider) {
+                    usedProvider = providerRaw
+                }
+                
+                // Record cost from DecisionRecord
+                let costCents = Int(record.estimatedCostCents)
+                if costCents > 0 {
+                    costGuard.recordCost(taskID: taskID, cents: costCents)
+                }
+                
+                // Record token usage
+                if let actualTokens = record.actualTokensUsed {
+                    recordTokenUsage(provider: usedProvider ?? .gemini, usage: usage, label: "investigate")
+                }
+                
+                // Observer notification
+                if let provider = usedProvider {
+                    observer?.pipelineDidReceiveAPIResponse(
+                        provider: provider,
+                        model: record.chosenModel,
+                        responseTokens: usage.outputTokens,
+                        costCents: Double(costCents),
+                        durationMs: 0,
+                        truncatedOutput: String(output.prefix(500)),
+                        taskID: taskID
+                    )
+                }
+                
+                logger.info("AgentPipeline: Cognitive investigation succeeded via \(record.chosenProvider):\(record.chosenModel)")
+            } else {
+                logger.warning("AgentPipeline: Cognitive investigation returned empty output, falling back to legacy path")
+            }
+        }
+
+        // 7. Fallback to existing path if cognitive path didn't produce usable result
+        if investigateResult == nil {
+            // Cognitive path didn't produce result, use existing fallback logic
+            if let executor = fallbackExecutor {
+                do {
                 let callResult = try await executor.execute(
                     prompt: prompt,
                     stepType: .analysis,
@@ -491,54 +559,6 @@ final class AgentPipeline: @unchecked Sendable {
             } catch {
                 postMessage(content: "Investigation failed: \(error.localizedDescription)", type: .error, timelineEvent: .error)
                 return
-            }
-        } else {
-            // Legacy fallback loop
-            for entry in availableProviders {
-                do {
-                    observer?.pipelineDidSendAPIRequest(provider: entry.provider, model: entry.provider.defaultModel, promptTokens: 0, taskID: taskID)
-                    let callStart = Date()
-                    let result = try await APIProviderExecutor.execute(
-                        provider: entry.provider,
-                        prompt: prompt,
-                        model: nil,
-                        apiKey: entry.apiKey,
-                        outputPath: "",
-                        outputFormat: .plain,
-                        label: "investigate-\(tid.uuidString.prefix(8))"
-                    )
-                    let callDurationMs = Int(Date().timeIntervalSince(callStart) * 1000)
-                    let investigateCostCents = TokenCost.estimateCents(provider: entry.provider, model: entry.provider.defaultModel, inputTokens: result.usage.inputTokens, outputTokens: result.usage.outputTokens)
-                    observer?.pipelineDidReceiveAPIResponse(provider: entry.provider, model: entry.provider.defaultModel, responseTokens: result.usage.outputTokens, costCents: Double(investigateCostCents), durationMs: callDurationMs, truncatedOutput: String(result.output.prefix(500)), taskID: taskID)
-
-                    if result.exitCode == 0 {
-                        investigateResult = result
-                        usedProvider = entry.provider
-                        break
-                    } else {
-                        // Check for quota/rate-limit errors — fall over to next provider
-                        let errorText = result.output.lowercased()
-                        if errorText.contains("quota") || errorText.contains("rate") || errorText.contains("limit") || errorText.contains("429") || errorText.contains("exceeded") || errorText.contains("billing") {
-                            logger.info("Provider \(entry.provider.label) hit rate limit/quota during investigation — trying next provider")
-                            postMessage(content: "\(entry.provider.label) unavailable — trying next provider...", type: .status)
-                            continue
-                        }
-                        // Non-quota error — use the result as-is
-                        logger.warning("Investigation LLM call returned non-zero exit: \(result.exitCode)")
-                        postMessage(content: "Investigation note: \(result.output)", type: .summary)
-                        recordTokenUsage(provider: entry.provider, usage: result.usage, label: "investigate")
-                        return
-                    }
-                } catch {
-                    let errorText = error.localizedDescription.lowercased()
-                    if errorText.contains("quota") || errorText.contains("rate") || errorText.contains("429") || errorText.contains("exceeded") || errorText.contains("billing") || errorText.contains("http 429") || errorText.contains("http 503") {
-                        logger.info("Provider \(entry.provider.label) threw quota/rate-limit error during investigation — trying next")
-                        postMessage(content: "\(entry.provider.label) unavailable — trying next provider...", type: .status)
-                        continue
-                    }
-                    logger.error("Investigation failed with \(entry.provider.label): \(error.localizedDescription)")
-                    postMessage(content: "Investigation failed: \(error.localizedDescription)", type: .error, timelineEvent: .error)
-                    return
                 }
             }
         }
@@ -548,7 +568,7 @@ final class AgentPipeline: @unchecked Sendable {
             return
         }
 
-        // 7. Parse JSON response (strip markdown code fences first)
+        // 8. Parse JSON response (strip markdown code fences first)
         let summary: String
         let questions: [String]
 
@@ -563,10 +583,10 @@ final class AgentPipeline: @unchecked Sendable {
             questions = []
         }
 
-        // 8. Post summary
+        // 9. Post summary
         postMessage(content: summary, type: .summary)
 
-        // 9. Handle questions
+        // 10. Handle questions
         if !questions.isEmpty {
             for question in questions {
                 let msg = TaskMessage(taskID: taskID, content: question, sender: .ai, messageType: .question)
@@ -591,8 +611,10 @@ final class AgentPipeline: @unchecked Sendable {
             }
         }
 
-        // 10. Record token usage
-        recordTokenUsage(provider: provider, usage: result.usage, label: "investigate")
+        // 11. Record token usage (if not already recorded by cognitive path)
+        if cognitiveRecord == nil {
+            recordTokenUsage(provider: provider, usage: result.usage, label: "investigate")
+        }
     }
 
     private func decompose() async {
@@ -2402,6 +2424,48 @@ final class AgentPipeline: @unchecked Sendable {
     }
 
     // MARK: - Task Context Builder
+
+    /// Builds cognitive context for task pipeline phases.
+    private func buildCognitiveContext(for task: ProjectTask) -> CognitiveContext {
+        // Extract recent task messages
+        let taskID = task.id
+        let msgDescriptor = FetchDescriptor<TaskMessage>(
+            predicate: #Predicate { $0.taskID == taskID },
+            sortBy: [SortDescriptor(\TaskMessage.createdAt, order: .reverse)]
+        )
+        let recentMessages = (try? modelContext.fetch(msgDescriptor))?.prefix(6).map { "[\($0.sender.rawValue)] \($0.content)" } ?? []
+
+        // Extract attachment summaries
+        let attachmentPaths = task.intakeAttachmentPaths
+        let attachmentSummaries = attachmentPaths.map { path in
+            let url = URL(fileURLWithPath: path)
+            return url.lastPathComponent
+        }
+
+        // Extract project intel snippets if available
+        var intelSnippets: [String] = []
+        if let intelService, let project = task.project, let intel = intelService.intel(for: project) {
+            intelSnippets.append(intelService.contextSummary(for: project))
+            if !intel.architecture.modules.isEmpty {
+                let moduleList = intel.architecture.modules.prefix(3).map { "\($0.name) (\($0.path))" }
+                intelSnippets.append(contentsOf: moduleList)
+            }
+        }
+
+        return ContextBuilder.buildFromTaskPipeline(
+            taskTitle: task.title,
+            projectName: task.project?.name,
+            projectID: task.project?.id,
+            taskSpecSummary: task.taskSpec?.contextSummary,
+            taskSuccessCriteria: task.taskSpec?.successCriteria ?? [],
+            taskDeliverables: task.taskSpec?.deliverables ?? [],
+            taskTechDecisions: task.taskSpec?.techDecisions ?? [:],
+            taskUserPreferences: task.taskSpec?.userPreferences ?? [:],
+            recentTaskMessages: recentMessages,
+            attachmentSummaries: attachmentSummaries,
+            projectIntelSnippets: intelSnippets
+        )
+    }
 
     /// Builds a comprehensive context string from the TaskSpec, intake Q&A answers,
     /// and attachment paths so that decompose and execute phases have full task context.

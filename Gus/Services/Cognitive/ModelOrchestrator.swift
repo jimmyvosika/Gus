@@ -168,7 +168,8 @@ final class ModelOrchestrator: @unchecked Sendable {
         preferredProvider: String? = nil,
         preferredModel: String? = nil,
         localFirst: Bool = true,
-        label: String = "email_command"
+        label: String = "email_command",
+        initiator: String = "email_command"
     ) async throws -> (output: String, record: DecisionRecord) {
         guard let executor = fallbackExecutor else {
             // Fallback: direct Ollama call
@@ -185,7 +186,7 @@ final class ModelOrchestrator: @unchecked Sendable {
             return (
                 output: result.response,
                 record: DecisionRecord(
-                    initiator: "email_command",
+                    initiator: initiator,
                     sourceCommand: prompt,
                     chosenProvider: "ollama",
                     chosenModel: model.name,
@@ -221,7 +222,7 @@ final class ModelOrchestrator: @unchecked Sendable {
         return (
             output: result.output,
             record: DecisionRecord(
-                initiator: "email_command",
+                initiator: initiator,
                 sourceCommand: prompt,
                 chosenProvider: result.provider.rawValue,
                 chosenModel: result.model,
