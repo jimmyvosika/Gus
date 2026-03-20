@@ -9,13 +9,16 @@ struct EmailMessageDetailView: View {
     var onConfirmJunk: (() -> Void)? = nil
     var onConfirmNotJunk: (() -> Void)? = nil
     var onBlockSender: (() -> Void)? = nil
+    var onReply: (() -> Void)? = nil
+    var onReplyAll: (() -> Void)? = nil
+    var onForward: (() -> Void)? = nil
 
     @State private var showThreatDetails = false
     @State private var showAttachmentDrawer = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            // Header
+            // Header — dark background for visual separation from the white email body
             VStack(alignment: .leading, spacing: 8) {
                 Text(message.subject)
                     .font(.title2)
@@ -57,7 +60,7 @@ struct EmailMessageDetailView: View {
 
                     Spacer()
 
-                    Text(message.receivedAt, style: .date)
+                    Text(fullDateString(message.receivedAt))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -111,54 +114,84 @@ struct EmailMessageDetailView: View {
 
                     Spacer()
 
-                    HStack(spacing: 8) {
-                        Button(action: onStar) {
-                            Image(systemName: message.isStarred ? "star.fill" : "star")
-                                .foregroundStyle(message.isStarred ? .yellow : .secondary)
+                    HStack(spacing: 12) {
+                        // Reply / Reply All / Forward
+                        HStack(spacing: 4) {
+                            if let onReply {
+                                Button(action: onReply) {
+                                    Image(systemName: "arrowshape.turn.up.left")
+                                }
+                                .buttonStyle(.plain)
+                                .help("Reply")
+                            }
+                            if let onReplyAll {
+                                Button(action: onReplyAll) {
+                                    Image(systemName: "arrowshape.turn.up.left.2")
+                                }
+                                .buttonStyle(.plain)
+                                .help("Reply All")
+                            }
+                            if let onForward {
+                                Button(action: onForward) {
+                                    Image(systemName: "arrowshape.turn.up.right")
+                                }
+                                .buttonStyle(.plain)
+                                .help("Forward")
+                            }
                         }
-                        .buttonStyle(.plain)
 
-                        Button(action: onArchive) {
-                            Image(systemName: "archivebox")
-                        }
-                        .buttonStyle(.plain)
-                        .help("Archive")
+                        Divider().frame(height: 16)
 
-                        Button(action: onDelete) {
-                            Image(systemName: "trash")
-                                .foregroundStyle(.red)
+                        // Star / Archive / Delete
+                        HStack(spacing: 4) {
+                            Button(action: onStar) {
+                                Image(systemName: message.isStarred ? "star.fill" : "star")
+                                    .foregroundStyle(message.isStarred ? .yellow : .secondary)
+                            }
+                            .buttonStyle(.plain)
+
+                            Button(action: onArchive) {
+                                Image(systemName: "archivebox")
+                            }
+                            .buttonStyle(.plain)
+                            .help("Archive")
+
+                            Button(action: onDelete) {
+                                Image(systemName: "trash")
+                                    .foregroundStyle(.red)
+                            }
+                            .buttonStyle(.plain)
+                            .help("Delete")
                         }
-                        .buttonStyle(.plain)
-                        .help("Delete")
                     }
                 }
 
-                // Quick action buttons for threat-assessed messages
-                if message.isThreatAssessed {
-                    HStack(spacing: 8) {
-                        if let onJunk = onConfirmJunk {
-                            Button("Confirm Junk") { onJunk() }
-                                .buttonStyle(.bordered)
-                                .controlSize(.small)
-                                .tint(.orange)
-                        }
+                // Quick action buttons — always visible
+                HStack(spacing: 8) {
+                    if let onJunk = onConfirmJunk {
+                        Button("Junk") { onJunk() }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                            .tint(.orange)
+                    }
 
-                        if let onNotJunk = onConfirmNotJunk {
-                            Button("Not Junk") { onNotJunk() }
-                                .buttonStyle(.bordered)
-                                .controlSize(.small)
-                                .tint(.green)
-                        }
+                    if let onNotJunk = onConfirmNotJunk {
+                        Button("Not Junk") { onNotJunk() }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                            .tint(.green)
+                    }
 
-                        if let onBlock = onBlockSender {
-                            Button("Block Sender") { onBlock() }
-                                .buttonStyle(.bordered)
-                                .controlSize(.small)
-                                .tint(.red)
-                        }
+                    if let onBlock = onBlockSender {
+                        Button("Block") { onBlock() }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                            .tint(.red)
+                    }
 
-                        Spacer()
+                    Spacer()
 
+                    if message.isThreatAssessed {
                         Button {
                             withAnimation { showThreatDetails.toggle() }
                         } label: {
@@ -175,6 +208,7 @@ struct EmailMessageDetailView: View {
                 }
             }
             .padding()
+            .background(Color(nsColor: .controlBackgroundColor))
 
             Divider()
 
@@ -188,6 +222,7 @@ struct EmailMessageDetailView: View {
             // Body
             if !message.bodyHTML.isEmpty {
                 EmailHTMLView(html: message.bodyHTML)
+                    .background(Color.white)
             } else {
                 ScrollView {
                     Text(message.bodyText)
@@ -196,8 +231,36 @@ struct EmailMessageDetailView: View {
                         .padding()
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
+                .background(Color.white)
             }
         }
+        .background(Color.white)
+    }
+
+    // MARK: - Helpers
+
+    private func fullDateString(_ date: Date) -> String {
+        let cal = Calendar.current
+        let day = cal.component(.day, from: date)
+        let suffix: String
+        switch day {
+        case 11, 12, 13: suffix = "th"
+        default:
+            switch day % 10 {
+            case 1: suffix = "st"
+            case 2: suffix = "nd"
+            case 3: suffix = "rd"
+            default: suffix = "th"
+            }
+        }
+        let f = DateFormatter()
+        f.dateFormat = "EEEE, MMMM d"
+        let datePart = f.string(from: date)
+        f.dateFormat = "yyyy"
+        let yearPart = f.string(from: date)
+        f.dateFormat = "h:mm a"
+        let timePart = f.string(from: date)
+        return "\(datePart)\(suffix), \(yearPart), \(timePart)"
     }
 
     // MARK: - Threat Badge
@@ -324,13 +387,11 @@ struct EmailHTMLView: NSViewRepresentable {
                 font-size: 14px;
                 line-height: 1.5;
                 padding: 16px;
-                color: #333;
+                color: #333333;
+                background-color: #ffffff;
+                color-scheme: light;
                 max-width: 100%;
                 overflow-x: hidden;
-            }
-            @media (prefers-color-scheme: dark) {
-                body { color: #e0e0e0; background: #1e1e1e; }
-                a { color: #6db3f2; }
             }
             img { max-width: 100%; height: auto; }
         </style>
@@ -338,7 +399,8 @@ struct EmailHTMLView: NSViewRepresentable {
         <body>\(html)</body>
         </html>
         """
-        webView.loadHTMLString(styledHTML, baseURL: nil)
+        // Use a real base URL so WKWebView can load remote images in email HTML
+        webView.loadHTMLString(styledHTML, baseURL: URL(string: "https://gus-email.local"))
     }
 
     func makeCoordinator() -> Coordinator { Coordinator() }

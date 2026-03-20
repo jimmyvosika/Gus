@@ -492,10 +492,28 @@ private struct OutlookMessage: Codable {
         let ccList = ccRecipients?.compactMap { $0.emailAddress?.address } ?? []
 
         var receivedAt = Date()
-        if let dateStr = receivedDateTime {
-            let formatter = ISO8601DateFormatter()
-            formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-            receivedAt = formatter.date(from: dateStr) ?? Date()
+        if var dateStr = receivedDateTime {
+            // Microsoft Graph returns 7-digit fractional seconds (e.g., ".0000000")
+            // which ISO8601DateFormatter can't handle (max 3 digits). Strip them.
+            if let dotRange = dateStr.range(of: #"\.\d+"#, options: .regularExpression) {
+                dateStr.removeSubrange(dotRange)
+            }
+            let isoFormatter = ISO8601DateFormatter()
+            isoFormatter.formatOptions = [.withInternetDateTime]
+            if let parsed = isoFormatter.date(from: dateStr) {
+                receivedAt = parsed
+            } else {
+                // Fallback: dates without timezone info (e.g. "2025-03-19T14:30:00")
+                let fallback = DateFormatter()
+                fallback.dateFormat = "yyyy-MM-dd'T'HH:mm:ss"
+                fallback.timeZone = TimeZone(identifier: "UTC")
+                if let parsed = fallback.date(from: dateStr) {
+                    receivedAt = parsed
+                } else {
+                    // Date parsing failed — receivedAt defaults to Date()
+                    print("[OutlookProvider] WARNING: Failed to parse receivedDateTime: \(dateStr)")
+                }
+            }
         }
 
         let listUnsubscribe = internetMessageHeaders?.first(where: { $0.name?.lowercased() == "list-unsubscribe" })?.value ?? ""
@@ -597,10 +615,28 @@ private struct OutlookDeltaItem: Codable {
         let ccList = ccRecipients?.compactMap { $0.emailAddress?.address } ?? []
 
         var receivedAt = Date()
-        if let dateStr = receivedDateTime {
-            let formatter = ISO8601DateFormatter()
-            formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-            receivedAt = formatter.date(from: dateStr) ?? Date()
+        if var dateStr = receivedDateTime {
+            // Microsoft Graph returns 7-digit fractional seconds (e.g., ".0000000")
+            // which ISO8601DateFormatter can't handle (max 3 digits). Strip them.
+            if let dotRange = dateStr.range(of: #"\.\d+"#, options: .regularExpression) {
+                dateStr.removeSubrange(dotRange)
+            }
+            let isoFormatter = ISO8601DateFormatter()
+            isoFormatter.formatOptions = [.withInternetDateTime]
+            if let parsed = isoFormatter.date(from: dateStr) {
+                receivedAt = parsed
+            } else {
+                // Fallback: dates without timezone info (e.g. "2025-03-19T14:30:00")
+                let fallback = DateFormatter()
+                fallback.dateFormat = "yyyy-MM-dd'T'HH:mm:ss"
+                fallback.timeZone = TimeZone(identifier: "UTC")
+                if let parsed = fallback.date(from: dateStr) {
+                    receivedAt = parsed
+                } else {
+                    // Date parsing failed — receivedAt defaults to Date()
+                    print("[OutlookProvider] WARNING: Failed to parse receivedDateTime: \(dateStr)")
+                }
+            }
         }
 
         let listUnsubscribe = internetMessageHeaders?.first(where: { $0.name?.lowercased() == "list-unsubscribe" })?.value ?? ""

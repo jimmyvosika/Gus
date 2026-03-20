@@ -6,6 +6,7 @@ import os
 extension Notification.Name {
     static let emailSyncDidComplete = Notification.Name("EmailSyncDidComplete")
     static let junkFolderNotFound = Notification.Name("com.gus.email.junkFolderNotFound")
+    static let emailCommandDidExecute = Notification.Name("com.gus.email.commandDidExecute")
 }
 
 /// Background email sync engine. Polls connected accounts every 90 seconds.
@@ -163,8 +164,9 @@ final class EmailSyncService: @unchecked Sendable {
                 }
             }
 
-            // Initialize GUS folders on first sync (before syncFolders so they're picked up)
-            if let folderSvc = folderService, account.initialSyncCompletedAt == nil, provider.supportsDeltaSync {
+            // Ensure GUS folders exist on every sync (idempotent — skips already-existing folders).
+            // Running every cycle lets newly added Smart Folders get created on Exchange promptly.
+            if let folderSvc = folderService, provider.supportsDeltaSync {
                 await folderSvc.ensureGusFoldersExist(
                     accountID: account.id,
                     accessToken: token,
@@ -597,8 +599,17 @@ final class EmailSyncService: @unchecked Sendable {
                                     }
                                 }
 
-                                // Move to GUS folder if category has a target
-                                if let targetFolderID = folderSvc.gusFolderID(accountID: accountID, category: category) {
+                                // Check autonomy tier BEFORE moving — suggest tier does NOT auto-move
+                                let tier: AutonomyTier = confirmationPatternService?.autonomyTier(
+                                    for: dto.fromAddress, category: category, accountID: accountID
+                                ) ?? .suggest
+
+                                if tier == .suggest {
+                                    // Default tier: tag only, do NOT move the email.
+                                    // The user hasn't confirmed this pattern yet.
+                                    logger.info("Suggest-only: tagged \(dto.fromAddress) as \(category.label) — left in inbox (no auto-move)")
+                                } else if let targetFolderID = folderSvc.gusFolderID(accountID: accountID, category: category) {
+                                    // autoAct or fullyAutonomous — user has confirmed this pattern, OK to move
                                     let oldID = msg.providerMessageID
                                     do {
                                         let newID = try await provider.moveMessage(
@@ -612,29 +623,21 @@ final class EmailSyncService: @unchecked Sendable {
                                             msg.providerMessageID = newID
                                         }
                                         msg.serverFolderID = targetFolderID
-                                        // Check autonomy tier for digest tracking
-                                        if let patternSvc = confirmationPatternService {
-                                            let tier = patternSvc.autonomyTier(for: dto.fromAddress, category: category, accountID: accountID)
-                                            if tier == .autoAct {
-                                                let entry = AutoActDigestEntry(
-                                                    accountID: accountID,
-                                                    messageID: msg.id,
-                                                    providerMessageID: msg.providerMessageID,
-                                                    senderAddress: dto.fromAddress,
-                                                    senderDomain: dto.fromAddress.components(separatedBy: "@").last ?? "",
-                                                    subject: dto.subject,
-                                                    category: category,
-                                                    aiConfidence: msg.threatConfidence
+                                        if tier == .autoAct {
+                                            let entry = AutoActDigestEntry(
+                                                accountID: accountID,
+                                                messageID: msg.id,
+                                                providerMessageID: msg.providerMessageID,
+                                                senderAddress: dto.fromAddress,
+                                                senderDomain: dto.fromAddress.components(separatedBy: "@").last ?? "",
+                                                subject: dto.subject,
+                                                category: category,
+                                                aiConfidence: msg.threatConfidence
                                                 )
-                                                modelContext.insert(entry)
-                                                logger.info("Auto-acted: moved \(dto.fromAddress) to \(category.label) (tier: autoAct)")
-                                            } else if tier == .fullyAutonomous {
-                                                logger.debug("Fully autonomous: moved \(dto.fromAddress) to \(category.label)")
-                                            } else {
-                                                logger.info("Auto-moved message from \(dto.fromAddress) to \(category.label)")
-                                            }
+                                            modelContext.insert(entry)
+                                            logger.info("Auto-acted: moved \(dto.fromAddress) to \(category.label) (tier: autoAct)")
                                         } else {
-                                            logger.info("Auto-moved message from \(dto.fromAddress) to \(category.label)")
+                                            logger.debug("Fully autonomous: moved \(dto.fromAddress) to \(category.label)")
                                         }
                                     } catch {
                                         logger.warning("Auto-move failed for \(oldID): \(error.localizedDescription)")

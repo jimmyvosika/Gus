@@ -143,7 +143,9 @@ enum GusEmailCategory: String, Codable, CaseIterable, Sendable {
             case .phishing, .highRisk:
                 return .phishing
             case .suspicious:
-                return .phishing
+                // Suspicious ≠ phishing. Leave in inbox with a warning badge.
+                // User can manually move if it really is phishing.
+                return .inbox
             case .spam:
                 return .junk
             case .safe, .bulk:

@@ -18,7 +18,7 @@ struct EmailMessageRow: View {
 
                     Spacer()
 
-                    Text(timeAgo(message.receivedAt))
+                    Text(formattedTime(message.receivedAt))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -133,15 +133,19 @@ struct EmailMessageRow: View {
             .clipShape(Capsule())
     }
 
-    private func timeAgo(_ date: Date) -> String {
-        let interval = Date().timeIntervalSince(date)
-        if interval < 60 { return "Just now" }
-        if interval < 3600 { return "\(Int(interval / 60))m" }
-        if interval < 86400 { return "\(Int(interval / 3600))h" }
-        if interval < 604800 { return "\(Int(interval / 86400))d" }
-        let formatter = DateFormatter()
-        formatter.dateStyle = .short
-        return formatter.string(from: date)
+    private func formattedTime(_ date: Date) -> String {
+        let cal = Calendar.current
+        if cal.isDateInToday(date) {
+            let f = DateFormatter(); f.dateFormat = "h:mm a"; return f.string(from: date)
+        }
+        if cal.isDateInYesterday(date) { return "Yesterday" }
+        if let weekAgo = cal.date(byAdding: .day, value: -6, to: .now), date >= weekAgo {
+            let f = DateFormatter(); f.dateFormat = "EEE"; return f.string(from: date)
+        }
+        if cal.component(.year, from: date) == cal.component(.year, from: .now) {
+            let f = DateFormatter(); f.dateFormat = "MMM d"; return f.string(from: date)
+        }
+        let f = DateFormatter(); f.dateFormat = "M/d/yy"; return f.string(from: date)
     }
 
     private func colorForEmailType(_ type: EmailType) -> Color {
