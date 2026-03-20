@@ -1418,19 +1418,139 @@ final class AgentPipeline: @unchecked Sendable {
                         smartPrompt += "\n\nCORRECTION NEEDED: " + correction
                     }
 
-                    let callResult = try await executor.execute(
-                        prompt: smartPrompt,
-                        stepType: classifiedType,
-                        preferred: preferred,
-                        label: "step-\(step.stepNumber)-\(tid.uuidString.prefix(8))",
-                        forceCloud: stepNeedsCloud
-                    )
+                    // Try cognitive path first (only on first pass, no refinement correction)
+                    var callResult: FallbackChainExecutor.CallResult?
+                    var cognitiveRecord: DecisionRecord?
+                    var usedCognitivePath = false
 
-                    let currentProvider = callResult.provider
-                    let effectiveModel = callResult.model
+                    if let cognitiveEngine = cognitiveEngine, verificationCorrection == nil {
+                        // First main generation call — try cognitive path
+                        logger.info("AgentPipeline: Using cognitive path for step \(step.stepNumber) execution")
+                        
+                        // Build step-scoped context
+                        let taskDescriptor = FetchDescriptor<ProjectTask>(predicate: #Predicate { $0.id == tid })
+                        if let task = try? modelContext.fetch(taskDescriptor).first {
+                            // Extract previous step summaries
+                            let previousStepsForContext = steps.filter { $0.stepNumber < step.stepNumber && $0.status == .completed }
+                            let previousStepSummaries = previousStepsForContext.map { prev in
+                                let summary = prev.output.isEmpty ? "(no output)" : String(prev.output.prefix(500))
+                                return "Step \(prev.stepNumber) (\(prev.title)): \(summary)"
+                            }
+                            
+                            // Extract recent task messages
+                            let msgDescriptor = FetchDescriptor<TaskMessage>(
+                                predicate: #Predicate { $0.taskID == tid },
+                                sortBy: [SortDescriptor(\TaskMessage.createdAt, order: .reverse)]
+                            )
+                            let recentMessages = (try? modelContext.fetch(msgDescriptor))?.prefix(6).map { "[\($0.sender.rawValue)] \($0.content)" } ?? []
+                            
+                            // Extract attachment summaries
+                            let attachmentPaths = task.intakeAttachmentPaths
+                            let attachmentSummaries = attachmentPaths.map { path in
+                                let url = URL(fileURLWithPath: path)
+                                return url.lastPathComponent
+                            }
+                            
+                            // Extract project intel snippets if available
+                            var intelSnippets: [String] = []
+                            if let intelService, let project = task.project, let intel = intelService.intel(for: project) {
+                                intelSnippets.append(intelService.contextSummary(for: project))
+                                if !intel.architecture.modules.isEmpty {
+                                    let moduleList = intel.architecture.modules.prefix(3).map { "\($0.name) (\($0.path))" }
+                                    intelSnippets.append(contentsOf: moduleList)
+                                }
+                            }
+                            
+                            let stepContext = ContextBuilder.buildFromStepExecution(
+                                taskTitle: task.title,
+                                projectName: task.project?.name,
+                                projectID: task.project?.id,
+                                stepTitle: step.title,
+                                stepInstruction: step.instruction,
+                                stepNumber: step.stepNumber,
+                                executionType: step.executionType,
+                                previousStepSummaries: previousStepSummaries,
+                                taskSpecSummary: task.taskSpec?.contextSummary,
+                                taskSuccessCriteria: task.taskSpec?.successCriteria ?? [],
+                                recentTaskMessages: recentMessages,
+                                attachmentSummaries: attachmentSummaries,
+                                projectIntelSnippets: intelSnippets
+                            )
+                            
+                            // Extract legacy preferred for comparison context
+                            let legacyPreferredProvider = preferred?.provider.rawValue
+                            let legacyPreferredModel = preferred?.model
+                            
+                            let (output, record) = await cognitiveEngine.processTaskPipelineStepExecution(
+                                prompt: smartPrompt,
+                                context: stepContext,
+                                stepNumber: step.stepNumber,
+                                stepTitle: step.title,
+                                preferredProvider: preferred?.provider.rawValue,
+                                preferredModel: preferred?.model,
+                                affectedTaskID: taskID,
+                                affectedStepID: step.id,
+                                legacyPreferredProvider: legacyPreferredProvider,
+                                legacyPreferredModel: legacyPreferredModel
+                            )
+                            cognitiveRecord = record
+                            
+                            if !output.isEmpty {
+                                // Convert cognitive output to CallResult format
+                                let totalTokens = record.actualTokensUsed ?? 0
+                                let estimatedInputTokens = max(1000, totalTokens * 2 / 3)
+                                let estimatedOutputTokens = max(output.count / 4, totalTokens > 0 ? totalTokens - estimatedInputTokens : 500)
+                                let usage = APIProviderExecutor.TokenUsage(
+                                    inputTokens: totalTokens > 0 ? estimatedInputTokens : estimatedInputTokens,
+                                    outputTokens: totalTokens > 0 ? (totalTokens - estimatedInputTokens) : estimatedOutputTokens,
+                                    totalTokens: totalTokens > 0 ? totalTokens : (estimatedInputTokens + estimatedOutputTokens)
+                                )
+                                
+                                // Extract provider from record
+                                var cognitiveProvider: LLMProvider = .gemini
+                                if let providerRaw = LLMProvider(rawValue: record.chosenProvider) {
+                                    cognitiveProvider = providerRaw
+                                }
+                                
+                                callResult = FallbackChainExecutor.CallResult(
+                                    output: output,
+                                    provider: cognitiveProvider,
+                                    model: record.chosenModel,
+                                    usage: usage,
+                                    qualityGrade: .pass, // Assume pass for cognitive path
+                                    didRetry: record.retryCount > 0,
+                                    retryImproved: false,
+                                    attemptCount: record.retryCount + 1
+                                )
+                                usedCognitivePath = true
+                                
+                                logger.info("AgentPipeline: Cognitive step execution succeeded via \(record.chosenProvider):\(record.chosenModel)")
+                            } else {
+                                logger.warning("AgentPipeline: Cognitive step execution returned empty output, falling back to executor")
+                            }
+                        }
+                    }
+
+                    // Fallback to executor if cognitive path didn't produce usable result
+                    if callResult == nil {
+                        callResult = try await executor.execute(
+                            prompt: smartPrompt,
+                            stepType: classifiedType,
+                            preferred: preferred,
+                            label: "step-\(step.stepNumber)-\(tid.uuidString.prefix(8))",
+                            forceCloud: stepNeedsCloud
+                        )
+                    }
+                    
+                    guard let finalCallResult = callResult else {
+                        throw NSError(domain: "AgentPipeline", code: 1, userInfo: [NSLocalizedDescriptionKey: "No call result available"])
+                    }
+
+                    let currentProvider = finalCallResult.provider
+                    let effectiveModel = finalCallResult.model
 
                     // Tool-use loop: if the output contains tool_calls, execute them and loop
-                    var finalOutput = callResult.output
+                    var finalOutput = finalCallResult.output
                     if let toolProvider, !toolProvider.catalog.isEmpty {
                         var toolRound = 0
                         let modelID = "\(currentProvider):\(effectiveModel)"
@@ -1516,9 +1636,7 @@ final class AgentPipeline: @unchecked Sendable {
                     // Success — update step with results
                     step.status = .completed
                     step.completedAt = Date()
-                    step.inputTokens = callResult.usage.inputTokens
-                    step.outputTokens = callResult.usage.outputTokens
-                    step.totalTokens = callResult.usage.totalTokens
+                    // Token usage will be set below with cost accounting
 
                     // Process structured output: write files + run commands
                     let stepResult = processStepOutput(from: finalOutput, projectFolder: projectFolder)
@@ -1571,23 +1689,45 @@ final class AgentPipeline: @unchecked Sendable {
                         ? ConfidenceExtractor.extract(from: finalOutput)
                         : stepResult.confidence
 
-                    let costCents = TokenCost.estimateCents(
-                        provider: currentProvider,
-                        model: effectiveModel,
-                        inputTokens: callResult.usage.inputTokens,
-                        outputTokens: callResult.usage.outputTokens
-                    )
+                    // Record cost/token usage (use cognitive record if available, otherwise from callResult)
+                    let costCents: Int
+                    let tokenUsage: APIProviderExecutor.TokenUsage
+                    if let cognitiveRec = cognitiveRecord, usedCognitivePath {
+                        let fromRecord = Int(cognitiveRec.estimatedCostCents)
+                        if fromRecord > 0 {
+                            costCents = fromRecord
+                        } else {
+                            costCents = TokenCost.estimateCents(
+                                provider: currentProvider,
+                                model: effectiveModel,
+                                inputTokens: finalCallResult.usage.inputTokens,
+                                outputTokens: finalCallResult.usage.outputTokens
+                            )
+                        }
+                        tokenUsage = finalCallResult.usage
+                    } else {
+                        costCents = TokenCost.estimateCents(
+                            provider: currentProvider,
+                            model: effectiveModel,
+                            inputTokens: finalCallResult.usage.inputTokens,
+                            outputTokens: finalCallResult.usage.outputTokens
+                        )
+                        tokenUsage = finalCallResult.usage
+                    }
                     step.estimatedCostCents = costCents
+                    step.inputTokens = tokenUsage.inputTokens
+                    step.outputTokens = tokenUsage.outputTokens
+                    step.totalTokens = tokenUsage.totalTokens
                     try? modelContext.save()
 
                     circuitBreaker.recordSuccess()
                     costGuard.recordCost(taskID: taskID, cents: costCents)
-                    recordTokenUsage(provider: currentProvider, usage: callResult.usage, label: "step-\(step.stepNumber)")
+                    recordTokenUsage(provider: currentProvider, usage: tokenUsage, label: "step-\(step.stepNumber)")
                     if let budgetService = budgetEnforcementService,
                        let personalityID = activePersonality?.id {
                         budgetService.recordSpend(personalityID: personalityID, cents: costCents)
                     }
-                    auditLedger?.recordStep(.stepCompleted(stepID: step.id, inputTokens: callResult.usage.inputTokens, outputTokens: callResult.usage.outputTokens, costCents: costCents, durationSeconds: step.startedAt.map { Date().timeIntervalSince($0) } ?? 0, rawConfidence: step.rawConfidence), taskID: taskID, personalityID: activePersonality?.id ?? "unknown", modelID: "\(currentProvider.label):\(effectiveModel)")
+                    auditLedger?.recordStep(.stepCompleted(stepID: step.id, inputTokens: tokenUsage.inputTokens, outputTokens: tokenUsage.outputTokens, costCents: costCents, durationSeconds: step.startedAt.map { Date().timeIntervalSince($0) } ?? 0, rawConfidence: step.rawConfidence), taskID: taskID, personalityID: activePersonality?.id ?? "unknown", modelID: "\(currentProvider.label):\(effectiveModel)")
 
                     // Check token budget warning
                     if let monitor = tokenBudgetMonitor,
@@ -1597,10 +1737,10 @@ final class AgentPipeline: @unchecked Sendable {
                         }
                     }
 
-                    observer?.pipelineDidReceiveAPIResponse(provider: currentProvider, model: effectiveModel, responseTokens: callResult.usage.outputTokens, costCents: Double(costCents), durationMs: 0, truncatedOutput: String(finalOutput.prefix(500)), taskID: taskID)
+                    observer?.pipelineDidReceiveAPIResponse(provider: currentProvider, model: effectiveModel, responseTokens: tokenUsage.outputTokens, costCents: Double(costCents), durationMs: 0, truncatedOutput: String(finalOutput.prefix(500)), taskID: taskID)
 
                     // Dev-level message with API call details
-                    let devContent = "\(currentProvider.label) [\(effectiveModel)] — \(callResult.usage.inputTokens) in / \(callResult.usage.outputTokens) out, $\(String(format: "%.4f", Double(costCents) / 100)) (attempts: \(callResult.attemptCount))\n\(String(finalOutput.prefix(200)))"
+                    let devContent = "\(currentProvider.label) [\(effectiveModel)] — \(tokenUsage.inputTokens) in / \(tokenUsage.outputTokens) out, $\(String(format: "%.4f", Double(costCents) / 100)) (attempts: \(finalCallResult.attemptCount))\(usedCognitivePath ? " [cognitive]" : "")\n\(String(finalOutput.prefix(200)))"
                     postMessage(content: devContent, type: .status, provider: currentProvider, model: effectiveModel, stepNumber: step.stepNumber, isDev: true)
 
                     observer?.pipelineDidCompleteStep(step.title, index: step.stepNumber - 1, output: String(step.output.prefix(1000)), taskID: taskID)
