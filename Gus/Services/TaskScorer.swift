@@ -1,5 +1,14 @@
 import Foundation
 
+/// Task-level scoring for autonomous task selection.
+/// 
+/// Relationship to PlannerService:
+/// - TaskScorer scores individual tasks (task-level prioritization)
+/// - PlannerService scores projects (project-level scheduling)
+/// - Both use project.priorityBoost but apply it differently (additive vs multiplicative)
+/// - Both consider urgency/staleness but at different granularities
+/// 
+/// Phase B: Partial consolidation — factors extracted into helpers for clarity and potential reuse.
 enum TaskScorer {
     /// Lightweight struct for scoring without requiring SwiftData context
     struct ScorableTask {
@@ -16,43 +25,63 @@ enum TaskScorer {
     /// Score a task for autonomous pickup priority. Higher = pick first.
     static func score(_ task: ScorableTask, currentHour: Int? = nil) -> Double {
         var score: Double = 0
-
-        // 1. Urgency: +50 for urgent tasks
-        if task.isUrgent { score += 50 }
-
-        // 2. Age: +1 per day old (max +30)
-        let ageSeconds = Date().timeIntervalSince(task.createdAt)
+        
+        score += urgencyContribution(isUrgent: task.isUrgent)
+        score += ageContribution(createdAt: task.createdAt)
+        score += priorityBoostContribution(projectPriorityBoost: task.projectPriorityBoost)
+        score += quickWinContribution(estimatedMinutes: task.estimatedMinutes)
+        score += resourceWeightTimeOfDayContribution(resourceWeight: task.resourceWeight, currentHour: currentHour)
+        score += progressContribution(progressRaw: task.progressRaw)
+        
+        return score
+    }
+    
+    // MARK: - Scoring Factor Helpers (Phase B Slice 3: Partial consolidation)
+    
+    /// Urgency contribution: +50 for urgent tasks.
+    static func urgencyContribution(isUrgent: Bool) -> Double {
+        isUrgent ? 50 : 0
+    }
+    
+    /// Age contribution: +1 per day old, max +30.
+    static func ageContribution(createdAt: Date) -> Double {
+        let ageSeconds = Date().timeIntervalSince(createdAt)
         let ageDays = ageSeconds / 86400.0
-        score += min(ageDays, 30)
-
-        // 3. Project priority boost (from Project.priorityBoost)
-        score += task.projectPriorityBoost
-
-        // 4. Quick-win bonus: prefer short tasks (inverse of estimated time)
-        if task.estimatedMinutes > 0 {
-            score += max(0, 20.0 - Double(task.estimatedMinutes) / 6.0)
+        return min(ageDays, 30)
+    }
+    
+    /// Project priority boost contribution (additive).
+    /// Note: PlannerService uses multiplicative priority boost; this is additive for task-level scoring.
+    static func priorityBoostContribution(projectPriorityBoost: Double) -> Double {
+        projectPriorityBoost
+    }
+    
+    /// Quick-win bonus: prefer short tasks (inverse of estimated time).
+    static func quickWinContribution(estimatedMinutes: Int) -> Double {
+        if estimatedMinutes > 0 {
+            return max(0, 20.0 - Double(estimatedMinutes) / 6.0)
         } else {
-            score += 10 // unknown = medium bonus
+            return 10 // unknown = medium bonus
         }
-
-        // 5. Resource weight x time-of-day
+    }
+    
+    /// Resource weight × time-of-day contribution.
+    static func resourceWeightTimeOfDayContribution(resourceWeight: ResourceWeight, currentHour: Int?) -> Double {
         let hour = currentHour ?? Calendar.current.component(.hour, from: Date())
         let isOvernight = hour >= 22 || hour < 6
-
-        switch task.resourceWeight {
+        
+        switch resourceWeight {
         case .lightweight:
-            score += isOvernight ? 0 : 10 // bonus during day
+            return isOvernight ? 0 : 10 // bonus during day
         case .moderate:
-            score += 0 // neutral
+            return 0 // neutral
         case .heavyweight:
-            score += isOvernight ? 15 : -10 // bonus at night, penalty during day
+            return isOvernight ? 15 : -10 // bonus at night, penalty during day
         }
-
-        // 6. Progress bonus: tasks already in-progress get slight bump
-        if task.progressRaw == TaskProgress.inProgress.rawValue {
-            score += 5
-        }
-
-        return score
+    }
+    
+    /// Progress bonus: tasks already in-progress get slight bump.
+    static func progressContribution(progressRaw: String) -> Double {
+        progressRaw == TaskProgress.inProgress.rawValue ? 5 : 0
     }
 }
