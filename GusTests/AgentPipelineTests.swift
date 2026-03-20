@@ -309,4 +309,80 @@ final class AgentPipelineTests: XCTestCase {
         )
         XCTAssertFalse(window.contains("cognitiveEngine"), "MCP follow-up must not use cognitiveEngine (v1.6 M1)")
     }
+
+    // MARK: - Policy Engine Integration Tests (v1.6 M3A)
+
+    @MainActor
+    func testPolicyEnginePropertyWiring() throws {
+        let config = ModelConfiguration(isStoredInMemoryOnly: true)
+        let container = try ModelContainer(
+            for: ProjectTask.self, Project.self, TaskMessage.self, AgentStep.self,
+            TokenUsageRecord.self, DecisionRecordEntity.self,
+            configurations: config
+        )
+        let context = container.mainContext
+        let router = QuestionRouter()
+        let pipeline = AgentPipeline(taskID: UUID(), modelContext: context, questionRouter: router)
+
+        // Initially nil
+        XCTAssertNil(pipeline.policyEngine)
+
+        // Wire PolicyEngine
+        let policyEngine = PolicyEngine(modelContext: context)
+        pipeline.policyEngine = policyEngine
+
+        // Verify wired
+        XCTAssertNotNil(pipeline.policyEngine)
+        XCTAssertTrue(pipeline.policyEngine === policyEngine)
+    }
+
+    @MainActor
+    func testPolicyEngineEvaluatesCommand() throws {
+        let config = ModelConfiguration(isStoredInMemoryOnly: true)
+        let container = try ModelContainer(
+            for: ProjectTask.self, Project.self, TaskMessage.self, AgentStep.self,
+            TokenUsageRecord.self, DecisionRecordEntity.self, PolicyRule.self, TrustPattern.self,
+            configurations: config
+        )
+        let context = container.mainContext
+        let policyEngine = PolicyEngine(modelContext: context)
+
+        // Test policy evaluation for a safe command
+        let safeRequest = PolicyRequest(
+            sessionID: nil,
+            agent: "agent-pipeline",
+            tool: "Bash",
+            arguments: ["command": "npm install"],
+            cwd: "/tmp/test"
+        )
+        let decision = policyEngine.evaluate(request: safeRequest)
+        
+        // Should approve or ask (not deny) for safe commands
+        XCTAssertTrue(decision.decision == "approve" || decision.decision == "ask", "Safe command should be approved or asked, got: \(decision.decision)")
+    }
+
+    @MainActor
+    func testPolicyEngineDeniesDestructiveCommand() throws {
+        let config = ModelConfiguration(isStoredInMemoryOnly: true)
+        let container = try ModelContainer(
+            for: ProjectTask.self, Project.self, TaskMessage.self, AgentStep.self,
+            TokenUsageRecord.self, DecisionRecordEntity.self, PolicyRule.self, TrustPattern.self,
+            configurations: config
+        )
+        let context = container.mainContext
+        let policyEngine = PolicyEngine(modelContext: context)
+
+        // Test policy evaluation for a destructive command
+        let destructiveRequest = PolicyRequest(
+            sessionID: nil,
+            agent: "agent-pipeline",
+            tool: "Bash",
+            arguments: ["command": "rm -rf /"],
+            cwd: "/tmp/test"
+        )
+        let decision = policyEngine.evaluate(request: destructiveRequest)
+        
+        // Should deny or ask (not approve) for destructive commands
+        XCTAssertTrue(decision.decision == "deny" || decision.decision == "ask", "Destructive command should be denied or asked, got: \(decision.decision)")
+    }
 }
