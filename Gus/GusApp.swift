@@ -355,6 +355,8 @@ struct GusApp: App {
         // Outcome Tracker — records quality signals and aggregates them into CalibrationMatrix
         let outcomeContext = ModelContext(container)
         self.outcomeTracker = OutcomeTracker(modelContext: outcomeContext, auditLedger: auditLedger)
+        // Phase E Slice 4: Wire outcome feedback → learning service bridge
+        self.outcomeTracker?.modelLearningService = learningService
         vm.agentScheduler.outcomeTracker = self.outcomeTracker
 
         // Dead man's switch check every 30 minutes

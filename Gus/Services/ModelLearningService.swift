@@ -13,6 +13,11 @@ final class ModelLearningService: @unchecked Sendable {
     private var consumedDecisionRecordIDs: [UUID] = []
     private let maxConsumedDecisionRecordIDs = 512
 
+    /// Phase E Slice 4: Dedupe `consumeOutcomeFeedback` when the same outcome record is processed multiple times.
+    /// Ring buffer of recent (taskID, signal) tuples; not persisted across launches.
+    private var consumedOutcomeKeys: [(taskID: UUID, signal: String)] = []
+    private let maxConsumedOutcomeKeys = 512
+
     struct EnrichedModelRating: Codable, Sendable {
         var successCount: Int = 0
         var failureCount: Int = 0
@@ -256,6 +261,97 @@ extension ModelLearningService {
             return "general"
         default:
             return "general"
+        }
+    }
+}
+
+// MARK: - OutcomeTracker learning bridge (Phase E Slice 4)
+
+extension ModelLearningService {
+    /// Consumes user outcome feedback from `OutcomeTracker` and updates per-step-type `qualityScores`
+    /// via weighted EMA. Explicit user actions (weight 1.0) have stronger influence than passive
+    /// inferences (weight 0.8). Does **not** mutate success/failure counts, `avgQuality`, or
+    /// `taskTypeScores` — those remain owned by `recordOutcome` / `FallbackChainExecutor`.
+    ///
+    /// **Signal mapping (0.0-1.0 scale):**
+    /// - `accepted` → 1.0 (strong positive)
+    /// - `edited` → 0.6 (moderate positive)
+    /// - `ignored` → 0.5 (neutral, low confidence)
+    /// - `corrected` → 0.3 (negative)
+    /// - `reopened` → 0.1 (strong negative)
+    ///
+    /// **Weighted EMA:** `new = current * (1 - alpha) + signal * alpha` where `alpha = 0.3 * weight`.
+    /// This means explicit actions (weight 1.0) contribute 0.3 to EMA, passive (0.8) contribute 0.24.
+    ///
+    /// **Skipped (no update):** empty modelID, invalid provider:model format, or duplicate (taskID, signal).
+    ///
+    /// **Dedupe:** A (taskID, signal) combination is deduped only **after** gates pass, so incomplete
+    /// records do not block later learning updates for the same task/signal.
+    func consumeOutcomeFeedback(
+        taskID: UUID,
+        modelID: String,
+        signal: OutcomeSignal,
+        weight: Double = 1.0,
+        pipelinePhase: String = ""
+    ) {
+        lock.lock()
+        defer { lock.unlock() }
+
+        let signalRaw = signal.rawValue
+        let dedupeKey = (taskID: taskID, signal: signalRaw)
+        if consumedOutcomeKeys.contains(where: { $0.taskID == dedupeKey.taskID && $0.signal == dedupeKey.signal }) {
+            logger.debug("consumeOutcomeFeedback: skip duplicate (taskID: \(taskID.uuidString), signal: \(signalRaw))")
+            return
+        }
+
+        let modelTrimmed = modelID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !modelTrimmed.isEmpty else { return }
+
+        // Parse "provider:model" format (e.g., "ollama:gemma3:12b")
+        let parts = modelTrimmed.split(separator: ":", maxSplits: 1)
+        guard parts.count == 2 else {
+            logger.debug("consumeOutcomeFeedback: invalid modelID format '\(modelTrimmed)' (expected 'provider:model')")
+            return
+        }
+        let providerKey = String(parts[0]).lowercased()
+        let modelName = String(parts[1])
+
+        guard let provider = LLMProvider(rawValue: providerKey) else {
+            logger.debug("consumeOutcomeFeedback: unknown provider '\(providerKey)'")
+            return
+        }
+
+        // Map OutcomeSignal to 0.0-1.0 quality score
+        let qualityValue: Double
+        switch signal {
+        case .accepted: qualityValue = 1.0
+        case .edited: qualityValue = 0.6
+        case .ignored: qualityValue = 0.5
+        case .corrected: qualityValue = 0.3
+        case .reopened: qualityValue = 0.1
+        }
+
+        // Use pipelinePhase as stepType if available, otherwise "general"
+        let stepType = pipelinePhase.isEmpty ? "general" : pipelinePhase
+
+        appendConsumedOutcomeKey(dedupeKey)
+
+        let key = "\(provider.rawValue):\(modelName)"
+        var rating = ratings[key] ?? EnrichedModelRating()
+
+        // Weighted EMA: alpha = 0.3 * weight (so explicit=0.3, passive=0.24)
+        let alpha = 0.3 * max(0.0, min(1.0, weight))
+        let current = rating.qualityScores[stepType] ?? 0.5
+        rating.qualityScores[stepType] = current * (1.0 - alpha) + qualityValue * alpha
+
+        ratings[key] = rating
+        save()
+    }
+
+    private func appendConsumedOutcomeKey(_ key: (taskID: UUID, signal: String)) {
+        consumedOutcomeKeys.append(key)
+        if consumedOutcomeKeys.count > maxConsumedOutcomeKeys {
+            consumedOutcomeKeys.removeFirst(consumedOutcomeKeys.count - maxConsumedOutcomeKeys)
         }
     }
 }

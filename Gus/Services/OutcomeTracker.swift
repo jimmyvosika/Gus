@@ -8,6 +8,9 @@ actor OutcomeTracker {
     nonisolated(unsafe) let auditLedger: AuditLedgerService?
     nonisolated let logger = Logger(subsystem: "com.gus", category: "OutcomeTracker")
 
+    /// Phase E Slice 4: Optional bridge from user outcome feedback → `ModelLearningService` (bounded `qualityScores` updates only).
+    nonisolated(unsafe) weak var modelLearningService: ModelLearningService?
+
     @MainActor
     init(modelContext: ModelContext, auditLedger: AuditLedgerService? = nil) {
         self.modelContext = modelContext
@@ -45,6 +48,19 @@ actor OutcomeTracker {
         record.recordedAt = Date()
         modelContext.insert(record)
         do { try modelContext.save() } catch { logger.error("recordOutcome save failed: \(error)") }
+
+        // Phase E Slice 4: Fire-and-forget learning hook so outcome recording stays responsive.
+        if let service = modelLearningService {
+            Task(priority: .utility) {
+                service.consumeOutcomeFeedback(
+                    taskID: taskID,
+                    modelID: modelID,
+                    signal: signal,
+                    weight: weight,
+                    pipelinePhase: pipelinePhase
+                )
+            }
+        }
 
         auditLedger?.record(
             .outcomeRecorded(
