@@ -59,12 +59,12 @@ final class CognitiveEngine: @unchecked Sendable {
             selectedEmailID: context.selectedEmailID,
             visibleEmailIDs: context.visibleEmailIDs
         ) {
-            logger.info("CognitiveEngine: Skill matched: \(skill.pattern)")
+            logger.info("CognitiveEngine: SKILL FAST PATH matched: \(skill.pattern) (confidence: \(skill.confidence))")
             decisionRecord = decisionRecord.with(
                 chosenProvider: "skill",
                 chosenModel: skill.pattern,
                 confidence: skill.confidence,
-                reasoningSummary: "Matched skill pattern: \(skill.pattern)"
+                reasoningSummary: "SKILL FAST PATH: Matched skill pattern: \(skill.pattern)"
             )
             
             let executionIntents = skill.intents.map { ExecutionIntent.from($0) }
@@ -82,9 +82,11 @@ final class CognitiveEngine: @unchecked Sendable {
             for execIntent in executionIntents {
                 let result = safetyGateway.evaluate(execIntent, context: context)
                 if result.outcome == .denied {
+                    logger.warning("CognitiveEngine: SAFETY DENIAL for skill path - \(result.policyReason ?? result.validationErrors.joined(separator: ", "))")
                     safetyResult = result
                     break
                 } else if result.outcome == .asked {
+                    logger.info("CognitiveEngine: SAFETY ASK for skill path - requires user confirmation")
                     safetyResult = result
                 }
             }
@@ -94,6 +96,13 @@ final class CognitiveEngine: @unchecked Sendable {
                 policyDecision: safetyResult.policyDecision,
                 policyReason: safetyResult.policyReason
             )
+            
+            if safetyResult.outcome == .denied {
+                decisionRecord = decisionRecord.with(
+                    executionOutcome: .cancelled,
+                    errorDetail: "Safety denied: \(safetyResult.policyReason ?? safetyResult.validationErrors.joined(separator: ", "))"
+                )
+            }
             
             let plan = CognitivePlan(
                 intents: skill.intents,
@@ -115,11 +124,15 @@ final class CognitiveEngine: @unchecked Sendable {
         }
         
         // 2. Model selection
+        logger.info("CognitiveEngine: MODEL SELECTION starting (preferred: \(preferredModelID ?? "none"))")
         let modelSelection = await modelOrchestrator.selectModelForEmailCommand(
             preferredModelID: preferredModelID
         )
         
+        logger.info("CognitiveEngine: MODEL SELECTED: \(modelSelection.provider):\(modelSelection.model) (reasoning: \(modelSelection.reasoning))")
+        
         guard modelSelection.provider != "none" else {
+            logger.error("CognitiveEngine: NO MODELS AVAILABLE")
             let plan = CognitivePlan(
                 intents: [.clarify(question: "No AI models available. Please check Settings → Local Models.", options: [])],
                 riskLevel: .low,
@@ -171,19 +184,27 @@ final class CognitiveEngine: @unchecked Sendable {
         )
         
         let systemPrompt = EmailCommandInterpreter.buildSystemPrompt(context: emailContext)
+        logger.info("CognitiveEngine: LLM INTERPRETATION starting with \(modelSelection.provider):\(modelSelection.model)")
         let intents = await interpreter.interpretWithSystemPrompt(
             command: command,
             systemPrompt: systemPrompt,
             modelID: modelSelection.model
         )
         
+        logger.info("CognitiveEngine: LLM INTERPRETATION complete - \(intents.count) intent(s) generated")
+        
         let executionIntents = intents.map { ExecutionIntent.from($0) }
         let riskLevel = determineRiskLevel(executionIntents)
         let confidence = 0.7  // LLM interpretation confidence
         
+        let hasDestructive = executionIntents.contains(where: { $0.isDestructive })
+        if hasDestructive {
+            logger.warning("CognitiveEngine: DESTRUCTIVE ACTION detected in interpretation")
+        }
+        
         decisionRecord = decisionRecord.with(
             confidence: confidence,
-            reasoningSummary: "Interpreted via \(modelSelection.provider):\(modelSelection.model)"
+            reasoningSummary: "LLM INTERPRETATION via \(modelSelection.provider):\(modelSelection.model) - \(intents.count) intent(s), risk: \(riskLevel)"
         )
         
         // 4. Safety evaluation
@@ -198,9 +219,11 @@ final class CognitiveEngine: @unchecked Sendable {
         for execIntent in executionIntents {
             let result = safetyGateway.evaluate(execIntent, context: context)
             if result.outcome == .denied {
+                logger.warning("CognitiveEngine: SAFETY DENIAL - \(result.policyReason ?? result.validationErrors.joined(separator: ", "))")
                 safetyResult = result
                 break
             } else if result.outcome == .asked {
+                logger.info("CognitiveEngine: SAFETY ASK - requires user confirmation")
                 safetyResult = result
             }
         }
@@ -211,17 +234,52 @@ final class CognitiveEngine: @unchecked Sendable {
             policyReason: safetyResult.policyReason
         )
         
+        if safetyResult.outcome == .denied {
+            decisionRecord = decisionRecord.with(
+                executionOutcome: .cancelled,
+                errorDetail: "Safety denied: \(safetyResult.policyReason ?? safetyResult.validationErrors.joined(separator: ", "))"
+            )
+        }
+        
         // 5. Verification (for destructive/ambiguous actions)
         var verifierResult: VerifierLayer.VerificationResult? = nil
         if safetyResult.requiresVerification || executionIntents.contains(where: { $0.isDestructive }) {
+            logger.info("CognitiveEngine: VERIFIER starting (destructive/requires verification)")
             verifierResult = await verifierLayer.verify(
                 executionIntents.first ?? ExecutionIntent.from(intents[0]),
                 originalIntents: intents,
                 context: context
             )
+            
+            if let verifier = verifierResult {
+                switch verifier.outcome {
+                case .passed:
+                    logger.info("CognitiveEngine: VERIFIER PASSED - \(verifier.reasoning)")
+                case .failed:
+                    logger.warning("CognitiveEngine: VERIFIER FAILED - \(verifier.reasoning)")
+                case .ambiguous:
+                    logger.warning("CognitiveEngine: VERIFIER AMBIGUOUS - \(verifier.reasoning)")
+                case .skipped:
+                    logger.info("CognitiveEngine: VERIFIER SKIPPED")
+                }
+            }
+            
             decisionRecord = decisionRecord.with(
                 verifierOutcome: verifierResult?.outcome
             )
+            
+            // If verifier failed or ambiguous, mark execution as cancelled/partial
+            if let verifier = verifierResult, verifier.outcome == .failed {
+                decisionRecord = decisionRecord.with(
+                    executionOutcome: .cancelled,
+                    errorDetail: "Verifier failed: \(verifier.reasoning)"
+                )
+            } else if let verifier = verifierResult, verifier.outcome == .ambiguous {
+                decisionRecord = decisionRecord.with(
+                    executionOutcome: .partial,
+                    errorDetail: "Verifier ambiguous: \(verifier.reasoning)"
+                )
+            }
         }
         
         // 6. Build plan
@@ -238,8 +296,13 @@ final class CognitiveEngine: @unchecked Sendable {
         decisionRecord = decisionRecord.with(shouldPersist: shouldPersist)
         
         if shouldPersist {
+            logger.info("CognitiveEngine: PERSISTING DecisionRecord (id: \(decisionRecord.id)) - reason: destructive/fallback/verifier/failure")
             await decisionPersistence.persist(decisionRecord)
+        } else {
+            logger.debug("CognitiveEngine: DecisionRecord will be EPHEMERAL (id: \(decisionRecord.id)) - low-risk successful operation")
         }
+        
+        logger.info("CognitiveEngine: COMPLETE - plan with \(plan.intents.count) intent(s), record id: \(decisionRecord.id), outcome: \(decisionRecord.executionOutcome.rawValue)")
         
         return (plan: plan, record: decisionRecord)
     }
