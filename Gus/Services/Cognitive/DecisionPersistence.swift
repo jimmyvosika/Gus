@@ -46,9 +46,24 @@ final class DecisionPersistence: @unchecked Sendable {
         if record.executionOutcome == .failed {
             return true
         }
+
+        // 5b. Unusual routing / escalation (keep traceability)
+        if record.escalationOccurred {
+            return true
+        }
         
         // 6. User-visible AI action executed (any successful execution with affected resources)
+        // Exception: routine task-pipeline *step* generation successes are high-volume — keep ephemeral
+        // unless fallback, escalation (5b), or other rules above already matched.
         if record.executionOutcome == .succeeded && !record.affectedResourceIDs.isEmpty {
+            let isRoutineStepGeneration = record.initiator == "task_pipeline"
+                && record.affectedResourceIDs.contains(where: { $0.hasPrefix("step:") })
+                && !record.fallbackUsed
+                && record.confidence >= 0.5
+                && record.safetyOutcome == .bypassed
+            if isRoutineStepGeneration {
+                return false
+            }
             return true
         }
         
