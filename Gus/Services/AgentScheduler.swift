@@ -381,6 +381,71 @@ final class AgentScheduler: @unchecked Sendable {
 
     // MARK: - Agent Task Auto-Pickup
 
+    /// Compute a human-readable breakdown of task scoring factors for DecisionRecord reasoning.
+    private func computeScoringBreakdown(
+        task: ProjectTask,
+        score: Double,
+        resourceWeight: ResourceWeight
+    ) -> String {
+        var factors: [String] = []
+        
+        // 1. Urgency
+        if task.isUrgent {
+            factors.append("urgent (+50)")
+        }
+        
+        // 2. Age
+        let ageSeconds = Date().timeIntervalSince(task.createdAt)
+        let ageDays = ageSeconds / 86400.0
+        let ageContribution = min(ageDays, 30)
+        if ageContribution > 0 {
+            factors.append(String(format: "age %.1f days (+%.1f)", ageDays, ageContribution))
+        }
+        
+        // 3. Project priority boost
+        let priorityBoost = task.project?.priorityBoost ?? 1.0
+        if priorityBoost != 1.0 {
+            factors.append(String(format: "project priority boost (×%.2f)", priorityBoost))
+        }
+        
+        // 4. Quick-win bonus (estimated time)
+        if task.estimatedMinutes > 0 {
+            let quickWin = max(0, 20.0 - Double(task.estimatedMinutes) / 6.0)
+            if quickWin > 0 {
+                factors.append(String(format: "quick-win bonus (%d min, +%.1f)", task.estimatedMinutes, quickWin))
+            }
+        } else {
+            factors.append("quick-win bonus (unknown time, +10)")
+        }
+        
+        // 5. Resource weight × time-of-day
+        let hour = Calendar.current.component(.hour, from: Date())
+        let isOvernight = hour >= 22 || hour < 6
+        switch resourceWeight {
+        case .lightweight:
+            if !isOvernight {
+                factors.append("lightweight + daytime bonus (+10)")
+            } else {
+                factors.append("lightweight (no time bonus)")
+            }
+        case .moderate:
+            factors.append("moderate (neutral)")
+        case .heavyweight:
+            if isOvernight {
+                factors.append("heavyweight + overnight bonus (+15)")
+            } else {
+                factors.append("heavyweight - daytime penalty (-10)")
+            }
+        }
+        
+        // 6. Progress bonus
+        if task.progressRaw == TaskProgress.inProgress.rawValue {
+            factors.append("in-progress bonus (+5)")
+        }
+        
+        return String(format: "Score: %.2f. Factors: %@", score, factors.joined(separator: ", "))
+    }
+
     /// Discover AI-owned tasks eligible for autonomous pipeline execution and start pipelines.
     private func pickUpAgentTasks() {
         let availableUnits = resourceBudget - usedResourceUnits
@@ -406,6 +471,7 @@ final class AgentScheduler: @unchecked Sendable {
         guard !eligible.isEmpty else { return }
 
         // Score candidates with TaskScorer and sort descending
+        let resourceWeight = ResourceWeight.lightweight // default for pickup scoring
         let scored: [(ProjectTask, Double)] = eligible.map { task in
             let scorable = TaskScorer.ScorableTask(
                 taskID: task.id,
@@ -413,7 +479,7 @@ final class AgentScheduler: @unchecked Sendable {
                 createdAt: task.createdAt,
                 estimatedMinutes: task.estimatedMinutes,
                 projectPriorityBoost: task.project?.priorityBoost ?? 1.0,
-                resourceWeight: .lightweight, // default for pickup scoring
+                resourceWeight: resourceWeight,
                 ownerRaw: task.ownerRaw,
                 progressRaw: task.progressRaw
             )
@@ -422,12 +488,54 @@ final class AgentScheduler: @unchecked Sendable {
 
         // Start pipelines while budget allows (new pipelines start lightweight)
         var remainingUnits = availableUnits
-        for (task, _) in scored {
+        for (task, score) in scored {
             let cost = ResourceWeight.lightweight.capacityUnits // New pipelines start lightweight
             guard remainingUnits >= cost else { break }
+            
+            // Phase B Slice 1: Create DecisionRecord for task selection traceability
+            let breakdown = computeScoringBreakdown(task: task, score: score, resourceWeight: resourceWeight)
+            let record = DecisionRecord(
+                initiator: "agent_scheduler",
+                sourceCommand: task.title,
+                chosenProvider: "task_scorer",
+                chosenModel: String(format: "score_%.2f", score),
+                alternativesConsidered: scored.filter { $0.0.id != task.id }.map { String(format: "%@ (%.2f)", $0.0.title, $0.1) },
+                selectionReasoning: breakdown,
+                modelExecutionMode: "local",
+                escalationOccurred: false,
+                escalationReason: nil,
+                confidence: min(1.0, max(0.0, score / 100.0)), // Normalize score to 0-1 range (rough heuristic)
+                reasoningSummary: breakdown,
+                confidenceSource: DecisionRecord.confidenceSourceHeuristic,
+                fallbackUsed: false,
+                fallbackPath: nil,
+                retryCount: 0,
+                safetyOutcome: .bypassed,
+                policyDecision: nil,
+                policyReason: nil,
+                verifierOutcome: nil,
+                qualityGrade: nil,
+                refinementScore: nil,
+                qualityIssues: nil,
+                qualitySource: nil,
+                executionOutcome: .succeeded,
+                affectedResourceIDs: [task.id.uuidString],
+                errorDetail: nil,
+                estimatedCostCents: 0,
+                actualTokensUsed: nil,
+                shouldPersist: false, // Task selection is routine; DecisionPersistence will determine persistence
+                persistedAt: nil
+            )
+            
+            // Persist asynchronously (DecisionPersistence requires @MainActor)
+            Task { @MainActor in
+                let persistence = DecisionPersistence(modelContext: modelContext)
+                await persistence.persist(record)
+            }
+            
             startAgentPipeline(for: task.id)
             remainingUnits -= cost
-            logger.info("Auto-picked up AI task for pipeline: \(task.title) (\(task.id))")
+            logger.info("Auto-picked up AI task for pipeline: \(task.title) (\(task.id)), score: \(score)")
         }
     }
 
