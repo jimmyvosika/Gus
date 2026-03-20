@@ -15,6 +15,9 @@ struct EmailInboxView: View {
     @State private var composeReplyMessage: EmailMessage? = nil
     @State private var composeMode: ComposeMode = .new
     @Environment(\.modelContext) private var envModelContext
+    
+    // Shared DecisionPersistence instance (owned by this view, injected into consumers)
+    @State private var sharedDecisionPersistence: DecisionPersistence? = nil
 
     enum ComposeMode { case new, reply, replyAll, forward }
 
@@ -44,14 +47,21 @@ struct EmailInboxView: View {
             get: { commandBarViewModel?.showDecisionRecordInspector ?? false },
             set: { commandBarViewModel?.showDecisionRecordInspector = $0 }
         )) {
-            DecisionRecordInspectorView(
-                viewModel: DecisionRecordInspectorViewModel(
-                    decisionPersistence: DecisionPersistence(modelContext: modelContext),
-                    modelContext: modelContext
+            if let sharedPersistence = sharedDecisionPersistence {
+                DecisionRecordInspectorView(
+                    viewModel: DecisionRecordInspectorViewModel(
+                        decisionPersistence: sharedPersistence,
+                        modelContext: modelContext
+                    )
                 )
-            )
+            }
         }
         .onAppear {
+            // Create shared DecisionPersistence instance on first appear
+            if sharedDecisionPersistence == nil {
+                sharedDecisionPersistence = DecisionPersistence(modelContext: modelContext)
+            }
+            
             viewModel.refresh()
             configureCommandBar()
             if automationQueueViewModel == nil {
@@ -188,7 +198,8 @@ struct EmailInboxView: View {
             accountID: account.id,
             folderService: viewModel.syncService.folderService,
             ollamaService: ollamaService,
-            interpreterModelID: bestModel
+            interpreterModelID: bestModel,
+            decisionPersistence: sharedDecisionPersistence
         )
         commandBarViewModel?.activeAccountID = account.id
         commandBarViewModel?.activeAccountDisplayName = account.emailAddress

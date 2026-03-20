@@ -64,11 +64,19 @@ final class EmailCommandBarViewModel {
     private let ollamaService: OllamaService?
     private let folderService: EmailFolderService?
     
+    // Shared DecisionPersistence instance (injected, not created locally)
+    private let decisionPersistence: DecisionPersistence?
+    
     /// Recreate cognitive engine if settings changed (supports runtime switching)
     private func ensureCognitiveEngine() {
         guard let ollama = ollamaService, executor != nil, interpreter != nil else { return }
         
         if cognitiveSettings.useCognitiveLayerForEmail && cognitiveEngine == nil {
+            guard let sharedPersistence = decisionPersistence else {
+                logger.error("EmailCommandBarViewModel: Cannot create cognitive engine - DecisionPersistence not injected")
+                return
+            }
+            
             let modelOrchestrator = ModelOrchestrator(
                 ollamaService: ollama,
                 modelRouter: modelRouter,
@@ -77,13 +85,12 @@ final class EmailCommandBarViewModel {
             let safetyGateway = SafetyGateway(policyEngine: policyEngine)
             let skillEngine = SkillEngine(skillRouter: skillRouter)
             let verifierLayer = VerifierLayer(modelOrchestrator: modelOrchestrator)
-            let decisionPersistence = DecisionPersistence(modelContext: modelContext)
             self.cognitiveEngine = CognitiveEngine(
                 modelOrchestrator: modelOrchestrator,
                 safetyGateway: safetyGateway,
                 skillEngine: skillEngine,
                 verifierLayer: verifierLayer,
-                decisionPersistence: decisionPersistence,
+                decisionPersistence: sharedPersistence,
                 emailInterpreter: interpreter
             )
         } else if !cognitiveSettings.useCognitiveLayerForEmail {
@@ -97,7 +104,7 @@ final class EmailCommandBarViewModel {
         let isDestructive: Bool
     }
 
-    init(ledger: EmailActionLedger, modelContext: ModelContext, provider: (any EmailProviderProtocol)?, accessToken: String, accountID: UUID, folderService: EmailFolderService?, ollamaService: OllamaService?, interpreterModelID: String, modelRouter: ModelRouter? = nil, fallbackExecutor: FallbackChainExecutor? = nil, policyEngine: PolicyEngine? = nil) {
+    init(ledger: EmailActionLedger, modelContext: ModelContext, provider: (any EmailProviderProtocol)?, accessToken: String, accountID: UUID, folderService: EmailFolderService?, ollamaService: OllamaService?, interpreterModelID: String, modelRouter: ModelRouter? = nil, fallbackExecutor: FallbackChainExecutor? = nil, policyEngine: PolicyEngine? = nil, decisionPersistence: DecisionPersistence? = nil) {
         self.ledger = ledger
         self.modelContext = modelContext
         self.interpreterModelID = interpreterModelID
@@ -110,6 +117,7 @@ final class EmailCommandBarViewModel {
         self.policyEngine = policyEngine
         self.ollamaService = ollamaService
         self.folderService = folderService
+        self.decisionPersistence = decisionPersistence
         
         let executionScope = EmailExecutionScope(
             accountIDs: [accountID],
@@ -155,6 +163,9 @@ final class EmailCommandBarViewModel {
             response = EmailCommandResponse(intents: [.clarify(question: "Email executor not available.", options: [])], summary: "Email executor not available.", ledgerAnswer: nil, ledgerRecordIDs: [], followUpQuestion: nil)
             return
         }
+        
+        // Store original command for confirm flow
+        lastExecutedCommand = command
         
         // Ensure cognitive engine is created if setting is enabled (supports runtime switching)
         ensureCognitiveEngine()
@@ -331,11 +342,24 @@ final class EmailCommandBarViewModel {
         if confirmBeforeActing || decisionRecord.safetyOutcome == .asked {
             response = EmailCommandResponse(intents: plan.intents, summary: summary, ledgerAnswer: nil, ledgerRecordIDs: [], followUpQuestion: nil)
         } else {
+            // Determine explicit route type from decision record
+            let routeType: EmailExecutionRouteType
+            let actorType: EmailExecutionActorType
+            if decisionRecord.chosenProvider == "skill" {
+                routeType = .skill
+                actorType = .aiSkill
+            } else {
+                routeType = .model
+                actorType = .aiModel
+            }
+            
             await executeAll(
                 intents: plan.intents,
                 command: command,
                 summary: summary,
                 routingMethod: "cognitive (\(decisionRecord.chosenProvider):\(decisionRecord.chosenModel))",
+                explicitRouteType: routeType,
+                explicitActorType: actorType,
                 decisionRecord: decisionRecord
             )
         }
@@ -343,21 +367,36 @@ final class EmailCommandBarViewModel {
 
     func confirmAndExecute() {
         guard let pending = response else { return }
-        let command = pending.summary
+        // Preserve original command from when user submitted (not summary text)
+        // Store original command in response if available, otherwise use summary as fallback
+        let originalCommand = lastExecutedCommand ?? pending.summary
         let intents = pending.intents
         Task {
-            await executeAll(intents: intents, command: command, summary: pending.summary)
+            await executeAll(intents: intents, command: originalCommand, summary: pending.summary)
         }
     }
 
-    private func executeAll(intents: [EmailCommandIntent], command: String, summary: String, routingMethod: String = "", skillPattern: String = "", llmRawOutput: String = "", decisionRecord: DecisionRecord? = nil) async {
+    private func executeAll(intents: [EmailCommandIntent], command: String, summary: String, routingMethod: String = "", skillPattern: String = "", llmRawOutput: String = "", explicitRouteType: EmailExecutionRouteType? = nil, explicitActorType: EmailExecutionActorType? = nil, decisionRecord: DecisionRecord? = nil) async {
         guard let executor else { return }
         var anySuccess = false
+        var affectedResourceIDs: [String] = []
+        
         for intent in intents {
             var result = await executor.execute(intent, folderContext: currentFolderName)
             result.accountID = activeAccountID
-            result.actorType = routingMethod.contains("skill") ? .aiSkill : (routingMethod.contains("llm") ? .aiModel : .user)
-            result.routeType = routingMethod.contains("skill") ? .skill : (routingMethod.contains("llm") ? .model : .manual)
+            
+            // Use explicit route/actor if provided (from cognitive path), otherwise infer from routingMethod string
+            if let explicitRoute = explicitRouteType, let explicitActor = explicitActorType {
+                result.routeType = explicitRoute
+                result.actorType = explicitActor
+            } else {
+                // Legacy string-based inference (for non-cognitive paths)
+                let inferredActor: EmailExecutionActorType = routingMethod.contains("skill") ? .aiSkill : (routingMethod.contains("llm") ? .aiModel : .user)
+                let inferredRoute: EmailExecutionRouteType = routingMethod.contains("skill") ? .skill : (routingMethod.contains("llm") ? .model : .manual)
+                result.actorType = inferredActor
+                result.routeType = inferredRoute
+            }
+            
             result.confidence = lastConfidence
             result.sourceTag = routingMethod
             ledger.record(
@@ -371,7 +410,26 @@ final class EmailCommandBarViewModel {
             )
             if !result.affectedEmailIDs.isEmpty {
                 anySuccess = true
+                affectedResourceIDs.append(contentsOf: result.affectedEmailIDs)
             }
+        }
+        
+        // Update decision record with actual execution outcome and affected resources
+        if var record = decisionRecord, let persistence = decisionPersistence {
+            let finalOutcome: DecisionRecord.ExecutionOutcome = anySuccess ? .succeeded : .failed
+            record = record.with(
+                executionOutcome: finalOutcome,
+                affectedResourceIDs: affectedResourceIDs
+            )
+            
+            // Re-evaluate persistence with actual execution outcome
+            let shouldPersist = persistence.shouldPersist(record)
+            record = record.with(shouldPersist: shouldPersist)
+            
+            // Persist finalized record (with actual execution results)
+            await persistence.persist(record)
+            
+            logger.info("Cognitive decision record finalized: \(record.id) - outcome: \(finalOutcome.rawValue), affected: \(affectedResourceIDs.count), persisted: \(shouldPersist)")
         }
 
         if anySuccess {
@@ -403,12 +461,7 @@ final class EmailCommandBarViewModel {
             }
         }
         
-        // Update decision record with execution outcome if available
-        // Note: Decision record is already persisted in CognitiveEngine.processEmailCommand
-        // This is just for logging the final execution result
-        if let record = decisionRecord {
-            logger.info("Cognitive decision record: \(record.id) - outcome: \(anySuccess ? "succeeded" : "failed")")
-        }
+        // Decision record update and persistence handled above in executeAll
     }
 
     func undo() {

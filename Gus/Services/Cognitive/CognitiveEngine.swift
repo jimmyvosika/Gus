@@ -112,12 +112,18 @@ final class CognitiveEngine: @unchecked Sendable {
                 reasoning: "Skill pattern match: \(skill.pattern)"
             )
             
-            // Determine if we should persist
-            let shouldPersist = decisionPersistence.shouldPersist(decisionRecord)
-            decisionRecord = decisionRecord.with(shouldPersist: shouldPersist)
-            
-            if shouldPersist {
-                await decisionPersistence.persist(decisionRecord)
+            // Do NOT persist yet - record is pre-execution (planned state)
+            // Persistence will happen after execution in EmailCommandBarViewModel.executeAll
+            // Only persist safety-denied/cancelled records immediately (they won't execute)
+            if decisionRecord.safetyOutcome == .denied || decisionRecord.executionOutcome == .cancelled {
+                let shouldPersist = decisionPersistence.shouldPersist(decisionRecord)
+                decisionRecord = decisionRecord.with(shouldPersist: shouldPersist)
+                if shouldPersist {
+                    await decisionPersistence.persist(decisionRecord)
+                }
+            } else {
+                // Mark as planned (not yet executed)
+                decisionRecord = decisionRecord.with(shouldPersist: false)
             }
             
             return (plan: plan, record: decisionRecord)
@@ -147,6 +153,12 @@ final class CognitiveEngine: @unchecked Sendable {
                 executionOutcome: .failed,
                 errorDetail: "No models available"
             )
+            // Persist failure for diagnostics
+            let shouldPersist = decisionPersistence.shouldPersist(decisionRecord)
+            decisionRecord = decisionRecord.with(shouldPersist: shouldPersist)
+            if shouldPersist {
+                await decisionPersistence.persist(decisionRecord)
+            }
             return (plan: plan, record: decisionRecord)
         }
         
@@ -160,6 +172,7 @@ final class CognitiveEngine: @unchecked Sendable {
         
         // 3. LLM interpretation
         guard let interpreter = emailInterpreter else {
+            logger.error("CognitiveEngine: Email interpreter not available")
             let plan = CognitivePlan(
                 intents: [.clarify(question: "Email interpreter not available.", options: [])],
                 riskLevel: .low,
@@ -170,6 +183,12 @@ final class CognitiveEngine: @unchecked Sendable {
                 executionOutcome: .failed,
                 errorDetail: "Email interpreter not available"
             )
+            // Persist failure for diagnostics
+            let shouldPersist = decisionPersistence.shouldPersist(decisionRecord)
+            decisionRecord = decisionRecord.with(shouldPersist: shouldPersist)
+            if shouldPersist {
+                await decisionPersistence.persist(decisionRecord)
+            }
             return (plan: plan, record: decisionRecord)
         }
         
@@ -192,6 +211,30 @@ final class CognitiveEngine: @unchecked Sendable {
         )
         
         logger.info("CognitiveEngine: LLM INTERPRETATION complete - \(intents.count) intent(s) generated")
+        
+        // Guard against empty intents (crash prevention)
+        guard !intents.isEmpty else {
+            logger.warning("CognitiveEngine: LLM returned empty intents - converting to clarify")
+            let plan = CognitivePlan(
+                intents: [.clarify(question: "I couldn't understand that command. Could you rephrase it?", options: [])],
+                riskLevel: .low,
+                confidence: 0.0,
+                reasoning: "Empty intent array from LLM interpretation"
+            )
+            decisionRecord = decisionRecord.with(
+                confidence: 0.0,
+                reasoningSummary: "LLM INTERPRETATION failed: returned empty intents",
+                executionOutcome: .failed,
+                errorDetail: "LLM interpretation returned no intents"
+            )
+            // Persist failure for diagnostics
+            let shouldPersist = decisionPersistence.shouldPersist(decisionRecord)
+            decisionRecord = decisionRecord.with(shouldPersist: shouldPersist)
+            if shouldPersist {
+                await decisionPersistence.persist(decisionRecord)
+            }
+            return (plan: plan, record: decisionRecord)
+        }
         
         let executionIntents = intents.map { ExecutionIntent.from($0) }
         let riskLevel = determineRiskLevel(executionIntents)
@@ -245,11 +288,17 @@ final class CognitiveEngine: @unchecked Sendable {
         var verifierResult: VerifierLayer.VerificationResult? = nil
         if safetyResult.requiresVerification || executionIntents.contains(where: { $0.isDestructive }) {
             logger.info("CognitiveEngine: VERIFIER starting (destructive/requires verification)")
-            verifierResult = await verifierLayer.verify(
-                executionIntents.first ?? ExecutionIntent.from(intents[0]),
-                originalIntents: intents,
-                context: context
-            )
+            // Safe access: executionIntents is guaranteed non-empty here (guarded above)
+            if let firstIntent = executionIntents.first {
+                verifierResult = await verifierLayer.verify(
+                    firstIntent,
+                    originalIntents: intents,
+                    context: context
+                )
+            } else {
+                logger.error("CognitiveEngine: VERIFIER called with empty executionIntents (should not happen)")
+                // Fall through without verifier
+            }
             
             if let verifier = verifierResult {
                 switch verifier.outcome {
@@ -264,21 +313,23 @@ final class CognitiveEngine: @unchecked Sendable {
                 }
             }
             
-            decisionRecord = decisionRecord.with(
-                verifierOutcome: verifierResult?.outcome
-            )
-            
-            // If verifier failed or ambiguous, mark execution as cancelled/partial
-            if let verifier = verifierResult, verifier.outcome == .failed {
+            if let verifier = verifierResult {
                 decisionRecord = decisionRecord.with(
-                    executionOutcome: .cancelled,
-                    errorDetail: "Verifier failed: \(verifier.reasoning)"
+                    verifierOutcome: verifier.outcome
                 )
-            } else if let verifier = verifierResult, verifier.outcome == .ambiguous {
-                decisionRecord = decisionRecord.with(
-                    executionOutcome: .partial,
-                    errorDetail: "Verifier ambiguous: \(verifier.reasoning)"
-                )
+                
+                // If verifier failed or ambiguous, mark execution as cancelled/partial
+                if verifier.outcome == .failed {
+                    decisionRecord = decisionRecord.with(
+                        executionOutcome: .cancelled,
+                        errorDetail: "Verifier failed: \(verifier.reasoning)"
+                    )
+                } else if verifier.outcome == .ambiguous {
+                    decisionRecord = decisionRecord.with(
+                        executionOutcome: .partial,
+                        errorDetail: "Verifier ambiguous: \(verifier.reasoning)"
+                    )
+                }
             }
         }
         
@@ -291,15 +342,22 @@ final class CognitiveEngine: @unchecked Sendable {
             reasoning: "Interpreted via \(modelSelection.provider):\(modelSelection.model)"
         )
         
-        // 7. Determine persistence
-        let shouldPersist = decisionPersistence.shouldPersist(decisionRecord)
-        decisionRecord = decisionRecord.with(shouldPersist: shouldPersist)
-        
-        if shouldPersist {
-            logger.info("CognitiveEngine: PERSISTING DecisionRecord (id: \(decisionRecord.id)) - reason: destructive/fallback/verifier/failure")
-            await decisionPersistence.persist(decisionRecord)
+        // 7. Determine persistence (pre-execution state)
+        // Do NOT persist yet if execution will occur - only persist safety-denied/cancelled records
+        // Execution will finalize the record in EmailCommandBarViewModel.executeAll
+        let isBlocked = decisionRecord.safetyOutcome == .denied || decisionRecord.executionOutcome == .cancelled || decisionRecord.executionOutcome == .partial
+        if isBlocked {
+            // Safety-blocked or verifier-blocked: persist immediately (no execution will occur)
+            let shouldPersist = decisionPersistence.shouldPersist(decisionRecord)
+            decisionRecord = decisionRecord.with(shouldPersist: shouldPersist)
+            if shouldPersist {
+                logger.info("CognitiveEngine: PERSISTING DecisionRecord (id: \(decisionRecord.id)) - safety/verifier blocked, no execution")
+                await decisionPersistence.persist(decisionRecord)
+            }
         } else {
-            logger.debug("CognitiveEngine: DecisionRecord will be EPHEMERAL (id: \(decisionRecord.id)) - low-risk successful operation")
+            // Planned state: mark as not yet persisted (will be finalized after execution)
+            decisionRecord = decisionRecord.with(shouldPersist: false)
+            logger.debug("CognitiveEngine: DecisionRecord PLANNED (id: \(decisionRecord.id)) - awaiting execution before persistence")
         }
         
         logger.info("CognitiveEngine: COMPLETE - plan with \(plan.intents.count) intent(s), record id: \(decisionRecord.id), outcome: \(decisionRecord.executionOutcome.rawValue)")
