@@ -19,12 +19,12 @@ final class DecisionRecordInspectorViewModel {
         self.modelContext = modelContext
     }
     
-    /// Load recent DecisionRecords (persisted only for now; ephemeral will be added in Milestone 4)
+    /// Load recent DecisionRecords (persisted + ephemeral)
     func loadRecent(limit: Int = 50) {
         isLoading = true
         errorMessage = nil
         
-        records = decisionPersistence.queryRecent(limit: limit)
+        records = decisionPersistence.queryAllRecent(limit: limit)
         
         isLoading = false
     }

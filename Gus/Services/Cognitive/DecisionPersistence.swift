@@ -4,10 +4,15 @@ import OSLog
 
 /// Handles hybrid persistence of DecisionRecords.
 /// Persists only for high-value cases (destructive, fallback, verifier issues, etc.).
+/// Maintains an in-session ephemeral buffer for low-risk records.
 @MainActor
 final class DecisionPersistence: @unchecked Sendable {
     private let modelContext: ModelContext
     private let logger = Logger(subsystem: "com.gus", category: "DecisionPersistence")
+    
+    // In-session ephemeral buffer (bounded ring buffer, max 100 records)
+    private var ephemeralBuffer: [DecisionRecord] = []
+    private let maxEphemeralRecords = 100
     
     init(modelContext: ModelContext) {
         self.modelContext = modelContext
@@ -56,25 +61,42 @@ final class DecisionPersistence: @unchecked Sendable {
         return false
     }
     
-    /// Persist a DecisionRecord to SwiftData.
+    /// Persist a DecisionRecord to SwiftData or ephemeral buffer.
+    /// High-value records go to SwiftData; low-risk records go to ephemeral buffer.
     func persist(_ record: DecisionRecord) async {
-        guard record.shouldPersist else {
-            logger.debug("DecisionPersistence: Skipping persistence for record \(record.id) (shouldPersist=false)")
-            return
-        }
-        
-        let entity = DecisionRecordEntity(from: record)
-        modelContext.insert(entity)
-        
-        do {
-            try modelContext.save()
-            logger.info("DecisionPersistence: Persisted record \(record.id) (initiator: \(record.initiator), outcome: \(record.executionOutcome.rawValue))")
-        } catch {
-            logger.error("DecisionPersistence: Failed to persist record \(record.id): \(error.localizedDescription)")
+        if record.shouldPersist {
+            // Persist to SwiftData (with persistedAt timestamp)
+            var recordWithTimestamp = record
+            if record.persistedAt == nil {
+                recordWithTimestamp = record.with(persistedAt: Date())
+            }
+            let entity = DecisionRecordEntity(from: recordWithTimestamp)
+            modelContext.insert(entity)
+            
+            do {
+                try modelContext.save()
+                logger.info("DecisionPersistence: Persisted record \(record.id) to SwiftData (initiator: \(record.initiator), outcome: \(record.executionOutcome.rawValue))")
+            } catch {
+                logger.error("DecisionPersistence: Failed to persist record \(record.id): \(error.localizedDescription)")
+            }
+        } else {
+            // Add to ephemeral buffer (persistedAt remains nil)
+            addToEphemeralBuffer(record)
+            logger.debug("DecisionPersistence: Added record \(record.id) to ephemeral buffer (low-risk operation)")
         }
     }
     
-    /// Query persisted DecisionRecords.
+    /// Add a record to the ephemeral buffer (bounded ring buffer).
+    private func addToEphemeralBuffer(_ record: DecisionRecord) {
+        ephemeralBuffer.append(record)
+        
+        // Maintain bounded size (remove oldest if over limit)
+        if ephemeralBuffer.count > maxEphemeralRecords {
+            ephemeralBuffer.removeFirst()
+        }
+    }
+    
+    /// Query persisted DecisionRecords from SwiftData.
     func queryRecent(limit: Int = 50) -> [DecisionRecord] {
         var descriptor = FetchDescriptor<DecisionRecordEntity>(
             sortBy: [SortDescriptor(\.timestamp, order: .reverse)]
@@ -84,5 +106,34 @@ final class DecisionPersistence: @unchecked Sendable {
             return []
         }
         return entities.map { $0.toRecord() }
+    }
+    
+    /// Query all DecisionRecords (persisted + ephemeral), sorted by timestamp.
+    /// Ephemeral records are marked with persistedAt: nil.
+    func queryAllRecent(limit: Int = 100) -> [DecisionRecord] {
+        var allRecords: [DecisionRecord] = []
+        
+        // Get persisted records
+        let persisted = queryRecent(limit: limit)
+        allRecords.append(contentsOf: persisted)
+        
+        // Get ephemeral records (they don't have persistedAt set)
+        let ephemeral = ephemeralBuffer.sorted(by: { $0.timestamp > $1.timestamp })
+        allRecords.append(contentsOf: ephemeral)
+        
+        // Sort all by timestamp (newest first) and limit
+        allRecords.sort(by: { $0.timestamp > $1.timestamp })
+        return Array(allRecords.prefix(limit))
+    }
+    
+    /// Clear the ephemeral buffer (useful for testing or manual cleanup).
+    func clearEphemeralBuffer() {
+        ephemeralBuffer.removeAll()
+        logger.info("DecisionPersistence: Cleared ephemeral buffer")
+    }
+    
+    /// Get count of ephemeral records (for debugging/visibility).
+    var ephemeralCount: Int {
+        ephemeralBuffer.count
     }
 }
