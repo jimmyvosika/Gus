@@ -11,8 +11,38 @@ struct MainWindowView: View {
     var costTrendingService: CostTrendingService?
     @State private var selectedTab: String = "dashboard"
     @State private var pendingAgentTaskID: UUID?
+    @State private var activeProjectID: UUID? = nil
 
     var body: some View {
+        Group {
+            if let projectID = activeProjectID {
+                ProjectExplorerView(
+                    activeProjectID: $activeProjectID,
+                    modelContext: modelContext,
+                    menuBarVM: menuBarVM
+                )
+            } else {
+                mainTabView
+            }
+        }
+        .frame(minWidth: 700, minHeight: 700)
+        .onReceive(NotificationCenter.default.publisher(for: .openTaskChat)) { notification in
+            if let taskID = notification.userInfo?["taskID"] as? UUID {
+                pendingAgentTaskID = taskID
+            }
+            activeProjectID = nil
+            selectedTab = "taskChat"
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .openAgentChat)) { notification in
+            if let taskID = notification.userInfo?["taskID"] as? UUID {
+                pendingAgentTaskID = taskID
+            }
+            activeProjectID = nil
+            selectedTab = "taskChat"
+        }
+    }
+
+    private var mainTabView: some View {
         TabView(selection: $selectedTab) {
             DashboardView(
                 modelContext: modelContext,
@@ -31,7 +61,8 @@ struct MainWindowView: View {
                 ),
                 calendarService: menuBarVM.calendarService,
                 healthTracker: healthTracker,
-                councilOrchestrator: menuBarVM.agentScheduler.councilOrchestrator
+                councilOrchestrator: menuBarVM.agentScheduler.councilOrchestrator,
+                onOpenProject: { id in activeProjectID = id }
             )
             .tabItem { Label("Dashboard", systemImage: "square.grid.2x2") }
             .tag("dashboard")
@@ -43,35 +74,6 @@ struct MainWindowView: View {
             )
             .tabItem { Label("Morning Review", systemImage: "sun.horizon.fill") }
             .tag("morningReview")
-
-            AutopilotView(
-                viewModel: AutopilotViewModel(
-                    modelContext: modelContext,
-                    policyEngine: menuBarVM.policyEngine
-                )
-            )
-            .tabItem { Label("Autopilot", systemImage: "shield.checkered") }
-            .tag("autopilot")
-
-            WorkbenchView(
-                viewModel: WorkbenchViewModel(
-                    modelContext: modelContext,
-                    workbenchManager: menuBarVM.workbenchManager
-                )
-            )
-            .tabItem { Label("Workbench", systemImage: "terminal") }
-            .tag("workbench")
-
-            WorkGraphView(
-                viewModel: WorkGraphViewModel(
-                    modelContext: modelContext,
-                    workGraphService: menuBarVM.workGraphService,
-                    agentScheduler: menuBarVM.agentScheduler,
-                    workbenchManager: menuBarVM.workbenchManager
-                )
-            )
-            .tabItem { Label("Work Graph", systemImage: "point.3.connected.trianglepath.dotted") }
-            .tag("workgraph")
 
             EmailInboxView(
                 viewModel: EmailInboxViewModel(
@@ -93,17 +95,16 @@ struct MainWindowView: View {
             .tabItem { Label("Task Chat", systemImage: "bubble.left.and.bubble.right") }
             .tag("taskChat")
 
-            HistoryView(viewModel: HistoryViewModel(modelContext: modelContext))
-                .tabItem { Label("History", systemImage: "clock") }
-                .tag("history")
-
-            WebTasksView(automationService: browserAutomationService)
-                .tabItem { Label("Web Tasks", systemImage: "globe") }
-                .tag("webtasks")
-
-            SimulatorTasksView(automationService: simulatorAutomationService)
-                .tabItem { Label("Simulator", systemImage: "iphone") }
-                .tag("simulator")
+            WorkGraphView(
+                viewModel: WorkGraphViewModel(
+                    modelContext: modelContext,
+                    workGraphService: menuBarVM.workGraphService,
+                    agentScheduler: menuBarVM.agentScheduler,
+                    workbenchManager: menuBarVM.workbenchManager
+                )
+            )
+            .tabItem { Label("Work Graph", systemImage: "point.3.connected.trianglepath.dotted") }
+            .tag("workgraph")
 
             TaskIntakeView(
                 viewModel: {
@@ -122,20 +123,17 @@ struct MainWindowView: View {
             )
             .tabItem { Label("New Task", systemImage: "plus.circle") }
             .tag("newTask")
-        }
-        .frame(minWidth: 700, minHeight: 700)
-        .onReceive(NotificationCenter.default.publisher(for: .openTaskChat)) { notification in
-            if let taskID = notification.userInfo?["taskID"] as? UUID {
-                pendingAgentTaskID = taskID
-            }
-            selectedTab = "taskChat"
-        }
-        .onReceive(NotificationCenter.default.publisher(for: .openAgentChat)) { notification in
-            // Backward compatibility: old callers still using .openAgentChat
-            if let taskID = notification.userInfo?["taskID"] as? UUID {
-                pendingAgentTaskID = taskID
-            }
-            selectedTab = "taskChat"
+
+            OtherTabView(
+                workbenchVM: WorkbenchViewModel(modelContext: modelContext, workbenchManager: menuBarVM.workbenchManager),
+                historyVM: HistoryViewModel(modelContext: modelContext),
+                browserAutomationService: browserAutomationService,
+                simulatorAutomationService: simulatorAutomationService,
+                councilOrchestrator: menuBarVM.agentScheduler.councilOrchestrator,
+                personalityRegistry: menuBarVM.agentScheduler.personalityRegistry
+            )
+            .tabItem { Label("Other", systemImage: "ellipsis.circle") }
+            .tag("other")
         }
     }
 }

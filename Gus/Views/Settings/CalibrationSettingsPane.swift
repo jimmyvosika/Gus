@@ -463,6 +463,34 @@ struct CalibrationSettingsPane: View {
                     }
                 }
 
+                if !isRunning, let stuck = recentRuns.first(where: { $0.status == "paused" }),
+                   let resumeMode = CalibrationMode(rawValue: stuck.mode) {
+                    Button("Resume") {
+                        lastJudgeError = nil
+                        calibrationTask = Task {
+                            isRunning = true
+                            do {
+                                try await roleCalibrationEngine?.runCalibrationThrowing(
+                                    mode: resumeMode,
+                                    selectedModels: selectedModelIDs.isEmpty ? nil : selectedModelIDs
+                                )
+                            } catch is CancellationError {
+                                // user cancelled
+                            } catch CalibrationError.noClaudeAPIKey {
+                                lastJudgeError = "No Claude API key set. Add 'claude-api-key' in Settings → Secrets."
+                            } catch CalibrationError.judgeFailed(let msg) {
+                                lastJudgeError = "Claude API error: \(msg)"
+                            } catch {
+                                lastJudgeError = error.localizedDescription
+                            }
+                            isRunning = false
+                            calibrationTask = nil
+                        }
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(roleCalibrationEngine == nil)
+                }
+
                 HStack {
                     Button("Run Calibration Now") {
                         lastJudgeError = nil

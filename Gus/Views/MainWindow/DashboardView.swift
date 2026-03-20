@@ -14,6 +14,7 @@ struct DashboardView: View {
     var healthTracker: ProviderHealthTracker?
     var councilOrchestrator: CouncilOrchestrator?
     var costTrendingService: CostTrendingService?
+    var onOpenProject: ((UUID) -> Void)? = nil
 
     @State private var showingEditor = false
     @State private var batchCollapsed = false
@@ -38,11 +39,11 @@ struct DashboardView: View {
                     )
                 }
 
-                // Model Router health card
-                if let ht = healthTracker {
-                    ModelRouterDashboardCard(healthTracker: ht, modelContext: modelContext)
-                        .padding(.horizontal, 16)
-                }
+                // Model Router card — temporarily hidden
+                // if let ht = healthTracker {
+                //     ModelRouterDashboardCard(healthTracker: ht, modelContext: modelContext)
+                //         .padding(.horizontal, 16)
+                // }
 
                 // Council decisions needing review
                 if let council = councilOrchestrator {
@@ -219,11 +220,8 @@ struct DashboardView: View {
                     .padding(.horizontal, 16)
                 }
 
-                Divider()
-                    .padding(.horizontal, 16)
-
-                // 7-Day Plan
-                weekPlanSection
+                // 7-Day Plan — temporarily hidden while we redesign the dashboard
+                // weekPlanSection
             }
             .padding(.bottom, 12)
         }
@@ -350,10 +348,10 @@ struct DashboardView: View {
         let done = progress?.doneMinutes ?? 0
         let goal = progress?.goalMinutes ?? project.weeklyGoalMinutes
         let fraction = goal > 0 ? min(1.0, Double(done) / Double(goal)) : 0
-        let hasProgress = done > 0 || goal > 0
+        // Related to 7-Day Plan — both temporarily disabled
+        // let hasProgress = done > 0 || goal > 0
 
-        return ZStack(alignment: .topTrailing) {
-            VStack(alignment: .leading, spacing: 8) {
+        return VStack(alignment: .leading, spacing: 8) {
                 // Icon + Name
                 HStack(spacing: 8) {
                     ProjectIconView(project: project, size: 24)
@@ -362,30 +360,31 @@ struct DashboardView: View {
                         .lineLimit(1)
                 }
 
-                if hasProgress {
-                    Spacer(minLength: 0)
-
-                    // Progress text
-                    Text(TimeFormatting.goalProgress(doneMinutes: done, goalMinutes: goal))
-                        .font(.caption.monospacedDigit())
-                        .foregroundStyle(.secondary)
-
-                    // Progress bar
-                    GeometryReader { geo in
-                        ZStack(alignment: .leading) {
-                            RoundedRectangle(cornerRadius: 3)
-                                .fill(Color(hex: project.colorHex).opacity(0.2))
-                            RoundedRectangle(cornerRadius: 3)
-                                .fill(Color(hex: project.colorHex))
-                                .frame(width: geo.size.width * fraction)
-                        }
-                    }
-                    .frame(height: 6)
-                }
+                // Related to 7-Day Plan — both temporarily disabled
+                // if hasProgress {
+                //     Spacer(minLength: 0)
+                //
+                //     // Progress text
+                //     Text(TimeFormatting.goalProgress(doneMinutes: done, goalMinutes: goal))
+                //         .font(.caption.monospacedDigit())
+                //         .foregroundStyle(.secondary)
+                //
+                //     // Progress bar
+                //     GeometryReader { geo in
+                //         ZStack(alignment: .leading) {
+                //             RoundedRectangle(cornerRadius: 3)
+                //                 .fill(Color(hex: project.colorHex).opacity(0.2))
+                //             RoundedRectangle(cornerRadius: 3)
+                //                 .fill(Color(hex: project.colorHex))
+                //                 .frame(width: geo.size.width * fraction)
+                //         }
+                //     }
+                //     .frame(height: 6)
+                // }
             }
             .padding(12)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .frame(minHeight: hasProgress ? 90 : 50)
+            .frame(minHeight: 50)
             .background(
                 RoundedRectangle(cornerRadius: 10)
                     .fill(Color(hex: project.colorHex).opacity(0.08))
@@ -394,29 +393,10 @@ struct DashboardView: View {
                 RoundedRectangle(cornerRadius: 10)
                     .strokeBorder(Color(hex: project.colorHex).opacity(0.2), lineWidth: 1)
             )
-
-            // Edit button — top right corner
+            .onTapGesture { onOpenProject?(project.id) }
+            .contextMenu {
             Button {
-                openWindow(id: "tasks", value: project.id)
-                AppActivation.showInDock()
-            } label: {
-                Image(systemName: "pencil")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                    .frame(width: 22, height: 22)
-                    .background(
-                        Circle()
-                            .fill(.ultraThinMaterial)
-                    )
-            }
-            .buttonStyle(.borderless)
-            .padding(6)
-            .help("Edit project")
-        }
-        .contextMenu {
-            Button {
-                openWindow(id: "tasks", value: project.id)
-                AppActivation.showInDock()
+                onOpenProject?(project.id)
             } label: {
                 Label("Open Project", systemImage: "pencil")
             }

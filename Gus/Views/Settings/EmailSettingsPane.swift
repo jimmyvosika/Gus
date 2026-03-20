@@ -110,6 +110,30 @@ struct EmailSettingsPane: View {
                     .foregroundStyle(.secondary)
             }
 
+            Section("Data") {
+                ForEach(accounts, id: \.id) { account in
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(account.emailAddress)
+                                .font(.callout)
+                            Text("Clears all synced messages and re-fetches with correct timestamps")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Button("Re-sync") {
+                            resyncAllMessages(for: account)
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                    }
+                }
+                if accounts.isEmpty {
+                    Text("No accounts connected")
+                        .foregroundStyle(.secondary)
+                }
+            }
+
             Section("Status") {
                 HStack {
                     Circle()
@@ -174,6 +198,21 @@ struct EmailSettingsPane: View {
         } else {
             return KeychainHelper.save(key: key, value: value)
         }
+    }
+
+    /// Deletes all synced messages for an account and clears delta tokens so the next sync
+    /// does a full re-fetch — use this to correct stale timestamps.
+    private func resyncAllMessages(for account: EmailAccount) {
+        let accountID = account.id
+        let msgDesc = FetchDescriptor<EmailMessage>(predicate: #Predicate { $0.accountID == accountID })
+        if let messages = try? modelContext.fetch(msgDesc) {
+            messages.forEach { modelContext.delete($0) }
+        }
+        let folderDesc = FetchDescriptor<EmailFolder>(predicate: #Predicate { $0.accountID == accountID })
+        if let folders = try? modelContext.fetch(folderDesc) {
+            folders.forEach { $0.deltaLink = "" }
+        }
+        try? modelContext.save()
     }
 
     /// Deletes an account and all SwiftData records scoped to it (messages, folders, drafts).
