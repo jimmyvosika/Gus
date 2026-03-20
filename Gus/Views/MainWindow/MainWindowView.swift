@@ -109,7 +109,19 @@ struct MainWindowView: View {
             TaskIntakeView(
                 viewModel: {
                     let prefEngine = PreferenceInferenceEngine(modelContext: modelContext)
-                    let engine = IntakeEngine(modelContext: modelContext)
+                    let taskRouter = ModelRouter(ollamaService: menuBarVM.ollamaService)
+                    taskRouter.healthTracker = menuBarVM.agentScheduler.healthTracker
+                    taskRouter.qualityGate = menuBarVM.agentScheduler.qualityGate
+                    taskRouter.learningService = menuBarVM.agentScheduler.learningService
+                    taskRouter.bitNetService = menuBarVM.agentScheduler.bitNetService
+                    taskRouter.sanityChecker = menuBarVM.agentScheduler.sanityChecker
+                    let engine = IntakeEngine(
+                        modelContext: modelContext,
+                        ollamaService: menuBarVM.ollamaService,
+                        modelRouter: taskRouter,
+                        fallbackExecutor: taskRouter.fallbackExecutor,
+                        policyEngine: menuBarVM.policyEngine
+                    )
                     engine.preferenceEngine = prefEngine
                     let vm = TaskIntakeViewModel(
                         modelContext: modelContext,

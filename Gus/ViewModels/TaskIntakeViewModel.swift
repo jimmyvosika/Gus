@@ -316,6 +316,7 @@ final class TaskIntakeViewModel: @unchecked Sendable {
                 round: questionRound,
                 taskID: task.id,
                 projectID: currentTask?.project?.id,
+                projectName: selectedProject?.name,
                 attachmentSummaries: summaries
             )
 
@@ -470,6 +471,9 @@ final class TaskIntakeViewModel: @unchecked Sendable {
                 projectContext: context,
                 answers: allAnsweredQuestions,
                 additionalContext: additionalNotes,
+                projectName: selectedProject?.name,
+                existingTaskSpec: taskSpec,
+                taskID: currentTask?.id,
                 attachmentSummaries: summaries
             )
 
@@ -511,6 +515,9 @@ final class TaskIntakeViewModel: @unchecked Sendable {
                 projectContext: context,
                 answers: allAnsweredQuestions,
                 additionalContext: combinedContext,
+                projectName: selectedProject?.name,
+                existingTaskSpec: taskSpec,
+                taskID: currentTask?.id,
                 attachmentSummaries: summaries
             )
 
