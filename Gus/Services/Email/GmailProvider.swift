@@ -70,14 +70,14 @@ struct GmailProvider: EmailProviderProtocol, Sendable {
     }
 
     func send(accessToken: String, data: EmailComposeData) async throws {
-        let raw = buildRawMessage(data: data)
+        let raw = GmailMIMEBuilder.buildRawMessage(data: data)
         let urlString = "\(Self.baseURL)/messages/send"
         let body = ["raw": raw]
         try await apiPost(url: urlString, accessToken: accessToken, json: body)
     }
 
     func reply(accessToken: String, messageID: String, data: EmailComposeData) async throws {
-        let raw = buildRawMessage(data: data)
+        let raw = GmailMIMEBuilder.buildRawMessage(data: data)
         let urlString = "\(Self.baseURL)/messages/send"
         let body: [String: Any] = ["raw": raw, "threadId": messageID]
         try await apiPost(url: urlString, accessToken: accessToken, json: body)
@@ -212,26 +212,6 @@ struct GmailProvider: EmailProviderProtocol, Sendable {
             throw EmailProviderError.apiError(http.statusCode, body)
         }
         return data
-    }
-
-    private func buildRawMessage(data: EmailComposeData) -> String {
-        var lines = [String]()
-        lines.append("To: \(data.toAddresses.joined(separator: ", "))")
-        if !data.ccAddresses.isEmpty {
-            lines.append("Cc: \(data.ccAddresses.joined(separator: ", "))")
-        }
-        if !data.bccAddresses.isEmpty {
-            lines.append("Bcc: \(data.bccAddresses.joined(separator: ", "))")
-        }
-        lines.append("Subject: \(data.subject)")
-        lines.append("Content-Type: text/plain; charset=utf-8")
-        lines.append("")
-        lines.append(data.bodyText)
-        let raw = lines.joined(separator: "\r\n")
-        return Data(raw.utf8).base64EncodedString()
-            .replacingOccurrences(of: "+", with: "-")
-            .replacingOccurrences(of: "/", with: "_")
-            .replacingOccurrences(of: "=", with: "")
     }
 }
 
