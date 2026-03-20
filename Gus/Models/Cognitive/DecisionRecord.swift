@@ -146,13 +146,23 @@ struct DecisionRecord: Sendable {
         self.persistedAt = persistedAt
     }
     
-    /// Create a new DecisionRecord with updated quality fields (immutable update).
+    /// Canonical confidence source labels for trace consistency.
+    /// Use: "model" (self-reported), "verifier" (VerifierLayer), "refinement-evaluator", "heuristic", "policy".
+    static let confidenceSourceModel = "model"
+    static let confidenceSourceVerifier = "verifier"
+    static let confidenceSourceRefinementEvaluator = "refinement-evaluator"
+    static let confidenceSourceHeuristic = "heuristic"
+    static let confidenceSourcePolicy = "policy"
+
+    /// Create a new DecisionRecord with updated quality/confidence fields (immutable update).
     func with(
         qualityGrade: String? = nil,
         refinementScore: Double? = nil,
         qualityIssues: [String]? = nil,
         qualitySource: String? = nil,
-        verifierOutcome: VerifierOutcome? = nil
+        verifierOutcome: VerifierOutcome? = nil,
+        confidence: Double? = nil,
+        confidenceSource: String? = nil
     ) -> DecisionRecord {
         return DecisionRecord(
             id: self.id,
@@ -166,9 +176,9 @@ struct DecisionRecord: Sendable {
             modelExecutionMode: self.modelExecutionMode,
             escalationOccurred: self.escalationOccurred,
             escalationReason: self.escalationReason,
-            confidence: self.confidence,
+            confidence: confidence ?? self.confidence,
             reasoningSummary: self.reasoningSummary,
-            confidenceSource: self.confidenceSource,
+            confidenceSource: confidenceSource ?? self.confidenceSource,
             fallbackUsed: self.fallbackUsed,
             fallbackPath: self.fallbackPath,
             retryCount: self.retryCount,

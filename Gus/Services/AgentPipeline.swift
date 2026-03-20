@@ -2449,11 +2449,13 @@ final class AgentPipeline: @unchecked Sendable {
             }
         }
 
-        // Update DecisionRecord with refinement score if available
+        // Update DecisionRecord with refinement score and confidence (trace normalization)
         if var record = cognitiveRecord {
             record = record.with(
                 refinementScore: evaluation.score,
-                qualitySource: record.qualitySource ?? "refinement-evaluator"
+                qualitySource: record.qualitySource ?? "refinement-evaluator",
+                confidence: evaluation.score,
+                confidenceSource: DecisionRecord.confidenceSourceRefinementEvaluator
             )
             cognitiveRecord = record
         }
