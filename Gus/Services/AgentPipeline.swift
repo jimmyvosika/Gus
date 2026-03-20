@@ -692,39 +692,106 @@ final class AgentPipeline: @unchecked Sendable {
         \(investigationContext)
         """
 
-        // 5. Call LLM with provider fallback
+        // 5. Try cognitive path first if available
         var decomposeResult: APIProviderExecutor.Result?
         var usedProvider: LLMProvider?
+        var cognitiveRecord: DecisionRecord?
 
-        if let executor = fallbackExecutor {
-            do {
-                let callResult = try await executor.execute(
-                    prompt: prompt,
-                    stepType: .analysis,
-                    label: "decompose-\(tid.uuidString.prefix(8))",
-                    skipQualityGate: true
-                )
-                let costCents = TokenCost.estimateCents(
-                    provider: callResult.provider, model: callResult.model,
-                    inputTokens: callResult.usage.inputTokens, outputTokens: callResult.usage.outputTokens
-                )
-                observer?.pipelineDidReceiveAPIResponse(
-                    provider: callResult.provider, model: callResult.model,
-                    responseTokens: callResult.usage.outputTokens, costCents: Double(costCents),
-                    durationMs: 0, truncatedOutput: String(callResult.output.prefix(500)), taskID: taskID
+        if let cognitiveEngine = cognitiveEngine {
+            logger.info("AgentPipeline: Using cognitive path for decomposition")
+            let cognitiveContext = buildCognitiveContext(for: task)
+            let (output, record) = await cognitiveEngine.processTaskPipelineInterpretation(
+                prompt: prompt,
+                context: cognitiveContext,
+                purpose: "decompose",
+                affectedTaskID: taskID,
+                roleCatalog: roleCatalog.isEmpty ? nil : roleCatalog,
+                isSubtask: isSubtask
+            )
+            cognitiveRecord = record
+
+            if !output.isEmpty {
+                // Convert cognitive output to APIProviderExecutor.Result format
+                let totalTokens = record.actualTokensUsed ?? 0
+                let estimatedInputTokens = max(1000, totalTokens * 2 / 3)
+                let estimatedOutputTokens = max(output.count / 4, totalTokens > 0 ? totalTokens - estimatedInputTokens : 500)
+                let usage = APIProviderExecutor.TokenUsage(
+                    inputTokens: totalTokens > 0 ? estimatedInputTokens : estimatedInputTokens,
+                    outputTokens: totalTokens > 0 ? (totalTokens - estimatedInputTokens) : estimatedOutputTokens,
+                    totalTokens: totalTokens > 0 ? totalTokens : (estimatedInputTokens + estimatedOutputTokens)
                 )
                 decomposeResult = APIProviderExecutor.Result(
-                    output: callResult.output, exitCode: 0, usage: callResult.usage
+                    output: output,
+                    exitCode: 0,
+                    usage: usage
                 )
-                usedProvider = callResult.provider
-                costGuard.recordCost(taskID: taskID, cents: costCents)
-            } catch {
-                createFallbackStep(for: task)
-                return
+                // Extract provider from record
+                if let providerRaw = LLMProvider(rawValue: record.chosenProvider) {
+                    usedProvider = providerRaw
+                }
+                
+                // Record cost from DecisionRecord
+                let costCents = Int(record.estimatedCostCents)
+                if costCents > 0 {
+                    costGuard.recordCost(taskID: taskID, cents: costCents)
+                }
+                
+                // Record token usage
+                if let actualTokens = record.actualTokensUsed {
+                    recordTokenUsage(provider: usedProvider ?? .gemini, usage: usage, label: "decompose")
+                }
+                
+                // Observer notification
+                if let provider = usedProvider {
+                    observer?.pipelineDidReceiveAPIResponse(
+                        provider: provider,
+                        model: record.chosenModel,
+                        responseTokens: usage.outputTokens,
+                        costCents: Double(costCents),
+                        durationMs: 0,
+                        truncatedOutput: String(output.prefix(500)),
+                        taskID: taskID
+                    )
+                }
+                
+                logger.info("AgentPipeline: Cognitive decomposition succeeded via \(record.chosenProvider):\(record.chosenModel)")
+            } else {
+                logger.warning("AgentPipeline: Cognitive decomposition returned empty output, falling back to legacy path")
             }
-        } else {
-            // Legacy fallback loop
-            for entry in availableProviders {
+        }
+
+        // 6. Fallback to existing path if cognitive path didn't produce usable result
+        if decomposeResult == nil {
+            // Cognitive path didn't produce result, use existing fallback logic
+            if let executor = fallbackExecutor {
+                do {
+                    let callResult = try await executor.execute(
+                        prompt: prompt,
+                        stepType: .analysis,
+                        label: "decompose-\(tid.uuidString.prefix(8))",
+                        skipQualityGate: true
+                    )
+                    let costCents = TokenCost.estimateCents(
+                        provider: callResult.provider, model: callResult.model,
+                        inputTokens: callResult.usage.inputTokens, outputTokens: callResult.usage.outputTokens
+                    )
+                    observer?.pipelineDidReceiveAPIResponse(
+                        provider: callResult.provider, model: callResult.model,
+                        responseTokens: callResult.usage.outputTokens, costCents: Double(costCents),
+                        durationMs: 0, truncatedOutput: String(callResult.output.prefix(500)), taskID: taskID
+                    )
+                    decomposeResult = APIProviderExecutor.Result(
+                        output: callResult.output, exitCode: 0, usage: callResult.usage
+                    )
+                    usedProvider = callResult.provider
+                    costGuard.recordCost(taskID: taskID, cents: costCents)
+                } catch {
+                    createFallbackStep(for: task)
+                    return
+                }
+            } else {
+                // Legacy fallback loop
+                for entry in availableProviders {
                 do {
                     observer?.pipelineDidSendAPIRequest(provider: entry.provider, model: entry.provider.defaultModel, promptTokens: 0, taskID: taskID)
                     let callStart = Date()
@@ -768,6 +835,7 @@ final class AgentPipeline: @unchecked Sendable {
                     createFallbackStep(for: task)
                     return
                 }
+                }
             }
         }
 
@@ -777,7 +845,7 @@ final class AgentPipeline: @unchecked Sendable {
             return
         }
 
-        // 6. Parse JSON response — check mode field
+        // 7. Parse JSON response — check mode field
         let cleanedDecomposition = extractJSON(from: result.output)
         if let jsonData = cleanedDecomposition.data(using: .utf8),
            let jsonObj = try? JSONSerialization.jsonObject(with: jsonData) as? [String: Any] {
@@ -880,8 +948,10 @@ final class AgentPipeline: @unchecked Sendable {
         task.progressRaw = TaskProgress.inProgress.rawValue
         try? modelContext.save()
 
-        // Record token usage
-        recordTokenUsage(provider: provider, usage: result.usage, label: "decompose")
+        // 8. Record token usage (if not already recorded by cognitive path)
+        if cognitiveRecord == nil {
+            recordTokenUsage(provider: provider, usage: result.usage, label: "decompose")
+        }
     }
 
     // MARK: - Parallel Subtask Creation

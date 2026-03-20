@@ -585,7 +585,9 @@ final class CognitiveEngine: @unchecked Sendable {
         context: CognitiveContext,
         purpose: String,
         preferredModelID: String? = nil,
-        affectedTaskID: UUID? = nil
+        affectedTaskID: UUID? = nil,
+        roleCatalog: String? = nil,
+        isSubtask: Bool = false
     ) async -> (output: String, record: DecisionRecord) {
         var decisionRecord = DecisionRecord(
             initiator: "task_pipeline",
@@ -634,7 +636,7 @@ final class CognitiveEngine: @unchecked Sendable {
             return (output: "", record: decisionRecord)
         }
 
-        let systemPrompt = Self.buildTaskPipelineSystemPrompt(context: context, purpose: purpose)
+        let systemPrompt = Self.buildTaskPipelineSystemPrompt(context: context, purpose: purpose, roleCatalog: roleCatalog, isSubtask: isSubtask)
         do {
             let execution = try await modelOrchestrator.executeWithFallback(
                 prompt: prompt,
@@ -686,7 +688,7 @@ final class CognitiveEngine: @unchecked Sendable {
         }
     }
 
-    private static func buildTaskPipelineSystemPrompt(context: CognitiveContext, purpose: String) -> String {
+    private static func buildTaskPipelineSystemPrompt(context: CognitiveContext, purpose: String, roleCatalog: String? = nil, isSubtask: Bool = false) -> String {
         var lines: [String] = []
         lines.append("You are helping with task pipeline \(purpose) in GUS.")
         if let projectName = context.projectName {
@@ -714,6 +716,18 @@ final class CognitiveEngine: @unchecked Sendable {
             lines.append("Project intelligence snippets:")
             context.projectIntelSnippets.prefix(8).forEach { lines.append("- \($0)") }
         }
+        
+        // Decompose-specific additions
+        if purpose == "decompose" {
+            if let roles = roleCatalog, !roles.isEmpty {
+                lines.append("\nAVAILABLE ROLES (use these slugs in suggestedRole for parallel mode):")
+                lines.append(roles)
+            }
+            if isSubtask {
+                lines.append("\nNOTE: This is a subtask — only sequential mode is available.")
+            }
+        }
+        
         lines.append("Return only the requested JSON output shape for this task pipeline \(purpose) purpose.")
         return lines.joined(separator: "\n")
     }
