@@ -208,7 +208,7 @@ final class ModelOrchestrator: @unchecked Sendable {
     private func estimateCost(provider: LLMProvider, model: String = "", tokens: Int = 1000) -> Double {
         // Rough cost estimation (cents)
         switch provider {
-        case .ollama, .bitnet:
+        case .ollama, .bitnet, .claudeCode:
             return 0
         case .gemini:
             return Double(tokens) * 0.00001  // ~$0.01 per 1M tokens

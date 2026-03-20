@@ -276,6 +276,18 @@
 		A0D648761C9DBF500B39D0EE /* KeychainHelper.swift in Sources */ = {isa = PBXBuildFile; fileRef = A79A2B7E969A389C208BDB2A /* KeychainHelper.swift */; };
 		A0E13D65B5A6029399361A03 /* ThreatEnumsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 55AC10235181FCE6CB9362E5 /* ThreatEnumsTests.swift */; };
 		A1AF4A553E5715B28496F601 /* CouncilOrchestrator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8966B50BCFFC14FA4FE9DC17 /* CouncilOrchestrator.swift */; };
+		A1B2C3D4E5F6012345678901 /* AutomationRun.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1B2C3D4E5F6012345678901 /* AutomationRun.swift */; };
+		A1B2C3D4E5F6012345678902 /* AutomationRunStep.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1B2C3D4E5F6012345678902 /* AutomationRunStep.swift */; };
+		A1B2C3D4E5F6012345678903 /* AutomationTriggerReceipt.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1B2C3D4E5F6012345678903 /* AutomationTriggerReceipt.swift */; };
+		A1B2C3D4E5F6012345678904 /* Automation/AutomationPlanner.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1B2C3D4E5F6012345678904 /* Automation/AutomationPlanner.swift */; };
+		A1B2C3D4E5F6012345678905 /* Automation/AutomationExecutor.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1B2C3D4E5F6012345678905 /* Automation/AutomationExecutor.swift */; };
+		A1B2C3D4E5F6012345678906 /* Automation/AutomationRuleEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1B2C3D4E5F6012345678906 /* Automation/AutomationRuleEngine.swift */; };
+		A1B2C3D4E5F6012345678907 /* Automation/AutomationTriggerService.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1B2C3D4E5F6012345678907 /* Automation/AutomationTriggerService.swift */; };
+		A1B2C3D4E5F6012345678908 /* AutomationApprovalQueueViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1B2C3D4E5F6012345678908 /* AutomationApprovalQueueViewModel.swift */; };
+		A1B2C3D4E5F6012345678909 /* AutomationApprovalQueueView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1B2C3D4E5F6012345678909 /* AutomationApprovalQueueView.swift */; };
+		A1B2C3D4E5F6012345678910 /* Shared/EmailMutationPipeline.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1B2C3D4E5F6012345678910 /* Shared/EmailMutationPipeline.swift */; };
+		A1B2C3D4E5F6012345678911 /* Shared/EmailMutationValidator.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1B2C3D4E5F6012345678911 /* Shared/EmailMutationValidator.swift */; };
+		A1B2C3D4E5F6012345678912 /* EmailMutationPipelineTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1B2C3D4E5F6012345678912 /* EmailMutationPipelineTests.swift */; };
 		A213E1090AB6AF8881517792 /* EmailDraft.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3719C368F845AF1B30978019 /* EmailDraft.swift */; };
 		A30B865327DAE9AFD803A1F2 /* EmailFolder.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5DE78381C0B78CA59DFA9CC9 /* EmailFolder.swift */; };
 		A38A72C2EA9BC5DE2C1996C9 /* AgentRoleCardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8771974257DC77A5168A1CA4 /* AgentRoleCardView.swift */; };
@@ -296,18 +308,6 @@
 		AB141BE09DC43BB4B209DA70 /* SimulatorTask.swift in Sources */ = {isa = PBXBuildFile; fileRef = ACF92F7DBCB0296D6872D10F /* SimulatorTask.swift */; };
 		AC609E69B1AFAE33A9990C74 /* ActivityStreamView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6EAB877B52B21D2B6CD3D5B3 /* ActivityStreamView.swift */; };
 		AC8C380E64F631B33CECD081 /* EmailSkillRouter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0C1FBD2ADD834A70206017D0 /* EmailSkillRouter.swift */; };
-		A1B2C3D4E5F6012345678901 /* AutomationRun.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1B2C3D4E5F6012345678901 /* AutomationRun.swift */; };
-		A1B2C3D4E5F6012345678902 /* AutomationRunStep.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1B2C3D4E5F6012345678902 /* AutomationRunStep.swift */; };
-		A1B2C3D4E5F6012345678903 /* AutomationTriggerReceipt.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1B2C3D4E5F6012345678903 /* AutomationTriggerReceipt.swift */; };
-		A1B2C3D4E5F6012345678904 /* AutomationPlanner.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1B2C3D4E5F6012345678904 /* AutomationPlanner.swift */; };
-		A1B2C3D4E5F6012345678905 /* AutomationExecutor.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1B2C3D4E5F6012345678905 /* AutomationExecutor.swift */; };
-		A1B2C3D4E5F6012345678906 /* AutomationRuleEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1B2C3D4E5F6012345678906 /* AutomationRuleEngine.swift */; };
-		A1B2C3D4E5F6012345678907 /* AutomationTriggerService.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1B2C3D4E5F6012345678907 /* AutomationTriggerService.swift */; };
-		A1B2C3D4E5F6012345678908 /* AutomationApprovalQueueViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1B2C3D4E5F6012345678908 /* AutomationApprovalQueueViewModel.swift */; };
-		A1B2C3D4E5F6012345678909 /* AutomationApprovalQueueView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1B2C3D4E5F6012345678909 /* AutomationApprovalQueueView.swift */; };
-		A1B2C3D4E5F6012345678910 /* EmailMutationPipeline.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1B2C3D4E5F6012345678910 /* EmailMutationPipeline.swift */; };
-		A1B2C3D4E5F6012345678911 /* EmailMutationValidator.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1B2C3D4E5F6012345678911 /* EmailMutationValidator.swift */; };
-		A1B2C3D4E5F6012345678912 /* EmailMutationPipelineTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1B2C3D4E5F6012345678912 /* EmailMutationPipelineTests.swift */; };
 		AC8E854B10BC58C447D54996 /* ChannelServiceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5FEFF01E10DB5C10E3E90173 /* ChannelServiceTests.swift */; };
 		ACF31C1935D7E209A5441A3F /* PowerScheduler.swift in Sources */ = {isa = PBXBuildFile; fileRef = EBF88FDB05FFE1B7EA390B15 /* PowerScheduler.swift */; };
 		AD7897120836F3AEA14D3EB7 /* EnumsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7FA5680DD0909FBB27085FED /* EnumsTests.swift */; };
@@ -365,6 +365,18 @@
 		CC801F1023B14C7065D371D8 /* DeltaSyncTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 75CA1364A29C8061147500CD /* DeltaSyncTests.swift */; };
 		CEC04225080E371A916ECCEF /* IntakeProgressBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9F3D3E16335A543CB880A45A /* IntakeProgressBar.swift */; };
 		CEF66C347B5C20D7A161B32A /* WorkbenchManagerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 71444DD96F82D8BE14201BD6 /* WorkbenchManagerTests.swift */; };
+		CF14ACF32F6DA790009962DA /* CognitivePlan.swift in Sources */ = {isa = PBXBuildFile; fileRef = CF14ACEB2F6DA790009962DA /* CognitivePlan.swift */; };
+		CF14ACF42F6DA790009962DA /* DecisionRecord.swift in Sources */ = {isa = PBXBuildFile; fileRef = CF14ACEC2F6DA790009962DA /* DecisionRecord.swift */; };
+		CF14ACF52F6DA790009962DA /* SkillDefinition.swift in Sources */ = {isa = PBXBuildFile; fileRef = CF14ACED2F6DA790009962DA /* SkillDefinition.swift */; };
+		CF14ACF62F6DA790009962DA /* CognitiveContext.swift in Sources */ = {isa = PBXBuildFile; fileRef = CF14ACEA2F6DA790009962DA /* CognitiveContext.swift */; };
+		CF14ACFF2F6DA7A8009962DA /* SkillEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = CF14ACFC2F6DA7A8009962DA /* SkillEngine.swift */; };
+		CF14AD002F6DA7A8009962DA /* DecisionPersistence.swift in Sources */ = {isa = PBXBuildFile; fileRef = CF14ACF92F6DA7A8009962DA /* DecisionPersistence.swift */; };
+		CF14AD012F6DA7A8009962DA /* ModelOrchestrator.swift in Sources */ = {isa = PBXBuildFile; fileRef = CF14ACFA2F6DA7A8009962DA /* ModelOrchestrator.swift */; };
+		CF14AD022F6DA7A8009962DA /* VerifierLayer.swift in Sources */ = {isa = PBXBuildFile; fileRef = CF14ACFD2F6DA7A8009962DA /* VerifierLayer.swift */; };
+		CF14AD032F6DA7A8009962DA /* ContextBuilder.swift in Sources */ = {isa = PBXBuildFile; fileRef = CF14ACF82F6DA7A8009962DA /* ContextBuilder.swift */; };
+		CF14AD042F6DA7A8009962DA /* SafetyGateway.swift in Sources */ = {isa = PBXBuildFile; fileRef = CF14ACFB2F6DA7A8009962DA /* SafetyGateway.swift */; };
+		CF14AD052F6DA7A8009962DA /* CognitiveEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = CF14ACF72F6DA7A8009962DA /* CognitiveEngine.swift */; };
+		CF14AD072F6DA7CC009962DA /* CognitiveLayerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = CF14AD062F6DA7CC009962DA /* CognitiveLayerTests.swift */; };
 		CF17A19BF3CF72D7DA622149 /* AgentRoleTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D9E61105CF5836B517C591FE /* AgentRoleTests.swift */; };
 		D032A8409177F51809E8AB88 /* MainWindowView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 90093B7BE36D1A30B1FDB1EB /* MainWindowView.swift */; };
 		D127F31F6A67454F64B8DB18 /* EmailMetricsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B0B4C5961C583B68FDEDD94F /* EmailMetricsView.swift */; };
@@ -741,18 +753,6 @@
 		9EE4BABD441B1043581666D2 /* TaskScorer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TaskScorer.swift; sourceTree = "<group>"; };
 		9F3D3E16335A543CB880A45A /* IntakeProgressBar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IntakeProgressBar.swift; sourceTree = "<group>"; };
 		9FA2F9BAD54B1E97C66DC9AD /* CalibrationResponse.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CalibrationResponse.swift; sourceTree = "<group>"; };
-		B1B2C3D4E5F6012345678901 /* AutomationRun.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AutomationRun.swift; sourceTree = "<group>"; };
-		B1B2C3D4E5F6012345678902 /* AutomationRunStep.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AutomationRunStep.swift; sourceTree = "<group>"; };
-		B1B2C3D4E5F6012345678903 /* AutomationTriggerReceipt.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AutomationTriggerReceipt.swift; sourceTree = "<group>"; };
-		B1B2C3D4E5F6012345678904 /* AutomationPlanner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Automation/AutomationPlanner.swift"; sourceTree = "<group>"; };
-		B1B2C3D4E5F6012345678905 /* AutomationExecutor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Automation/AutomationExecutor.swift"; sourceTree = "<group>"; };
-		B1B2C3D4E5F6012345678906 /* AutomationRuleEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Automation/AutomationRuleEngine.swift"; sourceTree = "<group>"; };
-		B1B2C3D4E5F6012345678907 /* AutomationTriggerService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Automation/AutomationTriggerService.swift"; sourceTree = "<group>"; };
-		B1B2C3D4E5F6012345678908 /* AutomationApprovalQueueViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AutomationApprovalQueueViewModel.swift; sourceTree = "<group>"; };
-		B1B2C3D4E5F6012345678909 /* AutomationApprovalQueueView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AutomationApprovalQueueView.swift; sourceTree = "<group>"; };
-		B1B2C3D4E5F6012345678910 /* EmailMutationPipeline.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Shared/EmailMutationPipeline.swift"; sourceTree = "<group>"; };
-		B1B2C3D4E5F6012345678911 /* EmailMutationValidator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Shared/EmailMutationValidator.swift"; sourceTree = "<group>"; };
-		B1B2C3D4E5F6012345678912 /* EmailMutationPipelineTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EmailMutationPipelineTests.swift; sourceTree = "<group>"; };
 		A0DB82157E62ECBF9879F68F /* TokenBudgetMonitorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TokenBudgetMonitorTests.swift; sourceTree = "<group>"; };
 		A160A7ABFABBF7A1E2CCA8F5 /* ProjectsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProjectsView.swift; sourceTree = "<group>"; };
 		A234A50F88BFB1C189093D31 /* EmailFolderService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EmailFolderService.swift; sourceTree = "<group>"; };
@@ -782,6 +782,18 @@
 		B0BBD5FCE74A58191E193D91 /* BudgetEnforcementTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BudgetEnforcementTests.swift; sourceTree = "<group>"; };
 		B184FE4105DEE006D80BD08D /* IdleDetectionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IdleDetectionTests.swift; sourceTree = "<group>"; };
 		B1B0912CD8894433058D7DD4 /* EmailFolderTreeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EmailFolderTreeView.swift; sourceTree = "<group>"; };
+		B1B2C3D4E5F6012345678901 /* AutomationRun.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AutomationRun.swift; sourceTree = "<group>"; };
+		B1B2C3D4E5F6012345678902 /* AutomationRunStep.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AutomationRunStep.swift; sourceTree = "<group>"; };
+		B1B2C3D4E5F6012345678903 /* AutomationTriggerReceipt.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AutomationTriggerReceipt.swift; sourceTree = "<group>"; };
+		B1B2C3D4E5F6012345678904 /* Automation/AutomationPlanner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Automation/AutomationPlanner.swift; sourceTree = "<group>"; };
+		B1B2C3D4E5F6012345678905 /* Automation/AutomationExecutor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Automation/AutomationExecutor.swift; sourceTree = "<group>"; };
+		B1B2C3D4E5F6012345678906 /* Automation/AutomationRuleEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Automation/AutomationRuleEngine.swift; sourceTree = "<group>"; };
+		B1B2C3D4E5F6012345678907 /* Automation/AutomationTriggerService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Automation/AutomationTriggerService.swift; sourceTree = "<group>"; };
+		B1B2C3D4E5F6012345678908 /* AutomationApprovalQueueViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AutomationApprovalQueueViewModel.swift; sourceTree = "<group>"; };
+		B1B2C3D4E5F6012345678909 /* AutomationApprovalQueueView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AutomationApprovalQueueView.swift; sourceTree = "<group>"; };
+		B1B2C3D4E5F6012345678910 /* Shared/EmailMutationPipeline.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Shared/EmailMutationPipeline.swift; sourceTree = "<group>"; };
+		B1B2C3D4E5F6012345678911 /* Shared/EmailMutationValidator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Shared/EmailMutationValidator.swift; sourceTree = "<group>"; };
+		B1B2C3D4E5F6012345678912 /* EmailMutationPipelineTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EmailMutationPipelineTests.swift; sourceTree = "<group>"; };
 		B1FCFF8EF263C632334089A1 /* BucketService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BucketService.swift; sourceTree = "<group>"; };
 		B2107EABE3DE4D7310755B73 /* AgentRole.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentRole.swift; sourceTree = "<group>"; };
 		B2ADDA9022BDF0D19928E20B /* ComposeStagingService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ComposeStagingService.swift; sourceTree = "<group>"; };
@@ -838,6 +850,18 @@
 		CE6A376E2B9441B0E787C557 /* GeneralSettingsPane.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GeneralSettingsPane.swift; sourceTree = "<group>"; };
 		CE6B7D368710DE8862F62E70 /* AuditLogView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AuditLogView.swift; sourceTree = "<group>"; };
 		CEA5F6553B00FE844541C773 /* Project.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Project.swift; sourceTree = "<group>"; };
+		CF14ACEA2F6DA790009962DA /* CognitiveContext.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CognitiveContext.swift; sourceTree = "<group>"; };
+		CF14ACEB2F6DA790009962DA /* CognitivePlan.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CognitivePlan.swift; sourceTree = "<group>"; };
+		CF14ACEC2F6DA790009962DA /* DecisionRecord.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DecisionRecord.swift; sourceTree = "<group>"; };
+		CF14ACED2F6DA790009962DA /* SkillDefinition.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SkillDefinition.swift; sourceTree = "<group>"; };
+		CF14ACF72F6DA7A8009962DA /* CognitiveEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CognitiveEngine.swift; sourceTree = "<group>"; };
+		CF14ACF82F6DA7A8009962DA /* ContextBuilder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContextBuilder.swift; sourceTree = "<group>"; };
+		CF14ACF92F6DA7A8009962DA /* DecisionPersistence.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DecisionPersistence.swift; sourceTree = "<group>"; };
+		CF14ACFA2F6DA7A8009962DA /* ModelOrchestrator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModelOrchestrator.swift; sourceTree = "<group>"; };
+		CF14ACFB2F6DA7A8009962DA /* SafetyGateway.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SafetyGateway.swift; sourceTree = "<group>"; };
+		CF14ACFC2F6DA7A8009962DA /* SkillEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SkillEngine.swift; sourceTree = "<group>"; };
+		CF14ACFD2F6DA7A8009962DA /* VerifierLayer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VerifierLayer.swift; sourceTree = "<group>"; };
+		CF14AD062F6DA7CC009962DA /* CognitiveLayerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CognitiveLayerTests.swift; sourceTree = "<group>"; };
 		CF2A3C5A712FD6AFFA113309 /* EmailAttachment.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EmailAttachment.swift; sourceTree = "<group>"; };
 		CF7A1B5196F8EB89484C2A94 /* ProjectContextIndex.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProjectContextIndex.swift; sourceTree = "<group>"; };
 		CFAB1A41A3CABE5A349F37E9 /* CalibrationRun.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CalibrationRun.swift; sourceTree = "<group>"; };
@@ -1042,6 +1066,7 @@
 		88CFC5654464ECC44FEF37C8 /* GusTests */ = {
 			isa = PBXGroup;
 			children = (
+				CF14AD062F6DA7CC009962DA /* CognitiveLayerTests.swift */,
 				8A000CE3CC6BA4DD37225AD2 /* AgentIntegrationTests.swift */,
 				A6E0CD8661F9A6900C2244B1 /* AgentPipelineTests.swift */,
 				CACA83D8A885C2EBC7C3FA4B /* AgentRoleSeederTests.swift */,
@@ -1223,6 +1248,7 @@
 		A271E7EC9520F961ACF41D1C /* Models */ = {
 			isa = PBXGroup;
 			children = (
+				CF14ACEE2F6DA790009962DA /* Cognitive */,
 				6FB3C6C56C96E0222F4D752D /* AgentChannel.swift */,
 				010D8A661CE88810D00255B9 /* AgentPersonality.swift */,
 				B2107EABE3DE4D7310755B73 /* AgentRole.swift */,
@@ -1319,6 +1345,31 @@
 			name = Products;
 			sourceTree = "<group>";
 		};
+		CF14ACEE2F6DA790009962DA /* Cognitive */ = {
+			isa = PBXGroup;
+			children = (
+				CF14ACEA2F6DA790009962DA /* CognitiveContext.swift */,
+				CF14ACEB2F6DA790009962DA /* CognitivePlan.swift */,
+				CF14ACEC2F6DA790009962DA /* DecisionRecord.swift */,
+				CF14ACED2F6DA790009962DA /* SkillDefinition.swift */,
+			);
+			path = Cognitive;
+			sourceTree = "<group>";
+		};
+		CF14ACFE2F6DA7A8009962DA /* Cognitive */ = {
+			isa = PBXGroup;
+			children = (
+				CF14ACF72F6DA7A8009962DA /* CognitiveEngine.swift */,
+				CF14ACF82F6DA7A8009962DA /* ContextBuilder.swift */,
+				CF14ACF92F6DA7A8009962DA /* DecisionPersistence.swift */,
+				CF14ACFA2F6DA7A8009962DA /* ModelOrchestrator.swift */,
+				CF14ACFB2F6DA7A8009962DA /* SafetyGateway.swift */,
+				CF14ACFC2F6DA7A8009962DA /* SkillEngine.swift */,
+				CF14ACFD2F6DA7A8009962DA /* VerifierLayer.swift */,
+			);
+			path = Cognitive;
+			sourceTree = "<group>";
+		};
 		D15361D45E046C86DC4410B8 /* MCP */ = {
 			isa = PBXGroup;
 			children = (
@@ -1335,17 +1386,17 @@
 			isa = PBXGroup;
 			children = (
 				6BB6CBF17A5E87D0E63D9FA7 /* AttachmentDownloadPolicy.swift */,
-				B1B2C3D4E5F6012345678905 /* AutomationExecutor.swift */,
-				B1B2C3D4E5F6012345678904 /* AutomationPlanner.swift */,
-				B1B2C3D4E5F6012345678906 /* AutomationRuleEngine.swift */,
-				B1B2C3D4E5F6012345678907 /* AutomationTriggerService.swift */,
+				B1B2C3D4E5F6012345678905 /* Automation/AutomationExecutor.swift */,
+				B1B2C3D4E5F6012345678904 /* Automation/AutomationPlanner.swift */,
+				B1B2C3D4E5F6012345678906 /* Automation/AutomationRuleEngine.swift */,
+				B1B2C3D4E5F6012345678907 /* Automation/AutomationTriggerService.swift */,
 				88B08C2672CC553A52019162 /* ComposeBodyExtractor.swift */,
 				B2ADDA9022BDF0D19928E20B /* ComposeStagingService.swift */,
 				E5A754ECB4B10F9ADA206998 /* ConfirmationPatternService.swift */,
 				A2C5ECD9F9A418E570C4718D /* EmailActionExecutor.swift */,
 				CA704684A4BB1B59839A6D2C /* EmailActionLedger.swift */,
-				B1B2C3D4E5F6012345678910 /* EmailMutationPipeline.swift */,
-				B1B2C3D4E5F6012345678911 /* EmailMutationValidator.swift */,
+				B1B2C3D4E5F6012345678910 /* Shared/EmailMutationPipeline.swift */,
+				B1B2C3D4E5F6012345678911 /* Shared/EmailMutationValidator.swift */,
 				774EA4558C3ECD5F05AEF58F /* EmailAttachmentService.swift */,
 				032BA3AB5E80DE9A7012F168 /* EmailCommandInterpreter.swift */,
 				6A0ED5AD61262A5B0E2E1F8A /* EmailFeatureExtractor.swift */,
@@ -1395,6 +1446,7 @@
 		EB62CCA15C75FB69DAF8F936 /* Services */ = {
 			isa = PBXGroup;
 			children = (
+				CF14ACFE2F6DA7A8009962DA /* Cognitive */,
 				2AD723C0714EC7BB043E6249 /* AgentPipeline.swift */,
 				6CF6C8470E6648F22873901D /* AgentRoleSeeder.swift */,
 				547E997214DEF5666ADB9289 /* AgentRoleSeeder+Agentry.swift */,
@@ -1632,6 +1684,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				CF14AD072F6DA7CC009962DA /* CognitiveLayerTests.swift in Sources */,
 				4D9654A8EBA8D3023689CDE0 /* AgentIntegrationTests.swift in Sources */,
 				6806408DE939C5F1C093AFEA /* AgentPipelineTests.swift in Sources */,
 				E66B43825F40D75FD4466839 /* AgentRoleSeederTests.swift in Sources */,
@@ -1891,14 +1944,14 @@
 				3AD8F9B42FF3531DCA93096D /* EmailSuggestionService.swift in Sources */,
 				9C41BE5B2A04D59B40A7FAB2 /* EmailSyncService.swift in Sources */,
 				97B4DF337350F6D7B1BD403C /* EmailUnsubscribeView.swift in Sources */,
-				A1B2C3D4E5F6012345678904 /* AutomationPlanner.swift in Sources */,
-				A1B2C3D4E5F6012345678905 /* AutomationExecutor.swift in Sources */,
-				A1B2C3D4E5F6012345678906 /* AutomationRuleEngine.swift in Sources */,
-				A1B2C3D4E5F6012345678907 /* AutomationTriggerService.swift in Sources */,
+				A1B2C3D4E5F6012345678904 /* Automation/AutomationPlanner.swift in Sources */,
+				A1B2C3D4E5F6012345678905 /* Automation/AutomationExecutor.swift in Sources */,
+				A1B2C3D4E5F6012345678906 /* Automation/AutomationRuleEngine.swift in Sources */,
+				A1B2C3D4E5F6012345678907 /* Automation/AutomationTriggerService.swift in Sources */,
 				A1B2C3D4E5F6012345678908 /* AutomationApprovalQueueViewModel.swift in Sources */,
 				A1B2C3D4E5F6012345678909 /* AutomationApprovalQueueView.swift in Sources */,
-				A1B2C3D4E5F6012345678910 /* EmailMutationPipeline.swift in Sources */,
-				A1B2C3D4E5F6012345678911 /* EmailMutationValidator.swift in Sources */,
+				A1B2C3D4E5F6012345678910 /* Shared/EmailMutationPipeline.swift in Sources */,
+				A1B2C3D4E5F6012345678911 /* Shared/EmailMutationValidator.swift in Sources */,
 				A1B2C3D4E5F6012345678901 /* AutomationRun.swift in Sources */,
 				A1B2C3D4E5F6012345678902 /* AutomationRunStep.swift in Sources */,
 				A1B2C3D4E5F6012345678903 /* AutomationTriggerReceipt.swift in Sources */,
@@ -1924,6 +1977,13 @@
 				EEDECE8B146993C403676D29 /* InlineImagePreview.swift in Sources */,
 				41D0C6841CA04DC776AEE5A7 /* IntakeEngine.swift in Sources */,
 				CEC04225080E371A916ECCEF /* IntakeProgressBar.swift in Sources */,
+				CF14ACFF2F6DA7A8009962DA /* SkillEngine.swift in Sources */,
+				CF14AD002F6DA7A8009962DA /* DecisionPersistence.swift in Sources */,
+				CF14AD012F6DA7A8009962DA /* ModelOrchestrator.swift in Sources */,
+				CF14AD022F6DA7A8009962DA /* VerifierLayer.swift in Sources */,
+				CF14AD032F6DA7A8009962DA /* ContextBuilder.swift in Sources */,
+				CF14AD042F6DA7A8009962DA /* SafetyGateway.swift in Sources */,
+				CF14AD052F6DA7A8009962DA /* CognitiveEngine.swift in Sources */,
 				6EBB5D928879969BC1F40294 /* IntakeQuestion.swift in Sources */,
 				AA8433F35B5B715FC4B255CD /* IntakeQuestionCard.swift in Sources */,
 				40AF31590A35727D8DEC0E67 /* InteractionTracker.swift in Sources */,
@@ -1944,6 +2004,10 @@
 				ADE5DA5389E5DFEB817B53B5 /* MeetingTranscript.swift in Sources */,
 				AFEE6A05DB1A225256009057 /* MenuBarView.swift in Sources */,
 				64386A5AB97D1D80DDCA900E /* MenuBarViewModel.swift in Sources */,
+				CF14ACF32F6DA790009962DA /* CognitivePlan.swift in Sources */,
+				CF14ACF42F6DA790009962DA /* DecisionRecord.swift in Sources */,
+				CF14ACF52F6DA790009962DA /* SkillDefinition.swift in Sources */,
+				CF14ACF62F6DA790009962DA /* CognitiveContext.swift in Sources */,
 				C06E3B732FAB0FA23B5B0250 /* MessageParser.swift in Sources */,
 				19EA5C02845A441CB0EFF901 /* ModelLearningService.swift in Sources */,
 				38122B1244C41DB5699627B1 /* ModelRouter.swift in Sources */,
@@ -2108,7 +2172,10 @@
 				COMBINE_HIDPI_IMAGES = YES;
 				ENABLE_DEBUG_DYLIB = NO;
 				INFOPLIST_FILE = Gus/Info.plist;
-				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/../Frameworks";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
 				PRODUCT_BUNDLE_IDENTIFIER = com.gus.app;
 				PRODUCT_NAME = Gus;
 				SDKROOT = macosx;
@@ -2196,7 +2263,10 @@
 				COMBINE_HIDPI_IMAGES = YES;
 				ENABLE_DEBUG_DYLIB = NO;
 				INFOPLIST_FILE = Gus/Info.plist;
-				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/../Frameworks";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
 				PRODUCT_BUNDLE_IDENTIFIER = com.gus.app;
 				PRODUCT_NAME = Gus;
 				SDKROOT = macosx;
