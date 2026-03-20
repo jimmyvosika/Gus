@@ -688,6 +688,14 @@ final class CognitiveEngine: @unchecked Sendable {
         }
     }
 
+    /// Which runtime seam the first cognitive generation call replaces (for DecisionRecord comparison text).
+    enum StepExecutionRuntimeFirstCallPath: String, Sendable {
+        /// `FallbackChainExecutor.execute` first call inside `executeSteps` smart path.
+        case smartFallbackChain
+        /// `APIProviderExecutor.execute` first call inside legacy provider loop.
+        case legacyProviderLoop
+    }
+
     /// Process task pipeline step execution through the cognitive layer.
     /// This aligns runtime step generation decisions with the cognitive decision infrastructure.
     func processTaskPipelineStepExecution(
@@ -700,7 +708,8 @@ final class CognitiveEngine: @unchecked Sendable {
         affectedTaskID: UUID? = nil,
         affectedStepID: UUID? = nil,
         legacyPreferredProvider: String? = nil,
-        legacyPreferredModel: String? = nil
+        legacyPreferredModel: String? = nil,
+        firstCallRuntimePath: StepExecutionRuntimeFirstCallPath = .smartFallbackChain
     ) async -> (output: String, record: DecisionRecord) {
         var decisionRecord = DecisionRecord(
             initiator: "task_pipeline",
@@ -717,16 +726,19 @@ final class CognitiveEngine: @unchecked Sendable {
             executionOutcome: .succeeded
         )
 
-        // Build comparison context: record whether cognitive path replaced executor and what legacy preferred was
+        // Build comparison context: path-specific + would-have-used provider/model
         var comparisonContext: [String] = []
-        if legacyPreferredProvider != nil || legacyPreferredModel != nil {
-            comparisonContext.append("Cognitive path replaced FallbackChainExecutor first-call path")
-            if let legacyProv = legacyPreferredProvider, let legacyMod = legacyPreferredModel {
-                comparisonContext.append("Legacy preferred: \(legacyProv):\(legacyMod)")
-            }
+        switch firstCallRuntimePath {
+        case .smartFallbackChain:
+            comparisonContext.append("Cognitive replaced smart-path first call (FallbackChainExecutor)")
+        case .legacyProviderLoop:
+            comparisonContext.append("Cognitive replaced legacy-path first call (APIProviderExecutor provider loop)")
+        }
+        if let legacyProv = legacyPreferredProvider, let legacyMod = legacyPreferredModel {
+            comparisonContext.append("Would-have-used first call: \(legacyProv):\(legacyMod)")
         }
         if let prefProv = preferredProvider, let prefMod = preferredModel {
-            comparisonContext.append("Cognitive preferred hint: \(prefProv):\(prefMod)")
+            comparisonContext.append("Orchestrator preferred hint: \(prefProv):\(prefMod)")
         }
 
         let modelSelection = await modelOrchestrator.selectModelForTaskInterpretation(
@@ -780,7 +792,12 @@ final class CognitiveEngine: @unchecked Sendable {
                 affected.append("step:\(affectedStepID.uuidString)")
             }
             var successSummary = "Task pipeline step \(stepNumber) executed via \(execution.record.chosenProvider):\(execution.record.chosenModel)"
-            successSummary += " | FallbackChainExecutor first-call skipped (cognitive path served generation)"
+            switch firstCallRuntimePath {
+            case .smartFallbackChain:
+                successSummary += " | Smart path: FallbackChainExecutor first-call skipped"
+            case .legacyProviderLoop:
+                successSummary += " | Legacy path: APIProviderExecutor first-call skipped"
+            }
             if !comparisonContext.isEmpty {
                 successSummary += " | \(comparisonContext.joined(separator: "; "))"
             }
