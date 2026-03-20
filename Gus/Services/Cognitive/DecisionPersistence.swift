@@ -110,19 +110,38 @@ final class DecisionPersistence: @unchecked Sendable {
     
     /// Query all DecisionRecords (persisted + ephemeral), sorted by timestamp.
     /// Ephemeral records are marked with persistedAt: nil.
+    /// Deduplicates by record ID to prevent same record appearing twice.
     func queryAllRecent(limit: Int = 100) -> [DecisionRecord] {
         var allRecords: [DecisionRecord] = []
+        var seenIDs = Set<UUID>()
         
         // Get persisted records
-        let persisted = queryRecent(limit: limit)
-        allRecords.append(contentsOf: persisted)
+        let persisted = queryRecent(limit: limit * 2) // Get more to account for deduplication
+        for record in persisted {
+            if !seenIDs.contains(record.id) {
+                allRecords.append(record)
+                seenIDs.insert(record.id)
+            }
+        }
         
         // Get ephemeral records (they don't have persistedAt set)
         let ephemeral = ephemeralBuffer.sorted(by: { $0.timestamp > $1.timestamp })
-        allRecords.append(contentsOf: ephemeral)
+        for record in ephemeral {
+            if !seenIDs.contains(record.id) {
+                allRecords.append(record)
+                seenIDs.insert(record.id)
+            }
+        }
         
-        // Sort all by timestamp (newest first) and limit
-        allRecords.sort(by: { $0.timestamp > $1.timestamp })
+        // Sort all by timestamp (newest first) with deterministic tie-breaking by ID
+        allRecords.sort { lhs, rhs in
+            if lhs.timestamp != rhs.timestamp {
+                return lhs.timestamp > rhs.timestamp
+            }
+            // Tie-break by ID (deterministic)
+            return lhs.id.uuidString > rhs.id.uuidString
+        }
+        
         return Array(allRecords.prefix(limit))
     }
     

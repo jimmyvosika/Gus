@@ -63,6 +63,9 @@ struct DecisionRecordInspectorView: View {
                     persistenceBadge(record)
                 }
                 
+                // Path Type (most important - what path was taken?)
+                pathTypeBadge(record)
+                
                 // Command
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Command")
@@ -73,16 +76,30 @@ struct DecisionRecordInspectorView: View {
                         .textSelection(.enabled)
                 }
                 
-                // Model Selection
-                HStack(spacing: 16) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("Model")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        Text("\(record.chosenProvider) / \(record.chosenModel)")
-                            .font(.system(size: 12))
+                // Model Selection (only show if not skill path)
+                if record.chosenProvider != "skill" {
+                    HStack(spacing: 16) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("Model")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            Text("\(record.chosenProvider) / \(record.chosenModel)")
+                                .font(.system(size: 12))
+                        }
+                        
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("Confidence")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            HStack(spacing: 4) {
+                                Text(viewModel.formatConfidence(record.confidence))
+                                    .font(.system(size: 12, weight: .semibold))
+                                confidenceIndicator(record.confidence)
+                            }
+                        }
                     }
-                    
+                } else {
+                    // Skill path - show confidence only
                     VStack(alignment: .leading, spacing: 4) {
                         Text("Confidence")
                             .font(.caption)
@@ -134,10 +151,16 @@ struct DecisionRecordInspectorView: View {
                     .foregroundStyle(.orange)
                 }
                 
-                // Policy decision (if present)
+                // Policy decision (if present) - fix "ask" to not look like approval
                 if let policyDecision = record.policyDecision {
+                    let (icon, color): (String, Color) = switch policyDecision {
+                    case "deny": ("xmark.shield.fill", Color.red)
+                    case "ask": ("questionmark.shield.fill", Color.orange)
+                    case "approve": ("checkmark.shield.fill", Color.green)
+                    default: ("shield.fill", Color.secondary)
+                    }
                     HStack(spacing: 4) {
-                        Image(systemName: policyDecision == "deny" ? "xmark.shield.fill" : "checkmark.shield.fill")
+                        Image(systemName: icon)
                             .font(.system(size: 10))
                         Text("Policy: \(policyDecision.capitalized)")
                             .font(.caption)
@@ -147,7 +170,7 @@ struct DecisionRecordInspectorView: View {
                                 .foregroundStyle(.secondary)
                         }
                     }
-                    .foregroundStyle(policyDecision == "deny" ? .red : .green)
+                    .foregroundStyle(color)
                 }
                 
                 // Reasoning summary
@@ -272,5 +295,32 @@ struct DecisionRecordInspectorView: View {
         case .partial: return .orange
         case .cancelled: return .secondary
         }
+    }
+    
+    @ViewBuilder
+    private func pathTypeBadge(_ record: DecisionRecord) -> some View {
+        let (label, icon, color): (String, String, Color) = if record.chosenProvider == "skill" {
+            ("Skill Fast Path", "bolt.fill", Color.blue)
+        } else if record.chosenProvider == "none" {
+            ("No Model Available", "exclamationmark.triangle.fill", Color.red)
+        } else {
+            ("Model Path", "brain.head.profile", Color.purple)
+        }
+        
+        HStack(spacing: 6) {
+            Image(systemName: icon)
+                .font(.system(size: 11))
+            Text(label)
+                .font(.system(size: 12, weight: .semibold))
+            if record.fallbackUsed {
+                Image(systemName: "arrow.triangle.2.circlepath")
+                    .font(.system(size: 9))
+                    .foregroundStyle(.orange)
+            }
+        }
+        .foregroundStyle(color)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 5)
+        .background(color.opacity(0.15), in: RoundedRectangle(cornerRadius: 6))
     }
 }
