@@ -4,6 +4,9 @@ import os
 /// Orchestrates LLM calls with automatic fallback, quality gating, and retry logic.
 /// Replaces the manual `for entry in availableProviders` loops in AgentPipeline.
 final class FallbackChainExecutor: @unchecked Sendable {
+    /// Hard cap on structured same-model quality retries per chain entry: initial `-retry` plus at most one coachability `-retry2`.
+    static let maxStructuredQualityRetriesPerEntry = 2
+
     private let logger = Logger(subsystem: "com.gus", category: "FallbackChain")
     private let healthTracker: ProviderHealthTracker
     private let qualityGate: QualityGate
@@ -146,7 +149,10 @@ extension FallbackChainExecutor {
     /// Execute a prompt with automatic fallback, quality gating, and retry.
     ///
     /// Flow: try provider → grade quality → if poor, retry same model with better prompt
+    /// → optionally **one** extra same-model quality retry when `ModelLearningService.shouldRetryBeforeEscalating` is true (coachability; max **two** quality retries per chain entry)
     /// → if still poor, escalate to next provider in chain.
+    ///
+    /// Coachability branch: trades +1 LLM call + 1 grade on some failure paths for models that historically improve after retries; cold models (default coachability 0.5) skip it.
     func execute(
         prompt: String,
         stepType: ModelRouter.StepType = .simple,
@@ -309,12 +315,72 @@ extension FallbackChainExecutor {
                         )
                     }
 
-                    // Retry didn't help enough — record and escalate
-                    learningService.recordOutcome(
-                        provider: entry.provider, model: entry.model, stepType: stepType.rawValue,
-                        succeeded: false, qualityGrade: retryAssessment.grade,
-                        didRetry: true, retryImproved: false
-                    )
+                    // First structured quality retry still not acceptable — optional **second** same-model attempt when coachability says retries usually help (bounded: 2 quality retries max per entry).
+                    var recordedQualityRetryFailure = false
+                    if learningService.shouldRetryBeforeEscalating(provider: entry.provider, model: entry.model) {
+                        logger.info("Coachability: second same-model quality retry before escalation (\(entry.provider.rawValue):\(entry.model))")
+                        totalAttempts += 1
+                        let coachabilityPrompt = qualityGate.buildRetryPrompt(
+                            originalPrompt: prompt, failureReason: retryAssessment.reason)
+                        let coachStart = Date()
+                        do {
+                            let coachabilityResult = try await APIProviderExecutor.execute(
+                                provider: entry.provider, prompt: coachabilityPrompt, model: entry.model,
+                                apiKey: entry.apiKey, outputPath: "", outputFormat: .plain,
+                                label: "\(label)-retry2")
+                            let coachLatencyMs = Int(Date().timeIntervalSince(coachStart) * 1000)
+                            healthTracker.recordCall(
+                                provider: entry.provider, succeeded: coachabilityResult.exitCode == 0,
+                                latencyMs: coachLatencyMs)
+
+                            if coachabilityResult.exitCode == 0 {
+                                let coachAssessment = await qualityGate.grade(
+                                    response: coachabilityResult.output, originalPrompt: prompt, stepType: stepType,
+                                    provider: entry.provider, model: entry.model, apiKey: entry.apiKey)
+                                let coachImproved = coachAssessment.grade.ordinal >= assessment.grade.ordinal
+                                    && coachAssessment.grade != .fail
+
+                                if coachAssessment.grade == .pass
+                                    || (coachAssessment.grade == .marginal && qualityGate.shouldAcceptMarginal(stepType: stepType)) {
+                                    learningService.recordOutcome(
+                                        provider: entry.provider, model: entry.model, stepType: stepType.rawValue,
+                                        succeeded: true, qualityGrade: coachAssessment.grade,
+                                        didRetry: true, retryImproved: coachImproved,
+                                        totalTokens: coachabilityResult.usage.totalTokens)
+                                    return CallResult(
+                                        output: coachabilityResult.output, provider: entry.provider, model: entry.model,
+                                        usage: coachabilityResult.usage, qualityGrade: coachAssessment.grade,
+                                        didRetry: true, retryImproved: coachImproved, attemptCount: totalAttempts)
+                                }
+
+                                learningService.recordOutcome(
+                                    provider: entry.provider, model: entry.model, stepType: stepType.rawValue,
+                                    succeeded: false, qualityGrade: coachAssessment.grade,
+                                    didRetry: true, retryImproved: false)
+                                recordedQualityRetryFailure = true
+                            } else {
+                                learningService.recordOutcome(
+                                    provider: entry.provider, model: entry.model, stepType: stepType.rawValue,
+                                    succeeded: false, qualityGrade: retryAssessment.grade,
+                                    didRetry: true, retryImproved: false)
+                                recordedQualityRetryFailure = true
+                            }
+                        } catch {
+                            logger.warning("Coachability second retry on \(entry.provider.rawValue) threw: \(error.localizedDescription)")
+                            learningService.recordOutcome(
+                                provider: entry.provider, model: entry.model, stepType: stepType.rawValue,
+                                succeeded: false, qualityGrade: retryAssessment.grade,
+                                didRetry: true, retryImproved: false)
+                            recordedQualityRetryFailure = true
+                        }
+                    }
+
+                    if !recordedQualityRetryFailure {
+                        learningService.recordOutcome(
+                            provider: entry.provider, model: entry.model, stepType: stepType.rawValue,
+                            succeeded: false, qualityGrade: retryAssessment.grade,
+                            didRetry: true, retryImproved: false)
+                    }
                 }
             } catch {
                 // Retry threw — escalate
