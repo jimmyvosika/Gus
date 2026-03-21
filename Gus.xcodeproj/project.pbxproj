@@ -340,6 +340,8 @@
 		BB637C1B794433C40AEE8937 /* EmailCommandIntentTypesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BDD73F96449CAFE85D67B7D7 /* EmailCommandIntentTypesTests.swift */; };
 		BC7959B2A55F3914467B5E4A /* ConfidenceExtractor.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1514CA9C16B38167DFEE9BE /* ConfidenceExtractor.swift */; };
 		BCE19841CE06444F8CBCC81A /* GusAppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2EC8B4BF00F02ACF51C14EAB /* GusAppDelegate.swift */; };
+		GUSLC002 /* GusLaunchContext.swift in Sources */ = {isa = PBXBuildFile; fileRef = GUSLC001 /* GusLaunchContext.swift */; };
+		GUSLC002 /* GusLaunchContext.swift in Sources */ = {isa = PBXBuildFile; fileRef = GUSLC001 /* GusLaunchContext.swift */; };
 		BCFE85F92B8F06C5025DEA76 /* AgentRoleSeeder+Agentry.swift in Sources */ = {isa = PBXBuildFile; fileRef = 547E997214DEF5666ADB9289 /* AgentRoleSeeder+Agentry.swift */; };
 		BD39CA784B95F5AE3C073C83 /* ImageUtilities.swift in Sources */ = {isa = PBXBuildFile; fileRef = 315E1B90D76D4093156EB733 /* ImageUtilities.swift */; };
 		BDE179FA2D94CB2D29AE7422 /* AutopilotAnalyticsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0A8202FA8BC1091A3185D365 /* AutopilotAnalyticsView.swift */; };
@@ -561,6 +563,8 @@
 		2BD6802CB83988504FAA6592 /* AuditEventKind.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AuditEventKind.swift; sourceTree = "<group>"; };
 		2D295CE3EB94663B308BE6AC /* AgentRoleEditorSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentRoleEditorSheet.swift; sourceTree = "<group>"; };
 		2EC8B4BF00F02ACF51C14EAB /* GusAppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GusAppDelegate.swift; sourceTree = "<group>"; };
+		GUSLC001 /* GusLaunchContext.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GusLaunchContext.swift; sourceTree = "<group>"; };
+		GUSLC001 /* GusLaunchContext.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GusLaunchContext.swift; sourceTree = "<group>"; };
 		2EDEE755AAC00BCB76D0BEB7 /* EmailOrdersView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EmailOrdersView.swift; sourceTree = "<group>"; };
 		301F36F7CB3AC9364797B990 /* MeetingTranscript.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MeetingTranscript.swift; sourceTree = "<group>"; };
 		30593131A3A671AF782FABBA /* PersonalityDiscoveryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PersonalityDiscoveryTests.swift; sourceTree = "<group>"; };
@@ -1085,6 +1089,7 @@
 				FC8651309A5357BF6A07DDEE /* ColorExtensions.swift */,
 				A5135A79931B497AC1AC8B71 /* DateExtensions.swift */,
 				2EC8B4BF00F02ACF51C14EAB /* GusAppDelegate.swift */,
+				GUSLC001 /* GusLaunchContext.swift */,
 				315E1B90D76D4093156EB733 /* ImageUtilities.swift */,
 				A79A2B7E969A389C208BDB2A /* KeychainHelper.swift */,
 				C8990D3D858E5690418241B0 /* LaunchActionRunner.swift */,
@@ -2021,6 +2026,7 @@
 				87B2C03FAFD8CCEDB52BE349 /* GmailProvider.swift in Sources */,
 				DFC89AB773DFEBEC0A657EE7 /* GusApp.swift in Sources */,
 				BCE19841CE06444F8CBCC81A /* GusAppDelegate.swift in Sources */,
+				GUSLC002 /* GusLaunchContext.swift in Sources */,
 				58C71396E835B8F6F1D5ACD7 /* GusEmailDigestView.swift in Sources */,
 				1A395ADC60FFEA5978FB23DD /* GusIntel.swift in Sources */,
 				AED56FE8B08864FCC78C3450 /* HistoryView.swift in Sources */,

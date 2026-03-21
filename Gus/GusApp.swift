@@ -379,13 +379,15 @@ struct GusApp: App {
             }
         }
 
-        // Start the local API server for agent integration
-        let server = APIServer(container: container)
-        server.workbenchManager = wb
-        server.workGraphService = wg
-        server.agentScheduler = vm.agentScheduler
-        server.start()
-        apiServer = server
+        // Local API server for agent integration — skip when acting as XCTest app host (avoids 127.0.0.1:19820–29 contention)
+        if !GusLaunchContext.isUnitTestHostProcess {
+            let server = APIServer(container: container)
+            server.workbenchManager = wb
+            server.workGraphService = wg
+            server.agentScheduler = vm.agentScheduler
+            server.start()
+            apiServer = server
+        }
 
         // Create automation services
         self.browserAutomationService = BrowserAutomationService(credentialVault: credentialVault)
