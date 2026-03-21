@@ -113,6 +113,7 @@
 		3CAF107626FA3C7A65E7418A /* EmailInboxView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0F7F844AC69042C02C0AFDF /* EmailInboxView.swift */; };
 		3CBBE1AC7B408EF508934DE0 /* CalibrationResponse.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9FA2F9BAD54B1E97C66DC9AD /* CalibrationResponse.swift */; };
 		3CFAFB34DC01DE57DA64CADB /* DashboardViewModelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = EFE775B54A7B492C7CFC9DBE /* DashboardViewModelTests.swift */; };
+		PAC10002 /* DecisionRecordInspectorViewModelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = PAC10001 /* DecisionRecordInspectorViewModelTests.swift */; };
 		3D726704F5B074F03981D809 /* TaskIntakeViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = F653143E79EBC1BAE7310FBF /* TaskIntakeViewModel.swift */; };
 		3D853D1AE51D32421D032873 /* ConfirmationPattern.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A997EBE67BC4BACFA6CC7F0 /* ConfirmationPattern.swift */; };
 		3EBB55D581DAC1E329F9F7DB /* StepEvidenceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 03D3145BD74108FD9A2D2499 /* StepEvidenceTests.swift */; };
@@ -952,6 +953,7 @@
 		EEFB3BCDAA961FC460FEBB11 /* EmailCommandInterpreterTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EmailCommandInterpreterTests.swift; sourceTree = "<group>"; };
 		EF9D2ABD828F8CAC401E5895 /* CalibrationTestPrompt.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CalibrationTestPrompt.swift; sourceTree = "<group>"; };
 		EFE775B54A7B492C7CFC9DBE /* DashboardViewModelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DashboardViewModelTests.swift; sourceTree = "<group>"; };
+		PAC10001 /* DecisionRecordInspectorViewModelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DecisionRecordInspectorViewModelTests.swift; sourceTree = "<group>"; };
 		F0193CF10336DE1D54E8FE5D /* PersonalityBadgeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PersonalityBadgeView.swift; sourceTree = "<group>"; };
 		F18DA18857033DAC0FE747D0 /* EmailClassifier.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EmailClassifier.swift; sourceTree = "<group>"; };
 		F1ABD8F8378772F924FA2390 /* StaffingTypes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StaffingTypes.swift; sourceTree = "<group>"; };
@@ -1126,6 +1128,7 @@
 				EB18023FD20140B9AAC88B74 /* CouncilOrchestratorTests.swift */,
 				F28970E4D4BB6730574A52FF /* CouncilVotingEngineTests.swift */,
 				EFE775B54A7B492C7CFC9DBE /* DashboardViewModelTests.swift */,
+				PAC10001 /* DecisionRecordInspectorViewModelTests.swift */,
 				99203D242F390D079BD2EB37 /* DeadManSwitchTests.swift */,
 				75CA1364A29C8061147500CD /* DeltaSyncTests.swift */,
 				AFF2BFB6C9BFDCB400E2ABBA /* DraftAttachmentMetadataTests.swift */,
@@ -1757,6 +1760,7 @@
 				F30E07C47F2CB859A929246A /* CouncilOrchestratorTests.swift in Sources */,
 				10CCC418521D767CB9245322 /* CouncilVotingEngineTests.swift in Sources */,
 				3CFAFB34DC01DE57DA64CADB /* DashboardViewModelTests.swift in Sources */,
+				PAC10002 /* DecisionRecordInspectorViewModelTests.swift in Sources */,
 				8B857DDA4B4B2DD30E13CDCA /* DeadManSwitchTests.swift in Sources */,
 				CC801F1023B14C7065D371D8 /* DeltaSyncTests.swift in Sources */,
 				3584E374880D88BCAD61C51C /* DraftAttachmentMetadataTests.swift in Sources */,
