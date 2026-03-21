@@ -44,6 +44,7 @@
 		18941ABB49AAD68C662A750A /* WorkbenchSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = 77D4C2A6CCA637E2298EA09A /* WorkbenchSession.swift */; };
 		190067D204E6714F1363D26F /* OvernightBatchSummary.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7E9F061067B16A5A014A7979 /* OvernightBatchSummary.swift */; };
 		19EA5C02845A441CB0EFF901 /* ModelLearningService.swift in Sources */ = {isa = PBXBuildFile; fileRef = DFC8145855E12A7308853E03 /* ModelLearningService.swift */; };
+		E2A10001E2A10002 /* ModelSkillsFileCodec.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2A10001E2A10001 /* ModelSkillsFileCodec.swift */; };
 		BADC0FFEE0D19603E3A0002 /* ScoreNormalization.swift in Sources */ = {isa = PBXBuildFile; fileRef = BADC0FFEE0D19603E3A0001 /* ScoreNormalization.swift */; };
 		1A395ADC60FFEA5978FB23DD /* GusIntel.swift in Sources */ = {isa = PBXBuildFile; fileRef = E695DA97679C9B7A2641CDB8 /* GusIntel.swift */; };
 		1AC8470626294B3BE4D825E6 /* AgentRoleSeeder+BrightPink.swift in Sources */ = {isa = PBXBuildFile; fileRef = 619277BB40F195585017D42B /* AgentRoleSeeder+BrightPink.swift */; };
@@ -424,6 +425,7 @@
 		E41113D7BBF0D38A664D95C1 /* PolicyEngineTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 069B52A42A53FE658FD17462 /* PolicyEngineTests.swift */; };
 		E1DEC0DEC0DEC0DEC0DEC0B /* ModelLearningDecisionRecordTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1DEC0DEC0DEC0DEC0DEC0A /* ModelLearningDecisionRecordTests.swift */; };
 		E1DEC0DEC0DEC0DEC0DEC0D /* ModelLearningOutcomeFeedbackTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1DEC0DEC0DEC0DEC0DEC0C /* ModelLearningOutcomeFeedbackTests.swift */; };
+		E2A10002E2A10002 /* ModelSkillsFileCodecTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2A10002E2A10001 /* ModelSkillsFileCodecTests.swift */; };
 		E56C45BAE2A91C23897E865C /* OutcomeTrackerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 95E628F4354C4A3EB5ECA0AD /* OutcomeTrackerTests.swift */; };
 		E5AF13BC81A7E24534830122 /* MessageParserTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F258EDC4B80A82A11AB7AA63 /* MessageParserTests.swift */; };
 		E624F29E51BC45B8333B861A /* WhatsAppService.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1A5423F1B5C342AA16D1BB6 /* WhatsAppService.swift */; };
@@ -743,6 +745,7 @@
 		9555EE7DC4CCE0D0E319DA79 /* AIProvidersSettingsPane.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AIProvidersSettingsPane.swift; sourceTree = "<group>"; };
 		E1DEC0DEC0DEC0DEC0DEC0A /* ModelLearningDecisionRecordTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModelLearningDecisionRecordTests.swift; sourceTree = "<group>"; };
 		E1DEC0DEC0DEC0DEC0DEC0C /* ModelLearningOutcomeFeedbackTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModelLearningOutcomeFeedbackTests.swift; sourceTree = "<group>"; };
+		E2A10002E2A10001 /* ModelSkillsFileCodecTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModelSkillsFileCodecTests.swift; sourceTree = "<group>"; };
 		95E628F4354C4A3EB5ECA0AD /* OutcomeTrackerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OutcomeTrackerTests.swift; sourceTree = "<group>"; };
 		9600BA373A5535383E485410 /* EmailEscalationService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EmailEscalationService.swift; sourceTree = "<group>"; };
 		9651CD637C0A5A914C640005 /* BlastRadiusGuardTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BlastRadiusGuardTests.swift; sourceTree = "<group>"; };
@@ -910,6 +913,7 @@
 		DCDA1EB05692A804C6E41459 /* ComposeAttachment.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ComposeAttachment.swift; sourceTree = "<group>"; };
 		DE7107A16CF0EF8A779BCD3F /* EmailFolderTreeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EmailFolderTreeTests.swift; sourceTree = "<group>"; };
 		DFC8145855E12A7308853E03 /* ModelLearningService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModelLearningService.swift; sourceTree = "<group>"; };
+		E2A10001E2A10001 /* ModelSkillsFileCodec.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModelSkillsFileCodec.swift; sourceTree = "<group>"; };
 		BADC0FFEE0D19603E3A0001 /* ScoreNormalization.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScoreNormalization.swift; sourceTree = "<group>"; };
 		E073AEB0BCFA985D7B37AB2B /* RoleRecruitmentService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RoleRecruitmentService.swift; sourceTree = "<group>"; };
 		E1094E82FEE7A13E001B8D74 /* EditorComponents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EditorComponents.swift; sourceTree = "<group>"; };
@@ -1156,6 +1160,7 @@
 				F258EDC4B80A82A11AB7AA63 /* MessageParserTests.swift */,
 				E1DEC0DEC0DEC0DEC0DEC0A /* ModelLearningDecisionRecordTests.swift */,
 				E1DEC0DEC0DEC0DEC0DEC0C /* ModelLearningOutcomeFeedbackTests.swift */,
+				E2A10002E2A10001 /* ModelSkillsFileCodecTests.swift */,
 				6D55FBB8B8575885D9016CC1 /* ModelSanityCheckerPersistenceTests.swift */,
 				99FAF6F2BB4DD6A2FF93170D /* ModelsTests.swift */,
 				6E8CA06BDD86BA97A99179AC /* MorningReviewViewModelTests.swift */,
@@ -1517,6 +1522,7 @@
 				FE2BF88651B701318BA8FB0B /* LLMExtractionService.swift */,
 				1A95B78BE04A3CCB2E2072E3 /* MessageParser.swift */,
 				DFC8145855E12A7308853E03 /* ModelLearningService.swift */,
+				E2A10001E2A10001 /* ModelSkillsFileCodec.swift */,
 				CE5C973F5B4F6C6F5691375C /* ModelRouter.swift */,
 				BADC0FFEE0D19603E3A0001 /* ScoreNormalization.swift */,
 				7D8C1E52F8124A550CC057D5 /* ModelSanityChecker.swift */,
@@ -1782,6 +1788,7 @@
 				E5AF13BC81A7E24534830122 /* MessageParserTests.swift in Sources */,
 				E1DEC0DEC0DEC0DEC0DEC0B /* ModelLearningDecisionRecordTests.swift in Sources */,
 				E1DEC0DEC0DEC0DEC0DEC0D /* ModelLearningOutcomeFeedbackTests.swift in Sources */,
+				E2A10002E2A10002 /* ModelSkillsFileCodecTests.swift in Sources */,
 				5130A230C551A1C4EF485DA3 /* ModelSanityCheckerPersistenceTests.swift in Sources */,
 				7BA84C11F41EC14ADA1C12D6 /* ModelsTests.swift in Sources */,
 				C37DBF3D158663DBA997C39E /* MorningReviewViewModelTests.swift in Sources */,
@@ -2043,6 +2050,7 @@
 				CF14ACF62F6DA790009962DA /* CognitiveContext.swift in Sources */,
 				C06E3B732FAB0FA23B5B0250 /* MessageParser.swift in Sources */,
 				19EA5C02845A441CB0EFF901 /* ModelLearningService.swift in Sources */,
+				E2A10001E2A10002 /* ModelSkillsFileCodec.swift in Sources */,
 				38122B1244C41DB5699627B1 /* ModelRouter.swift in Sources */,
 				BADC0FFEE0D19603E3A0002 /* ScoreNormalization.swift in Sources */,
 				007CB73063DE5E58D5F2EF95 /* ModelRouterDashboardCard.swift in Sources */,

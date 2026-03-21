@@ -2,7 +2,11 @@ import Foundation
 import os
 
 /// Records LLM call outcomes and builds model-per-task-type quality/coachability scores.
-/// Persists to ~/Library/Application Support/Gus/model-skills.json.
+///
+/// **Phase E Slice 2A — single writer:** This service is the only component that writes
+/// `model-skills.json` in normal operation. The on-disk format is defined by
+/// `ModelSkillsFileCodec` (versioned envelope). `ModelRouter` reads via the same codec and
+/// does not emit incompatible schemas to this file.
 final class ModelLearningService: @unchecked Sendable {
     private let logger = Logger(subsystem: "com.gus", category: "ModelLearning")
     private let lock = NSLock()
@@ -32,30 +36,40 @@ final class ModelLearningService: @unchecked Sendable {
         var retriesImproved: Int = 0
     }
 
+    /// Override for tests; `nil` uses `ModelSkillsFileCodec.defaultFileURL()`.
+    private let skillsFileURLOverride: URL?
+
     private var fileURL: URL {
-        let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
-        let gusDir = appSupport.appendingPathComponent("Gus")
-        try? FileManager.default.createDirectory(at: gusDir, withIntermediateDirectories: true)
-        return gusDir.appendingPathComponent("model-skills.json")
+        skillsFileURLOverride ?? ModelSkillsFileCodec.defaultFileURL()
     }
 
-    init() {
+    init(skillsFileURL: URL? = nil) {
+        self.skillsFileURLOverride = skillsFileURL
         load()
     }
 
     private func load() {
-        guard let data = try? Data(contentsOf: fileURL),
-              let decoded = try? JSONDecoder().decode([String: EnrichedModelRating].self, from: data) else {
-            return
+        guard let data = try? Data(contentsOf: fileURL), !data.isEmpty else { return }
+        do {
+            ratings = try ModelSkillsFileCodec.decodeRatings(from: data)
+        } catch {
+            logger.warning("model-skills.json decode failed: \(error.localizedDescription)")
         }
-        ratings = decoded
     }
 
     private func save() {
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        guard let data = try? encoder.encode(ratings) else { return }
-        try? data.write(to: fileURL, options: .atomic)
+        // Best-effort single backup (overwrite) before atomic main write — avoids copyItem "file exists" on .bak.
+        if FileManager.default.fileExists(atPath: fileURL.path),
+           let prior = try? Data(contentsOf: fileURL) {
+            let backupURL = fileURL.appendingPathExtension("bak")
+            try? prior.write(to: backupURL, options: .atomic)
+        }
+        do {
+            let data = try ModelSkillsFileCodec.encodeRatings(ratings)
+            try data.write(to: fileURL, options: .atomic)
+        } catch {
+            logger.error("model-skills.json save failed: \(error.localizedDescription)")
+        }
     }
 }
 
