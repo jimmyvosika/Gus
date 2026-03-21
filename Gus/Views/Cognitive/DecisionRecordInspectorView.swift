@@ -2,8 +2,8 @@ import SwiftUI
 import SwiftData
 
 /// Reusable view for inspecting DecisionRecords.
-/// Shows required fields: timestamp, command, model, confidence, safety/verifier outcomes,
-/// fallback, persistence status, execution outcome.
+/// Surfaces timestamp, command, model routing (disclosure), confidence + human-readable basis,
+/// structured retries, safety/verifier/execution, fallback, quality/refinement (disclosure), persistence, cost.
 struct DecisionRecordInspectorView: View {
     @Bindable var viewModel: DecisionRecordInspectorViewModel
     @Environment(\.dismiss) private var dismiss
@@ -83,7 +83,43 @@ struct DecisionRecordInspectorView: View {
                     Text(record.initiator.replacingOccurrences(of: "_", with: " ").capitalized)
                         .font(.caption)
                 }
-                
+
+                DisclosureGroup {
+                    if record.selectionReasoning.isEmpty {
+                        Text("Model routing rationale was not recorded.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    } else {
+                        ScrollView {
+                            Text(record.selectionReasoning)
+                                .font(.system(size: 11))
+                                .foregroundStyle(.primary)
+                                .textSelection(.enabled)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        .frame(maxHeight: 160)
+                    }
+                    if record.alternativesConsidered.isEmpty {
+                        Text("No alternatives list was recorded.")
+                            .font(.caption2)
+                            .foregroundStyle(.tertiary)
+                            .padding(.top, 4)
+                    } else {
+                        Text("Alternatives considered")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .padding(.top, 6)
+                        ForEach(Array(record.alternativesConsidered.enumerated()), id: \.offset) { _, alt in
+                            Text("• \(alt)")
+                                .font(.system(size: 10))
+                                .foregroundStyle(.secondary)
+                                .textSelection(.enabled)
+                        }
+                    }
+                } label: {
+                    Label("Model routing", systemImage: "arrow.triangle.branch")
+                        .font(.caption.weight(.semibold))
+                }
                 // Model Selection (only show if not skill path)
                 if record.chosenProvider != "skill" {
                     HStack(spacing: 16) {
@@ -111,6 +147,7 @@ struct DecisionRecordInspectorView: View {
                                     .font(.system(size: 12, weight: .semibold))
                                 confidenceIndicator(record.confidence)
                             }
+                            confidenceBasisFootnote(record)
                         }
                     }
                 } else {
@@ -124,7 +161,20 @@ struct DecisionRecordInspectorView: View {
                                 .font(.system(size: 12, weight: .semibold))
                             confidenceIndicator(record.confidence)
                         }
+                        confidenceBasisFootnote(record)
                     }
+                }
+
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Structured retries")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Text("\(record.retryCount)")
+                        .font(.system(size: 12, weight: .medium))
+                    Text("Extra model attempts on the quality-gated execution path (excludes transient error retries).")
+                        .font(.caption2)
+                        .foregroundStyle(.tertiary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 
                 // Safety & Verifier Outcomes
@@ -215,13 +265,50 @@ struct DecisionRecordInspectorView: View {
                             .textSelection(.enabled)
                     }
                 }
-                
-                HStack(spacing: 6) {
-                    Text("Confidence Source:")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    Text(record.confidenceSource.capitalized)
-                        .font(.caption)
+
+                DisclosureGroup {
+                    if viewModel.hasQualityTrace(record) {
+                        if let grade = record.qualityGrade, !grade.isEmpty {
+                            qualityRow(label: "Grade", value: grade)
+                        }
+                        if let src = record.qualitySource, !src.isEmpty {
+                            qualityRow(label: "Source", value: src)
+                        }
+                        if let score = record.refinementScore {
+                            qualityRow(label: "Refinement", value: String(format: "%.2f", score))
+                        }
+                        if let issues = record.qualityIssues, !issues.isEmpty {
+                            Text("Issues")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                                .padding(.top, 4)
+                            ForEach(Array(issues.enumerated()), id: \.offset) { _, issue in
+                                Text("• \(issue)")
+                                    .font(.system(size: 10))
+                                    .foregroundStyle(.secondary)
+                                    .textSelection(.enabled)
+                            }
+                        }
+                    } else {
+                        Text("Quality trace not recorded for this decision.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                } label: {
+                    Label("Quality & refinement", systemImage: "checkmark.seal")
+                        .font(.caption.weight(.semibold))
+                }
+
+                if record.verifierOutcome != nil {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Verifier (summary)")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                        Text("See badge above for outcome. Verifier reasoning is not stored on DecisionRecord.")
+                            .font(.caption2)
+                            .foregroundStyle(.tertiary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
                 
                 // Affected resources
@@ -262,6 +349,33 @@ struct DecisionRecordInspectorView: View {
                 }
             }
             .padding(.vertical, 4)
+        }
+    }
+
+    @ViewBuilder
+    private func confidenceBasisFootnote(_ record: DecisionRecord) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(viewModel.confidenceSourceTitle(record.confidenceSource))
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(.secondary)
+            Text(viewModel.confidenceSourceExplanation(record.confidenceSource))
+                .font(.caption2)
+                .foregroundStyle(.tertiary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.top, 2)
+    }
+
+    @ViewBuilder
+    private func qualityRow(label: String, value: String) -> some View {
+        HStack(alignment: .firstTextBaseline) {
+            Text(label)
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .frame(width: 88, alignment: .leading)
+            Text(value)
+                .font(.system(size: 11))
+                .textSelection(.enabled)
         }
     }
     
