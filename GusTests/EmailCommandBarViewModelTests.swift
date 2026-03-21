@@ -43,6 +43,50 @@ final class EmailCommandBarViewModelTests: XCTestCase {
         vm.showLogPanel = true
         XCTAssertTrue(vm.showLogPanel)
     }
+
+    func testClearPostActionClarityHint() throws {
+        let (vm, _) = try makeComponents()
+        vm.postActionClarityHint = EmailPostActionClarityHint(
+            headline: "Test",
+            detail: "Detail",
+            canOpenDecisionTrace: false,
+            outcome: .success
+        )
+        vm.clearPostActionClarityHint()
+        XCTAssertNil(vm.postActionClarityHint)
+    }
+
+    func testUndoClearsPostActionHighlightState() throws {
+        let (vm, ctx) = try makeComponents()
+        let ledger = EmailActionLedger(modelContext: ctx)
+        let rowID = ledger.record(
+            EmailActionResult(
+                actionType: "markRead",
+                affectedEmailIDs: [],
+                originalFolderID: "",
+                summary: "Marked read",
+                canUndo: true,
+                ruleID: nil,
+                taskID: nil
+            ),
+            triggerDescription: "test",
+            modelID: "unit",
+            folderContext: "Inbox"
+        )
+        vm.pendingUndoRecordID = rowID
+        vm.postActionClarityHint = EmailPostActionClarityHint(
+            headline: "Done",
+            detail: "OK",
+            canOpenDecisionTrace: true,
+            outcome: .success
+        )
+        vm.lastPostActionLedgerRecordIDs = [rowID]
+        vm.lastTraceDecisionRecordID = UUID()
+        vm.undo()
+        XCTAssertNil(vm.postActionClarityHint)
+        XCTAssertTrue(vm.lastPostActionLedgerRecordIDs.isEmpty)
+        XCTAssertNil(vm.lastTraceDecisionRecordID)
+    }
     
     // MARK: - Runtime Toggle Tests
     
