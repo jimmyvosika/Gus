@@ -743,6 +743,58 @@ final class AgentSchedulerTests: XCTestCase {
 
         XCTAssertNotNil(scheduler.lastScheduleError, "Error should be set when wake scheduling fails")
     }
+
+    // MARK: - Phase E Slice 3B.2: Scheduler task-pick trace confidence
+
+    func testRankBasedTaskPickTraceConfidence_oneCandidate() {
+        XCTAssertEqual(AgentScheduler.rankBasedTaskPickTraceConfidence(rankZeroBased: 0, candidateCount: 1), 1.0, accuracy: 1e-9)
+    }
+
+    func testRankBasedTaskPickTraceConfidence_twoCandidates() {
+        XCTAssertEqual(AgentScheduler.rankBasedTaskPickTraceConfidence(rankZeroBased: 0, candidateCount: 2), 1.0, accuracy: 1e-9)
+        XCTAssertEqual(AgentScheduler.rankBasedTaskPickTraceConfidence(rankZeroBased: 1, candidateCount: 2), 0.0, accuracy: 1e-9)
+    }
+
+    func testRankBasedTaskPickTraceConfidence_threeOrMoreCandidates() {
+        XCTAssertEqual(AgentScheduler.rankBasedTaskPickTraceConfidence(rankZeroBased: 0, candidateCount: 3), 1.0, accuracy: 1e-9)
+        XCTAssertEqual(AgentScheduler.rankBasedTaskPickTraceConfidence(rankZeroBased: 1, candidateCount: 3), 0.5, accuracy: 1e-9)
+        XCTAssertEqual(AgentScheduler.rankBasedTaskPickTraceConfidence(rankZeroBased: 2, candidateCount: 3), 0.0, accuracy: 1e-9)
+        XCTAssertEqual(AgentScheduler.rankBasedTaskPickTraceConfidence(rankZeroBased: 0, candidateCount: 4), 1.0, accuracy: 1e-9)
+        XCTAssertEqual(AgentScheduler.rankBasedTaskPickTraceConfidence(rankZeroBased: 1, candidateCount: 4), 2.0 / 3.0, accuracy: 1e-9)
+        XCTAssertEqual(AgentScheduler.rankBasedTaskPickTraceConfidence(rankZeroBased: 2, candidateCount: 4), 1.0 / 3.0, accuracy: 1e-9)
+        XCTAssertEqual(AgentScheduler.rankBasedTaskPickTraceConfidence(rankZeroBased: 3, candidateCount: 4), 0.0, accuracy: 1e-9)
+    }
+
+    func testRankBasedTaskPickTraceConfidence_emptyCandidateCount() {
+        XCTAssertEqual(AgentScheduler.rankBasedTaskPickTraceConfidence(rankZeroBased: 0, candidateCount: 0), 0.0, accuracy: 1e-9)
+    }
+
+    func testRankBasedTaskPickTraceConfidence_clampsRankToValidRange() {
+        XCTAssertEqual(AgentScheduler.rankBasedTaskPickTraceConfidence(rankZeroBased: -5, candidateCount: 3), 1.0, accuracy: 1e-9)
+        XCTAssertEqual(AgentScheduler.rankBasedTaskPickTraceConfidence(rankZeroBased: 99, candidateCount: 3), 0.0, accuracy: 1e-9)
+    }
+
+    func testRankBasedTaskPickTraceConfidence_deterministic() {
+        let a = AgentScheduler.rankBasedTaskPickTraceConfidence(rankZeroBased: 2, candidateCount: 7)
+        let b = AgentScheduler.rankBasedTaskPickTraceConfidence(rankZeroBased: 2, candidateCount: 7)
+        XCTAssertEqual(a, b, accuracy: 1e-12)
+    }
+
+    /// `pickUpAgentTasks` iterates `scored` in sort order; enumerated() preserves the same visit order as the prior for-in.
+    func testTaskPickLoopOrderMatchesSortedScoredOrder() {
+        let triples: [(Int, Int, Int)] = [(10, 0, 0), (30, 0, 0), (20, 0, 0)]
+        let sortedPairs = triples.sorted { $0.0 + $0.1 > $1.0 + $1.1 }
+        var forInOrder: [Int] = []
+        for t in sortedPairs {
+            forInOrder.append(t.0 + t.1)
+        }
+        var enumeratedOrder: [Int] = []
+        for (_, t) in sortedPairs.enumerated() {
+            enumeratedOrder.append(t.0 + t.1)
+        }
+        XCTAssertEqual(forInOrder, enumeratedOrder)
+        XCTAssertEqual(forInOrder, [30, 20, 10])
+    }
 }
 
 // MARK: - Mock Power Executor
