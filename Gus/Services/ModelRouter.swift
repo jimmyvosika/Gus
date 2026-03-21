@@ -7,11 +7,17 @@ import os
 ///
 /// Uses a small local Ollama model as the "router brain" to classify step complexity,
 /// then applies a decision matrix considering model capabilities, learned skill ratings,
-/// and cost efficiency. Persists performance data to `model-skills.json` for learning.
+/// and cost efficiency.
+///
+/// **Phase E Slice 2A:** `model-skills.json` is owned by `ModelLearningService` (single writer).
+/// This router loads historical ratings through `ModelSkillsFileCodec` for the rare case
+/// where `learningService` is nil (e.g. some tests). It does **not** write incompatible
+/// `SkillRatings` envelopes to disk anymore.
 @Observable
 final class ModelRouter: @unchecked Sendable {
     private let ollamaService: OllamaService
     private let logger = Logger(subsystem: "com.gus", category: "ModelRouter")
+    private let modelSkillsFileURLOverride: URL?
     private(set) var skillRatings: SkillRatings = SkillRatings()
 
     var healthTracker: ProviderHealthTracker?
@@ -73,37 +79,39 @@ final class ModelRouter: @unchecked Sendable {
         var failureCount: Int = 0
         var avgQuality: Double = 0.5
         var taskTypeScores: [String: Double] = [:]
+
+        init() {}
+
+        /// Maps slim persisted rows from `ModelSkillsFileCodec` / `EnrichedModelRating`.
+        fileprivate init(enriched: ModelLearningService.EnrichedModelRating) {
+            self.init()
+            successCount = enriched.successCount
+            failureCount = enriched.failureCount
+            avgQuality = enriched.avgQuality
+            taskTypeScores = enriched.taskTypeScores
+        }
     }
 
     // MARK: - Init
 
-    init(ollamaService: OllamaService) {
+    init(ollamaService: OllamaService, modelSkillsFileURL: URL? = nil) {
         self.ollamaService = ollamaService
+        self.modelSkillsFileURLOverride = modelSkillsFileURL
         loadRatings()
     }
 
-    // MARK: - Persistence
+    // MARK: - Persistence (read-only on disk; writes go through ModelLearningService)
 
     private var skillRatingsURL: URL {
-        let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
-        let gusDir = appSupport.appendingPathComponent("Gus")
-        try? FileManager.default.createDirectory(at: gusDir, withIntermediateDirectories: true)
-        return gusDir.appendingPathComponent("model-skills.json")
+        modelSkillsFileURLOverride ?? ModelSkillsFileCodec.defaultFileURL()
     }
 
     private func loadRatings() {
-        guard let data = try? Data(contentsOf: skillRatingsURL),
-              let decoded = try? JSONDecoder().decode(SkillRatings.self, from: data) else {
-            return
-        }
-        skillRatings = decoded
-    }
-
-    private func saveRatings() {
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        guard let data = try? encoder.encode(skillRatings) else { return }
-        try? data.write(to: skillRatingsURL, options: .atomic)
+        guard let data = try? Data(contentsOf: skillRatingsURL), !data.isEmpty else { return }
+        guard let map = try? ModelSkillsFileCodec.decodeRatings(from: data) else { return }
+        skillRatings = SkillRatings(ratings: Dictionary(uniqueKeysWithValues: map.map { key, enriched in
+            (key, ModelRating(enriched: enriched))
+        }))
     }
 
     // MARK: - Model Discovery
@@ -443,7 +451,8 @@ final class ModelRouter: @unchecked Sendable {
             return
         }
 
-        // Legacy fallback — update local SkillRatings
+        // Legacy in-memory fallback when no `ModelLearningService` (e.g. isolated tests).
+        // Intentionally does not write `model-skills.json` — only `ModelLearningService` may persist.
         let key = "\(stepProvider.rawValue):\(stepModel)"
         var rating = skillRatings.ratings[key] ?? ModelRating()
         if succeeded { rating.successCount += 1 } else { rating.failureCount += 1 }
@@ -452,7 +461,6 @@ final class ModelRouter: @unchecked Sendable {
         let currentTypeScore = rating.taskTypeScores[taskType] ?? 0.5
         rating.taskTypeScores[taskType] = currentTypeScore * 0.7 + newValue * 0.3
         skillRatings.ratings[key] = rating
-        saveRatings()
     }
 
     // MARK: - Helpers
