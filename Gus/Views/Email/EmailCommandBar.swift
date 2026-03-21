@@ -259,35 +259,60 @@ struct EmailCommandBar: View {
     // MARK: - Toast
 
     private func toastView(message: String) -> some View {
-        HStack(spacing: 10) {
-            Text(message)
-                .font(.system(size: 12))
-                .foregroundStyle(.primary)
-            Spacer()
-            Button("Details") {
-                withAnimation { viewModel.showLogPanel = true }
+        let showClarityDetail = viewModel.postActionClarityHint != nil
+            && message != "Undone."
+            && message != "Activity log cleared."
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .top, spacing: 10) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(message)
+                        .font(.system(size: 12))
+                        .foregroundStyle(.primary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if showClarityDetail, let detail = viewModel.postActionClarityHint?.detail {
+                        Text(detail)
+                            .font(.system(size: 10))
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .lineLimit(4)
+                    }
+                }
+                Spacer(minLength: 8)
+                Button(action: viewModel.dismissToast) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 10))
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
             }
-            .buttonStyle(.plain)
-            .font(.system(size: 11))
-            .foregroundStyle(Color.accentColor)
-            if viewModel.pendingUndoRecordID != nil {
-                Button("Undo") { viewModel.undo() }
-                    .buttonStyle(.bordered)
+            HStack(spacing: 8) {
+                Button("Activity log") {
+                    withAnimation { viewModel.showLogPanel = true }
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .font(.system(size: 11))
+                if let _ = viewModel.lastTraceDecisionRecordID, viewModel.useCognitiveLayer {
+                    Button("Decision trace") {
+                        withAnimation { viewModel.showDecisionRecordInspector = true }
+                    }
+                    .buttonStyle(.borderedProminent)
                     .controlSize(.small)
                     .font(.system(size: 11))
+                }
+                if viewModel.pendingUndoRecordID != nil {
+                    Button("Undo") { viewModel.undo() }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .font(.system(size: 11))
+                }
             }
-            Button(action: viewModel.dismissToast) {
-                Image(systemName: "xmark")
-                    .font(.system(size: 10))
-                    .foregroundStyle(.secondary)
-            }
-            .buttonStyle(.plain)
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10))
         .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(.separator, lineWidth: 0.5))
-        .frame(maxWidth: 380)
+        .frame(maxWidth: 400)
         .shadow(color: .black.opacity(0.15), radius: 8, y: 2)
         .task(id: message) {
             try? await Task.sleep(for: .seconds(8))

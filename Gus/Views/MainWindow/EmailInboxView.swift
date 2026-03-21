@@ -76,9 +76,11 @@ struct EmailInboxView: View {
                 DecisionRecordInspectorView(
                     viewModel: DecisionRecordInspectorViewModel(
                         decisionPersistence: sharedPersistence,
-                        modelContext: modelContext
+                        modelContext: modelContext,
+                        focusRecordID: commandBarViewModel?.lastTraceDecisionRecordID
                     )
                 )
+                .id(commandBarViewModel?.lastTraceDecisionRecordID?.uuidString ?? "decision-inspector-default")
             }
         }
         .onAppear {
@@ -157,6 +159,10 @@ struct EmailInboxView: View {
         }
         .overlay(alignment: .bottom) {
             VStack(spacing: 8) {
+                if let hint = commandBarViewModel?.postActionClarityHint {
+                    postActionClarityCard(hint)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
                 if let info = viewModel.lastActionBanner {
                     HStack(alignment: .top, spacing: 8) {
                         Image(systemName: "info.circle.fill").foregroundStyle(.blue)
@@ -201,8 +207,55 @@ struct EmailInboxView: View {
         }
         .background(keyboardShortcutsLayer)
         .animation(.easeInOut(duration: 0.2), value: junkErrorMessage)
+        .animation(.easeInOut(duration: 0.2), value: commandBarViewModel?.postActionClarityHint)
         .animation(.easeInOut(duration: 0.2), value: viewModel.lastActionBanner)
         .animation(.easeInOut(duration: 0.2), value: viewModel.lastMutationBanner)
+    }
+
+    @ViewBuilder
+    private func postActionClarityCard(_ hint: EmailPostActionClarityHint) -> some View {
+        let blockedMood = hint.detail.contains("Nothing was applied")
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .top, spacing: 8) {
+                Image(systemName: blockedMood ? "exclamationmark.triangle.fill" : "sparkles")
+                    .foregroundStyle(blockedMood ? Color.orange : Color.accentColor)
+                    .font(.system(size: 14))
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Last command")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                    Text(hint.headline)
+                        .font(.system(size: 13, weight: .semibold))
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text(hint.detail)
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            HStack(spacing: 8) {
+                Button("Activity log") {
+                    commandBarViewModel?.showLogPanel = true
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                if hint.canOpenDecisionTrace {
+                    Button("Decision trace") {
+                        commandBarViewModel?.showDecisionRecordInspector = true
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                }
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .background(.regularMaterial)
+        .clipShape(RoundedRectangle(cornerRadius: 10))
+        .overlay(
+            RoundedRectangle(cornerRadius: 10)
+                .strokeBorder(Color.accentColor.opacity(0.25), lineWidth: 1)
+        )
     }
 
     @MainActor
@@ -501,7 +554,9 @@ struct EmailInboxView: View {
                         get: { commandVM.showLogPanel },
                         set: { commandVM.showLogPanel = $0 }
                     ),
-                    highlightedRecordIDs: commandVM.response?.ledgerRecordIDs ?? [],
+                    highlightedRecordIDs: !commandVM.lastPostActionLedgerRecordIDs.isEmpty
+                        ? commandVM.lastPostActionLedgerRecordIDs
+                        : (commandVM.response?.ledgerRecordIDs ?? []),
                     onClear: { commandVM.clearActivityLog() }
                 )
                 .transition(.move(edge: .trailing))
