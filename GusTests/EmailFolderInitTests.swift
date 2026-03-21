@@ -11,6 +11,7 @@ final class EmailFolderInitTests: XCTestCase {
             EmailFilterRule.self,
             EmailContact.self,
             EmailFolder.self,
+            GUSEmailFilter.self,
         ])
         let config = ModelConfiguration(isStoredInMemoryOnly: true)
         let container = try ModelContainer(for: schema, configurations: [config])
@@ -21,6 +22,27 @@ final class EmailFolderInitTests: XCTestCase {
         let context = try makeContext()
         let folderService = EmailFolderService(modelContext: context)
         let accountID = UUID()
+
+        // Production derives folder names from gusCategory filters (see EmailFolderService.ensureGusFoldersExist).
+        let gusCategories: [(name: String, categoryRaw: String)] = [
+            ("Junk", "junk"),
+            ("Phishing", "phishing"),
+            ("Newsletters", "newsletters"),
+            ("Orders", "orders"),
+            ("Offers", "offers"),
+        ]
+        for (idx, row) in gusCategories.enumerated() {
+            context.insert(GUSEmailFilter(
+                name: row.name,
+                icon: "folder",
+                colorHex: "#000000",
+                filterType: "gusCategory",
+                categoryRaw: row.categoryRaw,
+                sortOrder: idx,
+                isBuiltIn: true
+            ))
+        }
+        try context.save()
 
         let mock = MockEmailProvider()
         mock.listFoldersResult = []

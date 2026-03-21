@@ -53,8 +53,12 @@ final class EmailActionExecutorTests: XCTestCase {
 
     func testBulkDeleteExecutes() async throws {
         let (executor, provider, context, accountID): (EmailActionExecutor, ExecutorMockEmailProvider, ModelContext, UUID) = try makeExecutor()
-        context.insert(EmailMessage(providerMessageID: "msg1", accountID: accountID))
-        context.insert(EmailMessage(providerMessageID: "msg2", accountID: accountID))
+        let m1 = EmailMessage(providerMessageID: "msg1", accountID: accountID)
+        let m2 = EmailMessage(providerMessageID: "msg2", accountID: accountID)
+        m1.serverFolderID = "inbox"
+        m2.serverFolderID = "inbox"
+        context.insert(m1)
+        context.insert(m2)
         let intent = EmailCommandIntent.bulkAction(emailIDs: ["msg1", "msg2"], action: .delete, excludeIDs: [])
         let result = await executor.execute(intent, folderContext: "Inbox")
         XCTAssertEqual(provider.deletedMessages, ["msg1", "msg2"])

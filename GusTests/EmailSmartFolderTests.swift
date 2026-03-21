@@ -19,11 +19,11 @@ final class EmailSmartFolderTests: XCTestCase {
         XCTAssertEqual(cat, .phishing)
     }
 
-    func testSuspiciousGoesToPhishing() {
+    func testSuspiciousStaysInInboxForManualReview() {
         let cat = GusEmailCategory.categorize(
             threatCategory: .suspicious, emailType: nil, isSpam: false, isOrderConfirmation: false
         )
-        XCTAssertEqual(cat, .phishing)
+        XCTAssertEqual(cat, .inbox)
     }
 
     func testSpamThreatGoesToJunk() {
