@@ -153,6 +153,8 @@ struct DecisionRecord: Sendable {
     static let confidenceSourceRefinementEvaluator = "refinement-evaluator"
     static let confidenceSourceHeuristic = "heuristic"
     static let confidenceSourcePolicy = "policy"
+    /// Task-pick trace: rank-derived strength among scored scheduler candidates (not model probability).
+    static let confidenceSourceSchedulerRank = "scheduler-rank"
 
     /// Create a new DecisionRecord with updated quality/confidence fields (immutable update).
     func with(

@@ -544,7 +544,8 @@ final class AgentScheduler: @unchecked Sendable {
 
         // Start pipelines while budget allows (new pipelines start lightweight)
         var remainingUnits = availableUnits
-        for (task, baseScore, learningAdjustment, learningDescription) in scored {
+        let candidateCount = scored.count
+        for (pickRank, (task, baseScore, learningAdjustment, learningDescription)) in scored.enumerated() {
             let cost = ResourceWeight.lightweight.capacityUnits // New pipelines start lightweight
             guard remainingUnits >= cost else { break }
             
@@ -558,19 +559,28 @@ final class AgentScheduler: @unchecked Sendable {
                 learningAdjustment: learningAdjustment,
                 learningDescription: learningDescription
             )
+            // Phase E Slice 3B.2: trace confidence = rank strength within the scored cohort (not finalScore/100).
+            let traceConfidence = Self.rankBasedTaskPickTraceConfidence(rankZeroBased: pickRank, candidateCount: candidateCount)
+            let traceLine = String(
+                format: "Trace confidence %.2f: rank %d of %d among scored candidates (relative pick strength, not model probability).",
+                traceConfidence,
+                pickRank + 1,
+                candidateCount
+            )
+            let reasoningWithTrace = breakdown + "\n" + traceLine
             let record = DecisionRecord(
                 initiator: "agent_scheduler",
                 sourceCommand: task.title,
                 chosenProvider: "task_scorer",
                 chosenModel: String(format: "score_%.2f", finalScore),
                 alternativesConsidered: scored.filter { $0.0.id != task.id }.map { String(format: "%@ (%.2f)", $0.0.title, $0.1 + $0.2) },
-                selectionReasoning: breakdown,
+                selectionReasoning: reasoningWithTrace,
                 modelExecutionMode: "local",
                 escalationOccurred: false,
                 escalationReason: nil,
-                confidence: min(1.0, max(0.0, finalScore / 100.0)), // Normalize score to 0-1 range (rough heuristic)
-                reasoningSummary: breakdown,
-                confidenceSource: DecisionRecord.confidenceSourceHeuristic,
+                confidence: traceConfidence,
+                reasoningSummary: reasoningWithTrace,
+                confidenceSource: DecisionRecord.confidenceSourceSchedulerRank,
                 fallbackUsed: false,
                 fallbackPath: nil,
                 retryCount: 0,
@@ -2041,6 +2051,22 @@ final class AgentScheduler: @unchecked Sendable {
         )
         let tasks = (try? modelContext.fetch(descriptor)) ?? []
         return tasks.filter { ($0.unblockedAt ?? .distantPast) >= sinceDate }
+    }
+}
+
+// MARK: - Phase E Slice 3B.2: Task-pick trace confidence (DecisionRecord)
+
+extension AgentScheduler {
+    /// Bounded 0…1 **trace** value for scheduler task picks: maps pick order among the scored candidate list.
+    ///
+    /// Best-ranked pick (index 0 after sorting by final score) → 1.0; worst → 0.0; linear steps between.
+    /// This reflects *relative dominance in the eligible cohort*, not LLM certainty or global task quality.
+    static func rankBasedTaskPickTraceConfidence(rankZeroBased: Int, candidateCount: Int) -> Double {
+        guard candidateCount >= 1 else { return 0.0 }
+        let cappedRank = min(max(rankZeroBased, 0), candidateCount - 1)
+        if candidateCount == 1 { return 1.0 }
+        let denom = Double(candidateCount - 1)
+        return min(1.0, max(0.0, 1.0 - Double(cappedRank) / denom))
     }
 }
 
