@@ -437,11 +437,22 @@ final class EmailInboxViewModel {
 
     // MARK: - Actions
 
+    /// - Parameter refreshList: When `true` (default), re-queries the database so
+    ///   the `messages` array drops rows that no longer match the active filter
+    ///   (e.g. a message marked read while viewing the Unread filter). Pass `false`
+    ///   for the auto-read-on-select path where yanking the row would be disorienting.
     @MainActor
-    func markAsRead(_ message: EmailMessage) {
+    func markAsRead(_ message: EmailMessage, refreshList: Bool = true) {
         let prior = message.isRead
         message.isRead = true
         try? modelContext.save()
+        if refreshList {
+            let priorList = messages
+            refresh()
+            if !messages.contains(where: { $0.id == message.id }) {
+                advanceFocusAfterRemoval(of: [message.id], priorList: priorList)
+            }
+        }
         Task { @MainActor in
             let outcome = await mutationPipeline.execute(
                 EmailMutationRequest(
@@ -458,6 +469,7 @@ final class EmailInboxViewModel {
             if !outcome.succeeded {
                 message.isRead = prior
                 try? modelContext.save()
+                if refreshList { refresh() }
                 presentMutationFailure(outcome)
             } else {
                 presentActionFeedback("User action: marked as read on \(accountLabel(message.accountID)).")
@@ -465,11 +477,20 @@ final class EmailInboxViewModel {
         }
     }
 
+    /// - Parameter refreshList: When `true` (default), re-queries the database so
+    ///   the `messages` array reflects the new read state against the active filter.
     @MainActor
-    func markAsUnread(_ message: EmailMessage) {
+    func markAsUnread(_ message: EmailMessage, refreshList: Bool = true) {
         let prior = message.isRead
         message.isRead = false
         try? modelContext.save()
+        if refreshList {
+            let priorList = messages
+            refresh()
+            if !messages.contains(where: { $0.id == message.id }) {
+                advanceFocusAfterRemoval(of: [message.id], priorList: priorList)
+            }
+        }
         Task { @MainActor in
             let outcome = await mutationPipeline.execute(
                 EmailMutationRequest(
@@ -486,6 +507,7 @@ final class EmailInboxViewModel {
             if !outcome.succeeded {
                 message.isRead = prior
                 try? modelContext.save()
+                if refreshList { refresh() }
                 presentMutationFailure(outcome)
             } else {
                 presentActionFeedback("User action: marked as unread on \(accountLabel(message.accountID)).")
@@ -716,7 +738,12 @@ final class EmailInboxViewModel {
             m.isRead = read
         }
         try? modelContext.save()
+        let priorList = messages
         refresh()
+        let removedIDs = Set(msgs.map(\.id)).subtracting(messages.map(\.id))
+        if !removedIDs.isEmpty {
+            advanceFocusAfterRemoval(of: removedIDs, priorList: priorList)
+        }
         Task { @MainActor in
             var anyFail = false
             var combinedError = ""

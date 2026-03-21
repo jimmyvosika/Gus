@@ -571,7 +571,7 @@ struct EmailInboxView: View {
                 set: { newValue in
                     viewModel.selectedMessageIDs = newValue
                     if let msg = viewModel.selectedMessage, !msg.isRead {
-                        viewModel.markAsRead(msg)
+                        viewModel.markAsRead(msg, refreshList: false)
                     }
                 }
             )) { message in
