@@ -340,6 +340,39 @@ final class ModelRouter: @unchecked Sendable {
         )
     }
 
+    // MARK: - Routing skill reads (Brain Unification — learning / routing alignment)
+
+    /// Same cutoff as legacy `taskTypeScores > 0.8` for the step-type “skilled” branch.
+    /// When `learningService` is set, strength comes from `qualityScore` (live `qualityScores[stepType]` with `avgQuality` fallback — see `ModelLearningService.qualityScore`).
+    private static let skilledRoutingThreshold: Double = 0.8
+
+    /// Step-type routing strength: **live** `ModelLearningService` when attached, else in-memory `skillRatings` (init snapshot / legacy `recordOutcome`).
+    private func routingSkillExceedsSkilledThreshold(provider: LLMProvider, model: String, stepType: String) -> Bool {
+        if let ls = learningService {
+            return ls.qualityScore(provider: provider, model: model, stepType: stepType) > Self.skilledRoutingThreshold
+        }
+        let key = "\(provider.rawValue):\(model)"
+        return legacyTaskTypeSkillExceedsThreshold(modelKey: key, stepType: stepType)
+    }
+
+    /// `hasSkillRating(for:)` uses `provider:model` keys; parse and delegate to MLS or legacy map.
+    private func routingSkillExceedsSkilledThreshold(modelKey: String, stepType: String) -> Bool {
+        if let ls = learningService {
+            let parts = modelKey.split(separator: ":", maxSplits: 1)
+            guard parts.count == 2,
+                  let provider = LLMProvider(rawValue: String(parts[0]).lowercased()) else {
+                return legacyTaskTypeSkillExceedsThreshold(modelKey: modelKey, stepType: stepType)
+            }
+            let modelName = String(parts[1])
+            return ls.qualityScore(provider: provider, model: modelName, stepType: stepType) > Self.skilledRoutingThreshold
+        }
+        return legacyTaskTypeSkillExceedsThreshold(modelKey: modelKey, stepType: stepType)
+    }
+
+    private func legacyTaskTypeSkillExceedsThreshold(modelKey: String, stepType: String) -> Bool {
+        (skillRatings.ratings[modelKey]?.taskTypeScores[stepType] ?? 0) > Self.skilledRoutingThreshold
+    }
+
     /// Returns preferred provider tiers for each step type.
     /// Writing/analysis benefit from premium models; data/simple can use cheaper ones.
     private func preferredTiers(for stepType: StepType) -> [ModelTier] {
@@ -362,9 +395,10 @@ final class ModelRouter: @unchecked Sendable {
         return bestModel(for: classification, from: models, personalityID: personalityID)
     }
     
-    /// Check if a model has skill rating for a step type (for routing reasoning).
+    /// Whether routing treats this model as “skilled” for the step type (for trace / orchestrator reasoning).
+    /// When `learningService` is set, uses live `qualityScore`; otherwise legacy `skillRatings.taskTypeScores`.
     func hasSkillRating(for modelKey: String, stepType: String) -> Bool {
-        return (skillRatings.ratings[modelKey]?.taskTypeScores[stepType] ?? 0) > 0.8
+        routingSkillExceedsSkilledThreshold(modelKey: modelKey, stepType: stepType)
     }
     
     /// Pick the best model for a given classification.
@@ -382,11 +416,10 @@ final class ModelRouter: @unchecked Sendable {
             return best
         }
 
-        // 2. Check learned skill ratings for this task type
+        // 2. Check learned skill for this step type (live MLS when available — avoids stale skillRatings)
         let typeKey = classification.type.rawValue
         let skilled = models.filter { m in
-            let key = "\(m.provider.rawValue):\(m.model)"
-            return (skillRatings.ratings[key]?.taskTypeScores[typeKey] ?? 0) > 0.8
+            routingSkillExceedsSkilledThreshold(provider: m.provider, model: m.model, stepType: typeKey)
         }
         if let best = skilled.max(by: { $0.capabilityScore < $1.capabilityScore }) {
             return best
