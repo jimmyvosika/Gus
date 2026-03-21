@@ -3,6 +3,13 @@ import Foundation
 import SwiftData
 import OSLog
 
+/// Bounded post-action clarity for the email command loop (inbox overlay + trace affordances).
+struct EmailPostActionClarityHint: Equatable {
+    var headline: String
+    var detail: String
+    var canOpenDecisionTrace: Bool
+}
+
 @Observable
 @MainActor
 final class EmailCommandBarViewModel {
@@ -19,6 +26,14 @@ final class EmailCommandBarViewModel {
     var cognitiveToggleVersion: Int = 0
     var activeAccountID: UUID?
     var activeAccountDisplayName: String = ""
+
+    /// Activity-log row IDs from the last command execution (highlight in log panel).
+    var lastPostActionLedgerRecordIDs: [UUID] = []
+    /// Decision record id for the last cognitive email command (inspector scroll target).
+    var lastTraceDecisionRecordID: UUID? = nil
+    /// Inbox-level hint after a command completes; cleared on new submit or after a short delay.
+    var postActionClarityHint: EmailPostActionClarityHint?
+    private var postActionClarityClearTask: Task<Void, Never>?
 
     // MARK: - Context (set by parent view)
     var currentFolderName: String = "Inbox"
@@ -161,6 +176,7 @@ final class EmailCommandBarViewModel {
 
     func submit() {
         guard !inputText.trimmingCharacters(in: .whitespaces).isEmpty else { return }
+        clearPostActionClarityHint()
         let command = inputText
         inputText = ""
         isProcessing = true
@@ -343,6 +359,7 @@ final class EmailCommandBarViewModel {
         // Check safety outcome
         if decisionRecord.safetyOutcome == .denied {
             let reason = decisionRecord.policyReason ?? "Action denied by safety gateway"
+            presentCognitiveBlockedClarity(decisionRecord: decisionRecord, headline: reason, detailSuffix: "Safety check blocked execution.")
             response = EmailCommandResponse(
                 intents: [.clarify(question: reason, options: [])],
                 summary: reason,
@@ -356,6 +373,7 @@ final class EmailCommandBarViewModel {
         // Block execution when verifier explicitly failed.
         if decisionRecord.verifierOutcome == .failed {
             let reason = decisionRecord.errorDetail ?? "Verifier blocked this action."
+            presentCognitiveBlockedClarity(decisionRecord: decisionRecord, headline: reason, detailSuffix: "Verifier did not approve this action.")
             response = EmailCommandResponse(
                 intents: [.clarify(question: reason, options: [])],
                 summary: reason,
@@ -416,9 +434,13 @@ final class EmailCommandBarViewModel {
 
     private func executeAll(intents: [EmailCommandIntent], command: String, summary: String, routingMethod: String = "", skillPattern: String = "", llmRawOutput: String = "", explicitRouteType: EmailExecutionRouteType? = nil, explicitActorType: EmailExecutionActorType? = nil, decisionRecord: DecisionRecord? = nil) async {
         guard let executor else { return }
+        lastPostActionLedgerRecordIDs = []
+        lastTraceDecisionRecordID = nil
+        var ledgerIDsThisRun: [UUID] = []
         var anySuccess = false
         var affectedResourceIDs: [String] = []
-        
+        var cognitiveTraceId: UUID? = nil
+
         for intent in intents {
             var result = await executor.execute(intent, folderContext: currentFolderName)
             result.accountID = activeAccountID
@@ -437,7 +459,7 @@ final class EmailCommandBarViewModel {
             
             result.confidence = lastConfidence
             result.sourceTag = routingMethod
-            ledger.record(
+            let rowID = ledger.record(
                 result,
                 triggerDescription: command,
                 modelID: interpreterModelID,
@@ -446,12 +468,15 @@ final class EmailCommandBarViewModel {
                 skillPatternMatched: skillPattern,
                 llmRawOutput: llmRawOutput
             )
+            ledgerIDsThisRun.append(rowID)
             if !result.affectedEmailIDs.isEmpty {
                 anySuccess = true
                 affectedResourceIDs.append(contentsOf: result.affectedEmailIDs)
             }
         }
         
+        lastPostActionLedgerRecordIDs = ledgerIDsThisRun
+
         // Update decision record with actual execution outcome and affected resources
         if var record = decisionRecord, let persistence = decisionPersistence {
             let finalOutcome: DecisionRecord.ExecutionOutcome = anySuccess ? .succeeded : .failed
@@ -466,6 +491,8 @@ final class EmailCommandBarViewModel {
             
             // Persist finalized record (with actual execution results)
             await persistence.persist(record)
+            cognitiveTraceId = record.id
+            lastTraceDecisionRecordID = record.id
             
             logger.info("Cognitive decision record finalized: \(record.id) - outcome: \(finalOutcome.rawValue), affected: \(affectedResourceIDs.count), persisted: \(shouldPersist)")
         }
@@ -476,6 +503,8 @@ final class EmailCommandBarViewModel {
             toastMessage = "Action failed — no emails were affected."
             logger.warning("executeAll: all intents produced 0 affected emails for command '\(command)'")
         }
+        applyPostActionClarityAfterExecute(summary: summary, anySuccess: anySuccess, cognitiveTraceId: cognitiveTraceId)
+        schedulePostActionClarityClear()
         pendingUndoRecordID = ledger.recentEntries(limit: 1).first?.id
         response = nil
 
@@ -562,11 +591,60 @@ final class EmailCommandBarViewModel {
 
         ledger.markUndone(recordID: id)
         pendingUndoRecordID = nil
+        clearPostActionClarityHint()
+        lastTraceDecisionRecordID = nil
+        lastPostActionLedgerRecordIDs = []
         toastMessage = "Undone."
         logger.info("Undo executed for record \(id)")
     }
 
     func dismissToast() { toastMessage = nil }
+
+    func clearPostActionClarityHint() {
+        postActionClarityClearTask?.cancel()
+        postActionClarityClearTask = nil
+        postActionClarityHint = nil
+    }
+
+    private func schedulePostActionClarityClear() {
+        postActionClarityClearTask?.cancel()
+        postActionClarityClearTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(14))
+            guard let self, !Task.isCancelled else { return }
+            self.postActionClarityHint = nil
+        }
+    }
+
+    /// After a successful command run: headline + how to open log / decision trace.
+    private func applyPostActionClarityAfterExecute(summary: String, anySuccess: Bool, cognitiveTraceId: UUID?) {
+        let headline = anySuccess ? (summary.isEmpty ? "Command finished" : summary) : "No emails were affected"
+        let routeWord = lastRouteType.rawValue.capitalized
+        let conf = Self.confidenceBandLabel(for: lastConfidence)
+        let detail: String
+        if cognitiveTraceId != nil {
+            detail = "Cognitive routing (\(routeWord), \(conf) confidence). Use Activity log for mailbox changes; Decision trace for model routing and quality when recorded."
+        } else if lastRouteType == .skill {
+            detail = "Skill shortcut matched your command. Activity log lists what changed."
+        } else {
+            detail = "Route: \(routeWord) · \(conf) confidence. Open Activity log to review this run."
+        }
+        let canTrace = cognitiveTraceId != nil && cognitiveSettings.useCognitiveLayerForEmail
+        postActionClarityHint = EmailPostActionClarityHint(
+            headline: headline,
+            detail: detail,
+            canOpenDecisionTrace: canTrace
+        )
+    }
+
+    private func presentCognitiveBlockedClarity(decisionRecord: DecisionRecord, headline: String, detailSuffix: String) {
+        lastTraceDecisionRecordID = decisionRecord.id
+        postActionClarityHint = EmailPostActionClarityHint(
+            headline: headline,
+            detail: "\(detailSuffix) Nothing was applied to the mailbox. Open Decision trace for the full record.",
+            canOpenDecisionTrace: true
+        )
+        schedulePostActionClarityClear()
+    }
 
     func clearActivityLog() {
         ledger.clearAll()

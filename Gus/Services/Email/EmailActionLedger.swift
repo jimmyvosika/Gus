@@ -13,6 +13,7 @@ final class EmailActionLedger {
         self.modelContext = modelContext
     }
 
+    @discardableResult
     func record(
         _ result: EmailActionResult,
         triggerDescription: String,
@@ -21,7 +22,7 @@ final class EmailActionLedger {
         routingMethod: String = "",
         skillPatternMatched: String = "",
         llmRawOutput: String = ""
-    ) {
+    ) -> UUID {
         let record = EmailActionRecord()
         modelContext.insert(record)
         record.actionType = result.actionType
@@ -62,6 +63,7 @@ final class EmailActionLedger {
             logger.error("Ledger: failed to save record — \(error.localizedDescription)")
         }
         logger.info("Ledger: \(result.actionType) · \(result.affectedEmailIDs.count) email(s) · \(result.summary)")
+        return record.id
     }
 
     func recentEntries(limit: Int = 5) -> [EmailActionRecord] {

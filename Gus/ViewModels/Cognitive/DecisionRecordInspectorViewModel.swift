@@ -55,14 +55,26 @@ enum DecisionRecordInspectorFormatting: Sendable {
 final class DecisionRecordInspectorViewModel {
     private let decisionPersistence: DecisionPersistence
     private let modelContext: ModelContext
+    /// When set (e.g. last email command), that record is listed first after load.
+    private let focusRecordID: UUID?
     
     var records: [DecisionRecord] = []
     var isLoading: Bool = false
     var errorMessage: String?
     
-    init(decisionPersistence: DecisionPersistence, modelContext: ModelContext) {
+    init(decisionPersistence: DecisionPersistence, modelContext: ModelContext, focusRecordID: UUID? = nil) {
         self.decisionPersistence = decisionPersistence
         self.modelContext = modelContext
+        self.focusRecordID = focusRecordID
+    }
+
+    /// Pin the matching decision record to the top when present (post-action trace UX).
+    static func recordsByPinningFocus(_ records: [DecisionRecord], focus: UUID?) -> [DecisionRecord] {
+        guard let fid = focus, let idx = records.firstIndex(where: { $0.id == fid }) else { return records }
+        var r = records
+        let item = r.remove(at: idx)
+        r.insert(item, at: 0)
+        return r
     }
     
     /// Load recent DecisionRecords (persisted + ephemeral)
@@ -70,7 +82,8 @@ final class DecisionRecordInspectorViewModel {
         isLoading = true
         errorMessage = nil
         
-        records = decisionPersistence.queryAllRecent(limit: limit)
+        let fetched = decisionPersistence.queryAllRecent(limit: limit)
+        records = Self.recordsByPinningFocus(fetched, focus: focusRecordID)
         
         isLoading = false
     }
