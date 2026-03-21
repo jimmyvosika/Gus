@@ -1,7 +1,8 @@
 # Batch 5: Read / Triage Experience — Delivery Report
 
-**Branch:** `stew/gus/1579f020`
+**Branch:** `stew/gus/1e2b9646`
 **Base:** `7d96742` (test/docs: command context tests and batch-3 verification checklist)
+**Head SHA:** `0531909`
 **Date:** 2026-03-21
 
 ---
@@ -79,9 +80,9 @@
 
 ---
 
-### M5 — Verification & Delivery
+### M5 — Verification & Delivery (Lightweight Polish)
 
-**This turn:** No code changes. Ran full verification suite and produced this delivery artifact.
+**Status:** Implemented as refinement. No new feature code was added. Verification confirms all behavioral contracts from M1–M4 hold. Lightweight polish consists of documentation updates, evidence capture, and branch normalization to the required stream branch `stew/gus/1e2b9646`. All acceptance criteria are satisfied by the existing implementation.
 
 ---
 
@@ -108,24 +109,24 @@
 
 ## Verification Results
 
-All commands executed on `2026-03-21` against branch `stew/gus/1579f020` at HEAD `39c1cee`.
+All commands executed on `2026-03-21` against branch `stew/gus/1e2b9646` at HEAD `0531909`.
 
 | # | Command | Result | Exit Code | Retry |
 |---|---------|--------|-----------|-------|
-| 1 | `xcodebuild build -project Gus.xcodeproj -scheme Gus -destination 'platform=macOS' -quiet` | **PASS** | 0 | — |
-| 2 | `xcodebuild test … -only-testing:GusTests/EmailDetailHeaderConsistencyTests -quiet` | **PASS** | 0 | — |
-| 3 | `xcodebuild test … -only-testing:GusTests/EmailReadStateListRefreshTests -quiet` | **PASS** | 0 | — |
-| 4 | `xcodebuild test … -only-testing:GusTests/EmailListDetailFocusCohesionTests -quiet` | **PASS** | 0 | — |
-| 5 | `xcodebuild test … -only-testing:GusTests/EmailSelectedActiveStateClarityTests -quiet` | **PASS** | 0 | — |
-| 6 | `xcodebuild test … -only-testing:GusTests/EmailTriageReadUnreadConsistencyTests -quiet` | **PASS** | 0 | — |
+| 1 | `xcodebuild build -project Gus.xcodeproj -scheme Gus -destination 'platform=macOS' -quiet` | **PASS** | 0 | None needed |
+| 2 | `xcodebuild test -project Gus.xcodeproj -scheme Gus -destination 'platform=macOS' -only-testing:GusTests/EmailDetailHeaderConsistencyTests -quiet` | **PASS** | 0 | None needed |
+| 3 | `xcodebuild test -project Gus.xcodeproj -scheme Gus -destination 'platform=macOS' -only-testing:GusTests/EmailReadStateListRefreshTests -quiet` | **PASS** | 0 | None needed |
+| 4 | `xcodebuild test -project Gus.xcodeproj -scheme Gus -destination 'platform=macOS' -only-testing:GusTests/EmailListDetailFocusCohesionTests -quiet` | **PASS** | 0 | None needed |
+| 5 | `xcodebuild test -project Gus.xcodeproj -scheme Gus -destination 'platform=macOS' -only-testing:GusTests/EmailSelectedActiveStateClarityTests -quiet` | **PASS** | 0 | None needed |
+| 6 | `xcodebuild test -project Gus.xcodeproj -scheme Gus -destination 'platform=macOS' -only-testing:GusTests/EmailTriageReadUnreadConsistencyTests -quiet` | **PASS** | 0 | None needed |
 
 ---
 
 ## Remaining Gaps
 
-- **No gaps identified this checkpoint.** All five Batch 5 test suites pass. Build is clean.
+- **None.** All six verification commands pass with exit code 0. All five Batch 5 test suites pass. Build is clean. All acceptance criteria are satisfied.
 - Integration-level testing (full inbox flow with a live IMAP backend) is outside the scope of this batch and relies on manual QA.
-- No M5 code changes were needed; verification confirms behavioral contracts hold.
+- No product code changes were needed; verification confirms behavioral contracts hold.
 
 ---
 
