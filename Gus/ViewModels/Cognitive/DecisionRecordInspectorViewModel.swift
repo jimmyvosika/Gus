@@ -2,6 +2,52 @@ import Foundation
 import SwiftData
 import SwiftUI
 
+/// Human-readable labels for `DecisionRecord.confidenceSource` (inspector trust UX).
+enum DecisionRecordInspectorFormatting: Sendable {
+    /// Short title for the confidence row.
+    static func confidenceSourceTitle(_ raw: String) -> String {
+        let key = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        switch key {
+        case DecisionRecord.confidenceSourceSchedulerRank:
+            return "Scheduler pick strength (rank)"
+        case DecisionRecord.confidenceSourceModel:
+            return "Model / execution estimate"
+        case DecisionRecord.confidenceSourceVerifier:
+            return "Verifier-adjusted"
+        case DecisionRecord.confidenceSourceRefinementEvaluator:
+            return "Refinement evaluator"
+        case DecisionRecord.confidenceSourceHeuristic:
+            return "Heuristic / default"
+        case DecisionRecord.confidenceSourcePolicy:
+            return "Policy engine"
+        default:
+            if key.isEmpty { return "Unknown" }
+            return key.replacingOccurrences(of: "-", with: " ").capitalized
+        }
+    }
+
+    /// One-line semantics so operators do not confuse rank/heuristic with model probability.
+    static func confidenceSourceExplanation(_ raw: String) -> String {
+        let key = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        switch key {
+        case DecisionRecord.confidenceSourceSchedulerRank:
+            return "Relative strength among scored task candidates — not LLM token probability."
+        case DecisionRecord.confidenceSourceModel:
+            return "Derived from execution / interpretation heuristics tied to this call (not a raw model logprob)."
+        case DecisionRecord.confidenceSourceVerifier:
+            return "Confidence was adjusted after verifier review of the planned action."
+        case DecisionRecord.confidenceSourceRefinementEvaluator:
+            return "Influenced by refinement scoring for this step."
+        case DecisionRecord.confidenceSourceHeuristic:
+            return "Rule- or default-based estimate when no stronger signal was recorded."
+        case DecisionRecord.confidenceSourcePolicy:
+            return "Set from policy risk / decision context."
+        default:
+            return "Internal source: \(raw). Interpret alongside reasoning and execution outcome."
+        }
+    }
+}
+
 /// Reusable ViewModel for inspecting DecisionRecords.
 /// Decoupled from EmailCommandBar - can be used from any view.
 @Observable
@@ -52,5 +98,21 @@ final class DecisionRecordInspectorViewModel {
             return "$0.00"
         }
         return String(format: "$%.4f", cents / 100.0)
+    }
+
+    func confidenceSourceTitle(_ raw: String) -> String {
+        DecisionRecordInspectorFormatting.confidenceSourceTitle(raw)
+    }
+
+    func confidenceSourceExplanation(_ raw: String) -> String {
+        DecisionRecordInspectorFormatting.confidenceSourceExplanation(raw)
+    }
+
+    /// Whether any quality/refinement fields were persisted.
+    func hasQualityTrace(_ record: DecisionRecord) -> Bool {
+        record.qualityGrade != nil
+            || record.qualitySource != nil
+            || record.refinementScore != nil
+            || !(record.qualityIssues ?? []).isEmpty
     }
 }
