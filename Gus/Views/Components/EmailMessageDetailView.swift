@@ -4,15 +4,15 @@ import SwiftData
 
 struct EmailMessageDetailView: View {
     let message: EmailMessage
-    let onArchive: () -> Void
-    let onDelete: () -> Void
-    let onStar: () -> Void
-    var onConfirmJunk: (() -> Void)? = nil
-    var onConfirmNotJunk: (() -> Void)? = nil
-    var onBlockSender: (() -> Void)? = nil
-    var onReply: (() -> Void)? = nil
-    var onReplyAll: (() -> Void)? = nil
-    var onForward: (() -> Void)? = nil
+    let onArchive: (EmailMessage) -> Void
+    let onDelete: (EmailMessage) -> Void
+    let onStar: (EmailMessage) -> Void
+    var onConfirmJunk: ((EmailMessage) -> Void)? = nil
+    var onConfirmNotJunk: ((EmailMessage) -> Void)? = nil
+    var onBlockSender: ((EmailMessage) -> Void)? = nil
+    var onReply: ((EmailMessage) -> Void)? = nil
+    var onReplyAll: ((EmailMessage) -> Void)? = nil
+    var onForward: ((EmailMessage) -> Void)? = nil
 
     @State private var showThreatDetails = false
     @State private var showAttachmentDrawer = false
@@ -32,37 +32,43 @@ struct EmailMessageDetailView: View {
         VStack(alignment: .leading, spacing: 0) {
             // Header — dark background for visual separation from the white email body
             VStack(alignment: .leading, spacing: 8) {
-                Text(message.subject)
+                Text(displayedMessage.subject)
                     .font(.title2)
                     .fontWeight(.semibold)
                     .textSelection(.enabled)
+
+                if threadMessages.count > 1, displayedMessage.id != message.id {
+                    Text("Viewing a message in this thread")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
 
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
                         HStack(spacing: 4) {
                             Text("From:")
                                 .foregroundStyle(.secondary)
-                            Text(message.fromName.isEmpty ? message.fromAddress : "\(message.fromName) <\(message.fromAddress)>")
+                            Text(displayedMessage.fromName.isEmpty ? displayedMessage.fromAddress : "\(displayedMessage.fromName) <\(displayedMessage.fromAddress)>")
                                 .textSelection(.enabled)
                         }
                         .font(.subheadline)
 
-                        if !message.toAddresses.isEmpty {
+                        if !displayedMessage.toAddresses.isEmpty {
                             HStack(spacing: 4) {
                                 Text("To:")
                                     .foregroundStyle(.secondary)
-                                Text(message.toAddresses.joined(separator: ", "))
+                                Text(displayedMessage.toAddresses.joined(separator: ", "))
                                     .lineLimit(1)
                                     .textSelection(.enabled)
                             }
                             .font(.caption)
                         }
 
-                        if !message.ccAddresses.isEmpty {
+                        if !displayedMessage.ccAddresses.isEmpty {
                             HStack(spacing: 4) {
                                 Text("CC:")
                                     .foregroundStyle(.secondary)
-                                Text(message.ccAddresses.joined(separator: ", "))
+                                Text(displayedMessage.ccAddresses.joined(separator: ", "))
                                     .lineLimit(1)
                                     .textSelection(.enabled)
                             }
@@ -72,28 +78,28 @@ struct EmailMessageDetailView: View {
 
                     Spacer()
 
-                    Text(fullDateString(message.receivedAt))
+                    Text(fullDateString(displayedMessage.receivedAt))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
 
                 // Classification + actions row
                 HStack(spacing: 12) {
-                    if let threat = message.threatCategory, threat != .safe {
+                    if let threat = displayedMessage.threatCategory, threat != .safe {
                         threatCategoryBadge(threat)
                     }
 
-                    if message.riskScore > 0 {
-                        Text("Risk: \(message.riskScore)")
+                    if displayedMessage.riskScore > 0 {
+                        Text("Risk: \(displayedMessage.riskScore)")
                             .font(.caption)
                             .padding(.horizontal, 8)
                             .padding(.vertical, 3)
-                            .background(riskScoreColor.opacity(0.1))
-                            .foregroundStyle(riskScoreColor)
+                            .background(riskScoreColor(for: displayedMessage).opacity(0.1))
+                            .foregroundStyle(riskScoreColor(for: displayedMessage))
                             .clipShape(Capsule())
                     }
 
-                    if let type = message.emailType {
+                    if let type = displayedMessage.emailType {
                         Label(type.label, systemImage: type.icon)
                             .font(.caption)
                             .padding(.horizontal, 8)
@@ -102,14 +108,14 @@ struct EmailMessageDetailView: View {
                             .clipShape(Capsule())
                     }
 
-                    if message.userConfirmedCategory {
+                    if displayedMessage.userConfirmedCategory {
                         Image(systemName: "checkmark.seal.fill")
                             .font(.caption)
                             .foregroundStyle(.green)
                             .help("User confirmed classification")
                     }
 
-                    if message.hasAttachments {
+                    if displayedMessage.hasAttachments {
                         Button {
                             withAnimation { showAttachmentDrawer.toggle() }
                         } label: {
@@ -130,21 +136,21 @@ struct EmailMessageDetailView: View {
                         // Reply / Reply All / Forward
                         HStack(spacing: 4) {
                             if let onReply {
-                                Button(action: onReply) {
+                                Button { onReply(displayedMessage) } label: {
                                     Image(systemName: "arrowshape.turn.up.left")
                                 }
                                 .buttonStyle(.plain)
                                 .help("Reply")
                             }
                             if let onReplyAll {
-                                Button(action: onReplyAll) {
+                                Button { onReplyAll(displayedMessage) } label: {
                                     Image(systemName: "arrowshape.turn.up.left.2")
                                 }
                                 .buttonStyle(.plain)
                                 .help("Reply All")
                             }
                             if let onForward {
-                                Button(action: onForward) {
+                                Button { onForward(displayedMessage) } label: {
                                     Image(systemName: "arrowshape.turn.up.right")
                                 }
                                 .buttonStyle(.plain)
@@ -156,19 +162,19 @@ struct EmailMessageDetailView: View {
 
                         // Star / Archive / Delete
                         HStack(spacing: 4) {
-                            Button(action: onStar) {
-                                Image(systemName: message.isStarred ? "star.fill" : "star")
-                                    .foregroundStyle(message.isStarred ? .yellow : .secondary)
+                            Button { onStar(displayedMessage) } label: {
+                                Image(systemName: displayedMessage.isStarred ? "star.fill" : "star")
+                                    .foregroundStyle(displayedMessage.isStarred ? .yellow : .secondary)
                             }
                             .buttonStyle(.plain)
 
-                            Button(action: onArchive) {
+                            Button { onArchive(displayedMessage) } label: {
                                 Image(systemName: "archivebox")
                             }
                             .buttonStyle(.plain)
                             .help("Archive")
 
-                            Button(action: onDelete) {
+                            Button { onDelete(displayedMessage) } label: {
                                 Image(systemName: "trash")
                                     .foregroundStyle(.red)
                             }
@@ -181,21 +187,21 @@ struct EmailMessageDetailView: View {
                 // Quick action buttons — always visible
                 HStack(spacing: 8) {
                     if let onJunk = onConfirmJunk {
-                        Button("Junk") { onJunk() }
+                        Button("Junk") { onJunk(displayedMessage) }
                             .buttonStyle(.bordered)
                             .controlSize(.small)
                             .tint(.orange)
                     }
 
                     if let onNotJunk = onConfirmNotJunk {
-                        Button("Not Junk") { onNotJunk() }
+                        Button("Not Junk") { onNotJunk(displayedMessage) }
                             .buttonStyle(.bordered)
                             .controlSize(.small)
                             .tint(.green)
                     }
 
                     if let onBlock = onBlockSender {
-                        Button("Block") { onBlock() }
+                        Button("Block") { onBlock(displayedMessage) }
                             .buttonStyle(.bordered)
                             .controlSize(.small)
                             .tint(.red)
@@ -203,7 +209,7 @@ struct EmailMessageDetailView: View {
 
                     Spacer()
 
-                    if message.isThreatAssessed {
+                    if displayedMessage.isThreatAssessed {
                         Button {
                             withAnimation { showThreatDetails.toggle() }
                         } label: {
@@ -215,8 +221,8 @@ struct EmailMessageDetailView: View {
                 }
 
                 // Collapsible threat details
-                if showThreatDetails && message.isThreatAssessed {
-                    threatDetailsPanel
+                if showThreatDetails && displayedMessage.isThreatAssessed {
+                    threatDetailsPanel(for: displayedMessage)
                 }
             }
             .padding()
@@ -334,8 +340,8 @@ struct EmailMessageDetailView: View {
         .clipShape(Capsule())
     }
 
-    private var riskScoreColor: Color {
-        let score = message.riskScore
+    private func riskScoreColor(for msg: EmailMessage) -> Color {
+        let score = msg.riskScore
         if score >= 70 { return .red }
         if score >= 50 { return .orange }
         if score >= 30 { return .yellow }
@@ -344,11 +350,12 @@ struct EmailMessageDetailView: View {
 
     // MARK: - Threat Details Panel
 
-    private var threatDetailsPanel: some View {
+    @ViewBuilder
+    private func threatDetailsPanel(for msg: EmailMessage) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             Divider()
 
-            if let intent = message.aiIntent {
+            if let intent = msg.aiIntent {
                 HStack {
                     Text("AI Intent:")
                         .font(.caption)
@@ -359,46 +366,46 @@ struct EmailMessageDetailView: View {
                 }
             }
 
-            if !message.threatReasons.isEmpty {
+            if !msg.threatReasons.isEmpty {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Reasons:")
                         .font(.caption)
                         .foregroundStyle(.secondary)
-                    ForEach(message.threatReasons, id: \.self) { reason in
+                    ForEach(msg.threatReasons, id: \.self) { reason in
                         Text("  \u{2022} \(reason)")
                             .font(.caption)
                     }
                 }
             }
 
-            if !message.ruleHits.isEmpty {
+            if !msg.ruleHits.isEmpty {
                 DisclosureGroup {
                     VStack(alignment: .leading, spacing: 1) {
-                        ForEach(message.ruleHits, id: \.self) { hit in
+                        ForEach(msg.ruleHits, id: \.self) { hit in
                             Text(hit)
                                 .font(.system(size: 10, design: .monospaced))
                                 .foregroundStyle(.secondary)
                         }
                     }
                 } label: {
-                    Text("Rule Hits (\(message.ruleHits.count))")
+                    Text("Rule Hits (\(msg.ruleHits.count))")
                         .font(.caption)
                 }
             }
 
             HStack(spacing: 12) {
-                if message.aiConfidenceMalicious > 0 {
-                    Text("Malicious: \(Int(message.aiConfidenceMalicious * 100))%")
+                if msg.aiConfidenceMalicious > 0 {
+                    Text("Malicious: \(Int(msg.aiConfidenceMalicious * 100))%")
                         .font(.caption2)
-                        .foregroundStyle(message.aiConfidenceMalicious > 0.5 ? .red : .secondary)
+                        .foregroundStyle(msg.aiConfidenceMalicious > 0.5 ? .red : .secondary)
                 }
-                if message.aiConfidenceBulk > 0 {
-                    Text("Bulk: \(Int(message.aiConfidenceBulk * 100))%")
+                if msg.aiConfidenceBulk > 0 {
+                    Text("Bulk: \(Int(msg.aiConfidenceBulk * 100))%")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                 }
-                if message.aiConfidencePersonal > 0 {
-                    Text("Personal: \(Int(message.aiConfidencePersonal * 100))%")
+                if msg.aiConfidencePersonal > 0 {
+                    Text("Personal: \(Int(msg.aiConfidencePersonal * 100))%")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                 }
