@@ -10,6 +10,7 @@ struct EmailMessageDetailView: View {
     var onConfirmJunk: ((EmailMessage) -> Void)? = nil
     var onConfirmNotJunk: ((EmailMessage) -> Void)? = nil
     var onBlockSender: ((EmailMessage) -> Void)? = nil
+    var onMarkUnread: ((EmailMessage) -> Void)? = nil
     var onReply: ((EmailMessage) -> Void)? = nil
     var onReplyAll: ((EmailMessage) -> Void)? = nil
     var onForward: ((EmailMessage) -> Void)? = nil
@@ -21,11 +22,27 @@ struct EmailMessageDetailView: View {
     @Environment(\.modelContext) private var modelContext
 
     private var displayedMessage: EmailMessage {
+        Self.resolveDisplayedMessage(
+            primaryMessage: message,
+            threadMessages: threadMessages,
+            selectedThreadMessageID: selectedThreadMessageID
+        )
+    }
+
+    /// Pure resolution logic extracted for testability.
+    /// Returns the thread-selected message only when it belongs to the same thread
+    /// as the primary (list-selected) message; otherwise falls back to primary.
+    static func resolveDisplayedMessage(
+        primaryMessage: EmailMessage,
+        threadMessages: [EmailMessage],
+        selectedThreadMessageID: UUID?
+    ) -> EmailMessage {
         if let selectedThreadMessageID,
-           let selected = threadMessages.first(where: { $0.id == selectedThreadMessageID }) {
+           let selected = threadMessages.first(where: { $0.id == selectedThreadMessageID }),
+           selected.threadID == primaryMessage.threadID {
             return selected
         }
-        return message
+        return primaryMessage
     }
 
     var body: some View {
@@ -37,10 +54,19 @@ struct EmailMessageDetailView: View {
                     .fontWeight(.semibold)
                     .textSelection(.enabled)
 
-                if threadMessages.count > 1, displayedMessage.id != message.id {
-                    Text("Viewing a message in this thread")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
+                if threadMessages.count > 1 {
+                    let isSubMessage = displayedMessage.id != message.id
+                    HStack(spacing: 4) {
+                        Image(systemName: "bubble.left.and.text.bubble.right")
+                            .font(.caption2)
+                        if isSubMessage {
+                            Text("Thread (\(threadMessages.count)) — viewing reply from \(displayedMessage.fromName.isEmpty ? displayedMessage.fromAddress : displayedMessage.fromName)")
+                        } else {
+                            Text("Thread (\(threadMessages.count))")
+                        }
+                    }
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
                 }
 
                 HStack {
@@ -160,13 +186,22 @@ struct EmailMessageDetailView: View {
 
                         Divider().frame(height: 16)
 
-                        // Star / Archive / Delete
+                        // Star / Read state / Archive / Delete
                         HStack(spacing: 4) {
                             Button { onStar(displayedMessage) } label: {
                                 Image(systemName: displayedMessage.isStarred ? "star.fill" : "star")
                                     .foregroundStyle(displayedMessage.isStarred ? .yellow : .secondary)
                             }
                             .buttonStyle(.plain)
+
+                            if let onMarkUnread, displayedMessage.isRead {
+                                Button { onMarkUnread(displayedMessage) } label: {
+                                    Image(systemName: "envelope.badge")
+                                        .foregroundStyle(.secondary)
+                                }
+                                .buttonStyle(.plain)
+                                .help("Mark as Unread")
+                            }
 
                             Button { onArchive(displayedMessage) } label: {
                                 Image(systemName: "archivebox")
@@ -234,24 +269,31 @@ struct EmailMessageDetailView: View {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
                         ForEach(threadMessages, id: \.id) { threadMessage in
+                            let isActive = selectedThreadMessageID == threadMessage.id
                             Button {
                                 selectedThreadMessageID = threadMessage.id
                             } label: {
                                 VStack(alignment: .leading, spacing: 3) {
                                     Text(threadMessage.fromName.isEmpty ? threadMessage.fromAddress : threadMessage.fromName)
                                         .font(.caption)
-                                        .fontWeight(.medium)
+                                        .fontWeight(isActive ? .bold : .medium)
                                         .lineLimit(1)
-                                    Text(threadMessage.subject)
+                                    Text(threadMessage.receivedAt, style: .relative)
                                         .font(.caption2)
+                                        .foregroundStyle(.secondary)
                                         .lineLimit(1)
                                 }
                                 .padding(.horizontal, 10)
                                 .padding(.vertical, 8)
-                                .background(selectedThreadMessageID == threadMessage.id ? .blue.opacity(0.16) : .secondary.opacity(0.08))
+                                .background(isActive ? .blue.opacity(0.16) : .secondary.opacity(0.08))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 8)
+                                        .strokeBorder(isActive ? .blue.opacity(0.4) : .clear, lineWidth: 1)
+                                )
                                 .clipShape(RoundedRectangle(cornerRadius: 8))
                             }
                             .buttonStyle(.plain)
+                            .accessibilityLabel("\(threadMessage.fromName.isEmpty ? threadMessage.fromAddress : threadMessage.fromName), \(isActive ? "currently displayed" : "tap to view")")
                         }
                     }
                     .padding(.horizontal)
@@ -267,9 +309,10 @@ struct EmailMessageDetailView: View {
                 Divider()
             }
 
-            // Body
+            // Body — keyed by displayed message to force re-render on thread switch
             if !displayedMessage.bodyHTML.isEmpty {
                 EmailHTMLView(html: displayedMessage.bodyHTML)
+                    .id(displayedMessage.id)
                     .background(Color(nsColor: .textBackgroundColor))
             } else {
                 ScrollView {
@@ -279,12 +322,18 @@ struct EmailMessageDetailView: View {
                         .padding()
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
+                .id(displayedMessage.id)
                 .background(Color(nsColor: .textBackgroundColor))
             }
         }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Email from \(displayedMessage.fromName.isEmpty ? displayedMessage.fromAddress : displayedMessage.fromName): \(displayedMessage.subject)")
         .background(Color(nsColor: .windowBackgroundColor))
         .onAppear { loadThreadMessages() }
-        .onChange(of: message.id) { _, _ in loadThreadMessages() }
+        .onChange(of: message.id) { _, _ in
+            selectedThreadMessageID = message.id
+            loadThreadMessages()
+        }
     }
 
     // MARK: - Helpers
@@ -416,6 +465,16 @@ struct EmailMessageDetailView: View {
         .clipShape(RoundedRectangle(cornerRadius: 8))
     }
 
+    /// On inbox row change the thread sub-selection must reset to the newly
+    /// selected message so headers never lie. Pure function for testability.
+    static func resolveThreadSelectionOnMessageChange(
+        newMessageID: UUID,
+        loadedThreadMessages: [EmailMessage],
+        previousSelectedID: UUID?
+    ) -> UUID {
+        newMessageID
+    }
+
     private func loadThreadMessages() {
         guard !message.threadID.isEmpty else {
             threadMessages = [message]
@@ -432,9 +491,7 @@ struct EmailMessageDetailView: View {
         )
         let loaded = (try? modelContext.fetch(descriptor)) ?? [message]
         threadMessages = loaded
-        if selectedThreadMessageID == nil || !loaded.contains(where: { $0.id == selectedThreadMessageID }) {
-            selectedThreadMessageID = message.id
-        }
+        selectedThreadMessageID = message.id
     }
 }
 

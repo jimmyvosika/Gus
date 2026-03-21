@@ -360,8 +360,12 @@ struct EmailInboxView: View {
                 .keyboardShortcut("#", modifiers: [.command])
                 .opacity(0.001)
             Button(action: {
-                if let message = viewModel.selectedMessage, !message.isRead {
-                    viewModel.markAsRead(message)
+                if let message = viewModel.selectedMessage {
+                    if message.isRead {
+                        viewModel.markAsUnread(message)
+                    } else {
+                        viewModel.markAsRead(message)
+                    }
                 }
             }) { EmptyView() }
                 .keyboardShortcut("u", modifiers: [.command])
@@ -489,7 +493,7 @@ struct EmailInboxView: View {
                 Section("Keyboard shortcuts") {
                     Text("⌘E — Archive")
                     Text("⌘# — Delete")
-                    Text("⌘U — Mark read")
+                    Text("⌘U — Toggle read/unread")
                     Text("⌘R — Reply")
                     Text("⌘F — Forward")
                     Text("⌘K — Activity log")
@@ -614,6 +618,7 @@ struct EmailInboxView: View {
                     onConfirmJunk: { viewModel.confirmJunk($0) },
                     onConfirmNotJunk: { viewModel.confirmNotJunk($0) },
                     onBlockSender: { viewModel.blockSender($0) },
+                    onMarkUnread: { viewModel.markAsUnread($0) },
                     onReply: { startReplyMode(message: $0, replyAll: false, forward: false) },
                     onReplyAll: { startReplyMode(message: $0, replyAll: true, forward: false) },
                     onForward: { startReplyMode(message: $0, replyAll: false, forward: true) }
