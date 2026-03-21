@@ -1,6 +1,7 @@
 import Foundation
 import SwiftData
 
+/// Stored routing/calibration metrics use native **0–100** scales where noted. For **0–1** comparison-only accessors (`normalizedEffectiveQuality`, etc.), see `ScoreNormalization`.
 @Model
 final class CalibrationMatrix {
     var id: UUID = UUID()

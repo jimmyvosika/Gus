@@ -4,6 +4,8 @@ import SwiftData
 // MARK: - OutcomeSignal
 
 /// Quality signal from a user interaction with a completed AI task.
+///
+/// `qualityScore` is on the **0–100** scale for `CalibrationMatrix` aggregation. For a **0–1** comparison view, use `OutcomeSignal.qualityUnitInterval` (`ScoreNormalization`); `ModelLearningService` applies a separate 0–1 mapping for learning.
 enum OutcomeSignal: String, Codable, Sendable, CaseIterable {
     case accepted   // "Looks Good" button (weight 1.0) or passive 24h no-correction (weight 0.8)
     case reopened   // task moved back from done to in_progress
