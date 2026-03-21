@@ -349,6 +349,16 @@ final class EmailInboxViewModel {
         selectedMessageIDs = Set(messages.map(\.id))
     }
 
+    /// Selected messages in current list order (stable for multi-select triage).
+    func selectedMessagesInListOrder() -> [EmailMessage] {
+        messages.filter { selectedMessageIDs.contains($0.id) }
+    }
+
+    /// Whether any account or the sync service has completed at least one sync (for empty-state copy).
+    var hasSyncedMailBefore: Bool {
+        syncService.lastSyncAt != nil || accounts.contains { $0.lastSyncAt != nil }
+    }
+
     // MARK: - Actions
 
     @MainActor
@@ -375,6 +385,34 @@ final class EmailInboxViewModel {
                 presentMutationFailure(outcome)
             } else {
                 presentActionFeedback("User action: marked as read on \(accountLabel(message.accountID)).")
+            }
+        }
+    }
+
+    @MainActor
+    func markAsUnread(_ message: EmailMessage) {
+        let prior = message.isRead
+        message.isRead = false
+        try? modelContext.save()
+        Task { @MainActor in
+            let outcome = await mutationPipeline.execute(
+                EmailMutationRequest(
+                    accountID: message.accountID,
+                    providerMessageIDs: [message.providerMessageID],
+                    action: .markRead(false),
+                    initiator: .ui,
+                    routeType: .manual,
+                    sourceTag: "inbox_mark_unread",
+                    automationRunID: nil,
+                    automationStepID: nil
+                )
+            )
+            if !outcome.succeeded {
+                message.isRead = prior
+                try? modelContext.save()
+                presentMutationFailure(outcome)
+            } else {
+                presentActionFeedback("User action: marked as unread on \(accountLabel(message.accountID)).")
             }
         }
     }
@@ -461,6 +499,169 @@ final class EmailInboxViewModel {
                 presentActionFeedback("User action: deleted via pipeline on \(accountLabel(message.accountID)).")
             } else {
                 presentMutationFailure(outcome)
+            }
+            refresh()
+        }
+    }
+
+    // MARK: - Multi-select triage (same mutation pipeline as single-message actions)
+
+    @MainActor
+    func archiveSelectedMessages() {
+        let msgs = selectedMessagesInListOrder()
+        guard !msgs.isEmpty else { return }
+        var priorArchived: [UUID: Bool] = [:]
+        for m in msgs {
+            priorArchived[m.id] = m.isArchived
+            m.isArchived = true
+            selectedMessageIDs.remove(m.id)
+        }
+        try? modelContext.save()
+        refresh()
+        Task { @MainActor in
+            var anyFail = false
+            var combinedError = ""
+            for group in Dictionary(grouping: msgs, by: \.accountID) {
+                let outcome = await mutationPipeline.execute(
+                    EmailMutationRequest(
+                        accountID: group.key,
+                        providerMessageIDs: group.value.map(\.providerMessageID),
+                        action: .archive,
+                        initiator: .ui,
+                        routeType: .manual,
+                        sourceTag: "inbox_archive_bulk",
+                        automationRunID: nil,
+                        automationStepID: nil
+                    )
+                )
+                if !outcome.succeeded {
+                    anyFail = true
+                    for pid in outcome.failedMessageIDs {
+                        if let m = group.value.first(where: { $0.providerMessageID == pid }) {
+                            m.isArchived = priorArchived[m.id] ?? false
+                            selectedMessageIDs.insert(m.id)
+                        }
+                    }
+                    if !outcome.errorDetail.isEmpty {
+                        combinedError = outcome.errorDetail
+                    }
+                }
+            }
+            try? modelContext.save()
+            if anyFail {
+                lastMutationBanner = combinedError.isEmpty
+                    ? "Some messages could not be archived. Try syncing, then try again."
+                    : combinedError
+                scheduleMutationBannerClear()
+            } else {
+                presentActionFeedback("Archived \(msgs.count) message\(msgs.count == 1 ? "" : "s").")
+            }
+            refresh()
+        }
+    }
+
+    @MainActor
+    func deleteSelectedMessages() {
+        let msgs = selectedMessagesInListOrder()
+        guard !msgs.isEmpty else { return }
+        Task { @MainActor in
+            var deleted = 0
+            var anyFail = false
+            var combinedError = ""
+            for group in Dictionary(grouping: msgs, by: \.accountID) {
+                let batch = group.value
+                let outcome = await mutationPipeline.execute(
+                    EmailMutationRequest(
+                        accountID: group.key,
+                        providerMessageIDs: batch.map(\.providerMessageID),
+                        action: .delete,
+                        initiator: .ui,
+                        routeType: .manual,
+                        sourceTag: "inbox_delete_bulk",
+                        automationRunID: nil,
+                        automationStepID: nil
+                    )
+                )
+                for pid in outcome.affectedMessageIDs {
+                    if let m = batch.first(where: { $0.providerMessageID == pid }) {
+                        modelContext.delete(m)
+                        selectedMessageIDs.remove(m.id)
+                        deleted += 1
+                    }
+                }
+                if !outcome.succeeded {
+                    anyFail = true
+                    if !outcome.errorDetail.isEmpty { combinedError = outcome.errorDetail }
+                }
+                try? modelContext.save()
+            }
+            if deleted > 0 {
+                let suffix = anyFail ? " Some messages could not be deleted." : ""
+                presentActionFeedback("Moved \(deleted) to trash.\(suffix)")
+            }
+            if anyFail {
+                if deleted == 0 {
+                    lastMutationBanner = combinedError.isEmpty
+                        ? "Could not delete selected messages. Try syncing, then try again."
+                        : combinedError
+                } else if !combinedError.isEmpty {
+                    lastMutationBanner = combinedError
+                } else {
+                    lastMutationBanner = "Some messages could not be deleted."
+                }
+                scheduleMutationBannerClear()
+            }
+            refresh()
+        }
+    }
+
+    @MainActor
+    func markSelectedMessagesRead(_ read: Bool) {
+        let msgs = selectedMessagesInListOrder()
+        guard !msgs.isEmpty else { return }
+        var priorRead: [UUID: Bool] = [:]
+        for m in msgs {
+            priorRead[m.id] = m.isRead
+            m.isRead = read
+        }
+        try? modelContext.save()
+        refresh()
+        Task { @MainActor in
+            var anyFail = false
+            var combinedError = ""
+            for group in Dictionary(grouping: msgs, by: \.accountID) {
+                let outcome = await mutationPipeline.execute(
+                    EmailMutationRequest(
+                        accountID: group.key,
+                        providerMessageIDs: group.value.map(\.providerMessageID),
+                        action: .markRead(read),
+                        initiator: .ui,
+                        routeType: .manual,
+                        sourceTag: read ? "inbox_mark_read_bulk" : "inbox_mark_unread_bulk",
+                        automationRunID: nil,
+                        automationStepID: nil
+                    )
+                )
+                if !outcome.succeeded {
+                    anyFail = true
+                    for pid in outcome.failedMessageIDs {
+                        if let m = group.value.first(where: { $0.providerMessageID == pid }),
+                           let previousRead = priorRead[m.id] {
+                            m.isRead = previousRead
+                        }
+                    }
+                    if !outcome.errorDetail.isEmpty { combinedError = outcome.errorDetail }
+                }
+            }
+            try? modelContext.save()
+            if anyFail {
+                lastMutationBanner = combinedError.isEmpty
+                    ? "Read state could not be updated for every message. Try syncing, then try again."
+                    : combinedError
+                scheduleMutationBannerClear()
+            } else {
+                let verb = read ? "read" : "unread"
+                presentActionFeedback("Marked \(msgs.count) message\(msgs.count == 1 ? "" : "s") as \(verb).")
             }
             refresh()
         }
