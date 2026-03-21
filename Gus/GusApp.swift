@@ -359,22 +359,24 @@ struct GusApp: App {
         self.outcomeTracker?.modelLearningService = learningService
         vm.agentScheduler.outcomeTracker = self.outcomeTracker
 
-        // Dead man's switch check every 30 minutes
-        let scheduler = vm.agentScheduler
-        let capturedOutcomeTracker = self.outcomeTracker
-        let capturedContainer = self.container
-        self.dmsTimer = Timer.scheduledTimer(withTimeInterval: 1800, repeats: true) { [weak dms, weak budgetService, weak auditLedger, weak scheduler, weak recruitment] _ in
-            dms?.checkAndTrip()
-            budgetService?.resetIfNewMonth()
-            auditLedger?.archiveIfNeeded()
-            scheduler?.checkScheduleUnblocks()
-            recruitment?.archiveUnusedRoles()
-            if GusApp.shouldRunDailyMaintenance() {
-                Task {
-                    await capturedOutcomeTracker?.aggregateOutcomes()
-                }
-                Task { @MainActor in
-                    GusApp.runPassiveOutcomeCheck(container: capturedContainer, tracker: capturedOutcomeTracker)
+        // Dead man's switch check every 30 minutes (skip under unit-test host: avoids background Tasks/timers during xcodebuild test)
+        if !GusLaunchContext.isUnitTestHostProcess {
+            let scheduler = vm.agentScheduler
+            let capturedOutcomeTracker = self.outcomeTracker
+            let capturedContainer = self.container
+            self.dmsTimer = Timer.scheduledTimer(withTimeInterval: 1800, repeats: true) { [weak dms, weak budgetService, weak auditLedger, weak scheduler, weak recruitment] _ in
+                dms?.checkAndTrip()
+                budgetService?.resetIfNewMonth()
+                auditLedger?.archiveIfNeeded()
+                scheduler?.checkScheduleUnblocks()
+                recruitment?.archiveUnusedRoles()
+                if GusApp.shouldRunDailyMaintenance() {
+                    Task {
+                        await capturedOutcomeTracker?.aggregateOutcomes()
+                    }
+                    Task { @MainActor in
+                        GusApp.runPassiveOutcomeCheck(container: capturedContainer, tracker: capturedOutcomeTracker)
+                    }
                 }
             }
         }
