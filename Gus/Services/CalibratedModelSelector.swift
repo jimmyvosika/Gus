@@ -103,6 +103,8 @@ actor CalibratedModelSelector {
         }
 
         guard let e = entry else { return nil }
-        return e.effectiveScore / 100.0  // normalize to 0–1
+        // Phase E Slice 3B.1: use shared normalization (clamps pathological effectiveScore outside 0–100).
+        // Selection/ranking/thresholds elsewhere still use native `effectiveScore` on 0–100 scale.
+        return e.normalizedEffectiveQuality
     }
 }
