@@ -428,6 +428,7 @@
 		E2A10002E2A10002 /* ModelSkillsFileCodecTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2A10002E2A10001 /* ModelSkillsFileCodecTests.swift */; };
 		LR01000002 /* ModelRouterLearningRoutingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = LR01000001 /* ModelRouterLearningRoutingTests.swift */; };
 		CRCA0002 /* CoachabilityRetryAlignmentTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = CRCA0001 /* CoachabilityRetryAlignmentTests.swift */; };
+		TRUST002 /* TrustTraceInspectorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = TRUST001 /* TrustTraceInspectorTests.swift */; };
 		E56C45BAE2A91C23897E865C /* OutcomeTrackerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 95E628F4354C4A3EB5ECA0AD /* OutcomeTrackerTests.swift */; };
 		E5AF13BC81A7E24534830122 /* MessageParserTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F258EDC4B80A82A11AB7AA63 /* MessageParserTests.swift */; };
 		E624F29E51BC45B8333B861A /* WhatsAppService.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1A5423F1B5C342AA16D1BB6 /* WhatsAppService.swift */; };
@@ -750,6 +751,7 @@
 		E2A10002E2A10001 /* ModelSkillsFileCodecTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModelSkillsFileCodecTests.swift; sourceTree = "<group>"; };
 		LR01000001 /* ModelRouterLearningRoutingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModelRouterLearningRoutingTests.swift; sourceTree = "<group>"; };
 		CRCA0001 /* CoachabilityRetryAlignmentTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CoachabilityRetryAlignmentTests.swift; sourceTree = "<group>"; };
+		TRUST001 /* TrustTraceInspectorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TrustTraceInspectorTests.swift; sourceTree = "<group>"; };
 		95E628F4354C4A3EB5ECA0AD /* OutcomeTrackerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OutcomeTrackerTests.swift; sourceTree = "<group>"; };
 		9600BA373A5535383E485410 /* EmailEscalationService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EmailEscalationService.swift; sourceTree = "<group>"; };
 		9651CD637C0A5A914C640005 /* BlastRadiusGuardTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BlastRadiusGuardTests.swift; sourceTree = "<group>"; };
@@ -1165,6 +1167,7 @@
 				E1DEC0DEC0DEC0DEC0DEC0A /* ModelLearningDecisionRecordTests.swift */,
 				E1DEC0DEC0DEC0DEC0DEC0C /* ModelLearningOutcomeFeedbackTests.swift */,
 				CRCA0001 /* CoachabilityRetryAlignmentTests.swift */,
+				TRUST001 /* TrustTraceInspectorTests.swift */,
 				LR01000001 /* ModelRouterLearningRoutingTests.swift */,
 				E2A10002E2A10001 /* ModelSkillsFileCodecTests.swift */,
 				6D55FBB8B8575885D9016CC1 /* ModelSanityCheckerPersistenceTests.swift */,
@@ -1795,6 +1798,7 @@
 				E1DEC0DEC0DEC0DEC0DEC0B /* ModelLearningDecisionRecordTests.swift in Sources */,
 				E1DEC0DEC0DEC0DEC0DEC0D /* ModelLearningOutcomeFeedbackTests.swift in Sources */,
 				CRCA0002 /* CoachabilityRetryAlignmentTests.swift in Sources */,
+				TRUST002 /* TrustTraceInspectorTests.swift in Sources */,
 				LR01000002 /* ModelRouterLearningRoutingTests.swift in Sources */,
 				E2A10002E2A10002 /* ModelSkillsFileCodecTests.swift in Sources */,
 				5130A230C551A1C4EF485DA3 /* ModelSanityCheckerPersistenceTests.swift in Sources */,
