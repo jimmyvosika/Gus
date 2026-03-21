@@ -25,6 +25,7 @@ struct EmailInboxView: View {
     @State private var sharedDecisionPersistence: DecisionPersistence? = nil
     @State private var localModelRouter: ModelRouter? = nil
     @State private var localPolicyEngine: PolicyEngine? = nil
+    @AppStorage("email.dismissedMultiSelectCoaching") private var dismissedMultiSelectCoaching = false
 
     enum ComposeMode { case new, reply, replyAll, forward }
     
@@ -124,10 +125,11 @@ struct EmailInboxView: View {
             }
         }
         .onChange(of: viewModel.messages) { _, newMessages in
-            commandBarViewModel?.visibleEmails = newMessages.prefix(50).map {
-                EmailSummaryItem(id: $0.providerMessageID, sender: $0.fromName, subject: $0.subject)
-            }
             commandBarViewModel?.currentFolderCount = newMessages.count
+            syncCommandBarListContext()
+        }
+        .onChange(of: viewModel.inboxListMayHaveMore) { _, _ in
+            syncCommandBarListContext()
         }
         .onChange(of: viewModel.selectedFilter) { _, filter in
             commandBarViewModel?.currentFolderName = viewModel.selectedFolder?.displayName ?? filter.rawValue
@@ -136,13 +138,7 @@ struct EmailInboxView: View {
             commandBarViewModel?.currentFolderName = viewModel.selectedFolder?.displayName ?? viewModel.selectedFilter.rawValue
         }
         .onChange(of: viewModel.selectedMessageIDs) { _, ids in
-            let msg = viewModel.selectedMessage
-            commandBarViewModel?.selectedEmailID = msg?.providerMessageID
-            commandBarViewModel?.selectedEmailSender = msg?.fromName
-            commandBarViewModel?.selectedEmailSubject = msg?.subject
-            if let msg {
-                configureCommandBar(preferredAccountID: msg.accountID)
-            }
+            syncCommandBarSelection(ids: ids)
         }
         .onChange(of: viewModel.selectedAccountID) { _, _ in
             configureCommandBar()
@@ -324,6 +320,35 @@ struct EmailInboxView: View {
             commandBarViewModel?.selectedEmailSender = selected.fromName
             commandBarViewModel?.selectedEmailSubject = selected.subject
         }
+        syncCommandBarListContext()
+    }
+
+    private func syncCommandBarListContext() {
+        commandBarViewModel?.applyListSelectionContext(
+            messages: viewModel.messages,
+            selectedIDs: viewModel.selectedMessageIDs,
+            listMayHaveMore: viewModel.inboxListMayHaveMore
+        )
+    }
+
+    private func syncCommandBarSelection(ids: Set<UUID>) {
+        let msg = viewModel.selectedMessage
+        commandBarViewModel?.selectedEmailID = msg?.providerMessageID
+        commandBarViewModel?.selectedEmailSender = msg?.fromName
+        commandBarViewModel?.selectedEmailSubject = msg?.subject
+        // Avoid recreating the command bar on every row click — only when the active account must change.
+        if let msg {
+            if commandBarViewModel?.activeAccountID != msg.accountID {
+                configureCommandBar(preferredAccountID: msg.accountID)
+            }
+        } else if ids.count > 1,
+                  let first = viewModel.messages.first(where: { ids.contains($0.id) }) {
+            let wantAccount = viewModel.selectedAccountID ?? first.accountID
+            if commandBarViewModel?.activeAccountID != wantAccount {
+                configureCommandBar(preferredAccountID: wantAccount)
+            }
+        }
+        syncCommandBarListContext()
     }
 
     private var keyboardShortcutsLayer: some View {
@@ -341,10 +366,14 @@ struct EmailInboxView: View {
             }) { EmptyView() }
                 .keyboardShortcut("u", modifiers: [.command])
                 .opacity(0.001)
-            Button(action: { if viewModel.selectedMessage != nil { startReplyMode(replyAll: false, forward: false) } }) { EmptyView() }
+            Button(action: {
+                if let m = viewModel.selectedMessage { startReplyMode(message: m, replyAll: false, forward: false) }
+            }) { EmptyView() }
                 .keyboardShortcut("r", modifiers: [.command])
                 .opacity(0.001)
-            Button(action: { if viewModel.selectedMessage != nil { startReplyMode(replyAll: false, forward: true) } }) { EmptyView() }
+            Button(action: {
+                if let m = viewModel.selectedMessage { startReplyMode(message: m, replyAll: false, forward: true) }
+            }) { EmptyView() }
                 .keyboardShortcut("f", modifiers: [.command])
                 .opacity(0.001)
             Button(action: { commandBarViewModel?.showLogPanel = true }) { EmptyView() }
@@ -455,6 +484,20 @@ struct EmailInboxView: View {
                     .help("Confirm all \(unconfirmedCount) messages in this folder")
                 }
             }
+
+            Menu {
+                Section("Keyboard shortcuts") {
+                    Text("⌘E — Archive")
+                    Text("⌘# — Delete")
+                    Text("⌘U — Mark read")
+                    Text("⌘R — Reply")
+                    Text("⌘F — Forward")
+                    Text("⌘K — Activity log")
+                }
+            } label: {
+                Image(systemName: "keyboard")
+            }
+            .help("Mail shortcuts")
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
@@ -500,12 +543,32 @@ struct EmailInboxView: View {
 
     @ViewBuilder
     private var messageListContent: some View {
-        if viewModel.messages.isEmpty {
+        if viewModel.accounts.isEmpty {
             ContentUnavailableView(
-                "No Emails",
-                systemImage: "envelope.open",
+                "No Account",
+                systemImage: "person.crop.circle.badge.xmark",
                 description: Text("Connect an email account in Settings to get started.")
             )
+        } else if viewModel.messages.isEmpty {
+            if viewModel.syncService.isSyncing {
+                ContentUnavailableView(
+                    "Syncing Mail",
+                    systemImage: "arrow.triangle.2.circlepath",
+                    description: Text("Messages will appear here as your accounts sync.")
+                )
+            } else if !viewModel.hasSyncedMailBefore {
+                ContentUnavailableView(
+                    "No Messages Yet",
+                    systemImage: "tray",
+                    description: Text("Mail hasn’t loaded yet. Use Sync in the toolbar or wait for the next automatic sync.")
+                )
+            } else {
+                ContentUnavailableView(
+                    "No Messages Here",
+                    systemImage: "envelope.open",
+                    description: Text("This folder or filter has no messages. Try another folder or clear search.")
+                )
+            }
         } else {
             List(viewModel.messages, selection: Binding(
                 get: { viewModel.selectedMessageIDs },
@@ -525,6 +588,7 @@ struct EmailInboxView: View {
                 .tag(message.id)
                 .contextMenu {
                     Button("Mark as Read") { viewModel.markAsRead(message) }
+                    Button("Mark as Unread") { viewModel.markAsUnread(message) }
                     Button(message.isStarred ? "Unstar" : "Star") { viewModel.toggleStar(message) }
                     Divider()
                     Button("Archive") { viewModel.archive(message) }
@@ -540,29 +604,19 @@ struct EmailInboxView: View {
     private var detailPane: some View {
         VStack(spacing: 0) {
             if viewModel.selectedMessageIDs.count > 1 {
-                ContentUnavailableView(
-                    "\(viewModel.selectedMessageIDs.count) Messages Selected",
-                    systemImage: "tray.2",
-                    description: Text("Use the bar below to act on all selected messages.")
-                )
+                multiSelectTriagePanel
             } else if let message = viewModel.selectedMessage {
                 EmailMessageDetailView(
                     message: message,
-                    onArchive: { viewModel.archive(message) },
-                    onDelete: { viewModel.delete(message) },
-                    onStar: { viewModel.toggleStar(message) },
-                    onConfirmJunk: { viewModel.confirmJunk(message) },
-                    onConfirmNotJunk: { viewModel.confirmNotJunk(message) },
-                    onBlockSender: { viewModel.blockSender(message) },
-                    onReply: {
-                        startReplyMode(replyAll: false, forward: false)
-                    },
-                    onReplyAll: {
-                        startReplyMode(replyAll: true, forward: false)
-                    },
-                    onForward: {
-                        startReplyMode(replyAll: false, forward: true)
-                    }
+                    onArchive: { viewModel.archive($0) },
+                    onDelete: { viewModel.delete($0) },
+                    onStar: { viewModel.toggleStar($0) },
+                    onConfirmJunk: { viewModel.confirmJunk($0) },
+                    onConfirmNotJunk: { viewModel.confirmNotJunk($0) },
+                    onBlockSender: { viewModel.blockSender($0) },
+                    onReply: { startReplyMode(message: $0, replyAll: false, forward: false) },
+                    onReplyAll: { startReplyMode(message: $0, replyAll: true, forward: false) },
+                    onForward: { startReplyMode(message: $0, replyAll: false, forward: true) }
                 )
             } else {
                 ContentUnavailableView(
@@ -617,8 +671,7 @@ struct EmailInboxView: View {
         )
     }
 
-    private func startReplyMode(replyAll: Bool, forward: Bool) {
-        guard let message = viewModel.selectedMessage else { return }
+    private func startReplyMode(message: EmailMessage, replyAll: Bool, forward: Bool) {
         if forward {
             composeMode = .forward
         } else if replyAll {
@@ -628,6 +681,84 @@ struct EmailInboxView: View {
         }
         composeReplyMessage = message
         showCompose = true
+    }
+
+    @ViewBuilder
+    private var multiSelectTriagePanel: some View {
+        let count = viewModel.selectedMessageIDs.count
+        ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(alignment: .center, spacing: 10) {
+                    Image(systemName: "tray.2.fill")
+                        .font(.title2)
+                        .foregroundStyle(Color.accentColor)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("\(count) selected")
+                            .font(.title3.weight(.semibold))
+                        Text("Archive, delete, or change read state for all selected messages.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 8)
+                    Button("Clear") {
+                        viewModel.selectedMessageIDs = []
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                }
+
+                if !dismissedMultiSelectCoaching {
+                    HStack(alignment: .top, spacing: 8) {
+                        Image(systemName: "lightbulb.fill")
+                            .font(.caption)
+                            .foregroundStyle(.yellow.opacity(0.9))
+                        Text("The command bar uses the same selection. Check the note under the bar for how many messages it can include.")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 0)
+                        Button {
+                            dismissedMultiSelectCoaching = true
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .font(.caption)
+                                .foregroundStyle(.tertiary)
+                        }
+                        .buttonStyle(.plain)
+                        .help("Dismiss tip")
+                    }
+                    .padding(10)
+                    .background(.quaternary.opacity(0.4))
+                    .clipShape(RoundedRectangle(cornerRadius: 8))
+                }
+
+                HStack(spacing: 8) {
+                    Button("Archive") {
+                        viewModel.archiveSelectedMessages()
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.regular)
+                    Button("Delete", role: .destructive) {
+                        viewModel.deleteSelectedMessages()
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.regular)
+                    Button("Mark read") {
+                        viewModel.markSelectedMessagesRead(true)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.regular)
+                    Button("Mark unread") {
+                        viewModel.markSelectedMessagesRead(false)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.regular)
+                }
+            }
+            .padding(20)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .background(.regularMaterial)
     }
 
     private func accountBadgeText(for accountID: UUID) -> String? {
