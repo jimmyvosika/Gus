@@ -94,6 +94,7 @@
 		2E2E6727738E377D4C6EA4F6 /* BudgetsSettingsPane.swift in Sources */ = {isa = PBXBuildFile; fileRef = 82389326063F8762D71CEBA7 /* BudgetsSettingsPane.swift */; };
 		2E48997CCEBCFEBDF3A996AE /* NotificationDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = C747E2164E9F2761C3C2BDED /* NotificationDelegate.swift */; };
 		2E522550B649A0616329025F /* EmailCommandBarViewModelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8E399757584E0CE22557C8B8 /* EmailCommandBarViewModelTests.swift */; };
+		2E633661C75A1727439136A0 /* EmailCommandBarContextTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8E399858695F1DF33668D9CA /* EmailCommandBarContextTests.swift */; };
 		2ECD265ECBEF01A409ACFCDE /* AuditLogView.swift in Sources */ = {isa = PBXBuildFile; fileRef = CE6B7D368710DE8862F62E70 /* AuditLogView.swift */; };
 		302B0E9DFF1008087E51C417 /* AuditDetailSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3710456A031F80B409FE8C2E /* AuditDetailSheet.swift */; };
 		308761030C8E75EA9D984177 /* EmailCommandBarViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = C5ADE419B60DACAEE104015D /* EmailCommandBarViewModel.swift */; };
@@ -731,6 +732,7 @@
 		8D609ED670B65A51194C23E6 /* EmailActionRecord.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EmailActionRecord.swift; sourceTree = "<group>"; };
 		8E327FD84BDEC02FA1CC2F6A /* ProjectTask.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProjectTask.swift; sourceTree = "<group>"; };
 		8E399757584E0CE22557C8B8 /* EmailCommandBarViewModelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EmailCommandBarViewModelTests.swift; sourceTree = "<group>"; };
+		8E399858695F1DF33668D9CA /* EmailCommandBarContextTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EmailCommandBarContextTests.swift; sourceTree = "<group>"; };
 		8E9B8126579FD8EDFACB7860 /* CalendarStripView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CalendarStripView.swift; sourceTree = "<group>"; };
 		8EAC6D0569034D86BC9FD475 /* ArtifactCardView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ArtifactCardView.swift; sourceTree = "<group>"; };
 		8FB10DAE715060BCF3CDDAA0 /* ScheduleService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScheduleService.swift; sourceTree = "<group>"; };
@@ -1144,6 +1146,7 @@
 				FCB7AE01FCD5966B9424382D /* EmailAutoRuleTests.swift */,
 				251C4626B16282162E7BA53B /* EmailClassifierTests.swift */,
 				8E399757584E0CE22557C8B8 /* EmailCommandBarViewModelTests.swift */,
+				8E399858695F1DF33668D9CA /* EmailCommandBarContextTests.swift */,
 				BDD73F96449CAFE85D67B7D7 /* EmailCommandIntentTypesTests.swift */,
 				EEFB3BCDAA961FC460FEBB11 /* EmailCommandInterpreterTests.swift */,
 				37BD3D0B3A509D0813520EBA /* EmailComposeTests.swift */,
@@ -1776,6 +1779,7 @@
 				56925A0B19E9186071E721CE /* EmailAutoRuleTests.swift in Sources */,
 				DDDD1D0054BA1FBD5CAE2389 /* EmailClassifierTests.swift in Sources */,
 				2E522550B649A0616329025F /* EmailCommandBarViewModelTests.swift in Sources */,
+				2E633661C75A1727439136A0 /* EmailCommandBarContextTests.swift in Sources */,
 				BB637C1B794433C40AEE8937 /* EmailCommandIntentTypesTests.swift in Sources */,
 				B71C86160C0DB01E670FBC84 /* EmailCommandInterpreterTests.swift in Sources */,
 				A3E99ABAEBA354D4BEA97C43 /* EmailComposeTests.swift in Sources */,
