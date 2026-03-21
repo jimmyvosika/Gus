@@ -5,9 +5,21 @@ import OSLog
 
 /// Bounded post-action clarity for the email command loop (inbox overlay + trace affordances).
 struct EmailPostActionClarityHint: Equatable {
+    /// Drives icon, border tone, and copy emphasis across inbox card + toast.
+    enum Outcome: Equatable {
+        case success
+        /// No mailbox effect (0 messages touched, or all steps reported failure).
+        case noChange
+        /// Multiple steps; at least one succeeded and at least one failed.
+        case partial
+        /// Cognitive / policy / verifier blocked before apply.
+        case blocked
+    }
+
     var headline: String
     var detail: String
     var canOpenDecisionTrace: Bool
+    var outcome: Outcome = .success
 }
 
 @Observable
@@ -440,6 +452,7 @@ final class EmailCommandBarViewModel {
         var anySuccess = false
         var affectedResourceIDs: [String] = []
         var cognitiveTraceId: UUID? = nil
+        var ledgerResults: [EmailActionResult] = []
 
         for intent in intents {
             var result = await executor.execute(intent, folderContext: currentFolderName)
@@ -469,11 +482,15 @@ final class EmailCommandBarViewModel {
                 llmRawOutput: llmRawOutput
             )
             ledgerIDsThisRun.append(rowID)
+            ledgerResults.append(result)
             if !result.affectedEmailIDs.isEmpty {
                 anySuccess = true
                 affectedResourceIDs.append(contentsOf: result.affectedEmailIDs)
             }
         }
+
+        let multiStep = intents.count > 1
+        let partialMixedSteps = multiStep && ledgerResults.contains(where: \.succeeded) && ledgerResults.contains(where: { !$0.succeeded })
         
         lastPostActionLedgerRecordIDs = ledgerIDsThisRun
 
@@ -497,13 +514,20 @@ final class EmailCommandBarViewModel {
             logger.info("Cognitive decision record finalized: \(record.id) - outcome: \(finalOutcome.rawValue), affected: \(affectedResourceIDs.count), persisted: \(shouldPersist)")
         }
 
-        if anySuccess {
+        if partialMixedSteps {
+            toastMessage = "Partly done — some steps didn’t apply. Check the activity log."
+        } else if anySuccess {
             toastMessage = summary.isEmpty ? "Done." : summary
         } else {
-            toastMessage = "Action failed — no emails were affected."
+            toastMessage = "Nothing changed — no messages were affected."
             logger.warning("executeAll: all intents produced 0 affected emails for command '\(command)'")
         }
-        applyPostActionClarityAfterExecute(summary: summary, anySuccess: anySuccess, cognitiveTraceId: cognitiveTraceId)
+        applyPostActionClarityAfterExecute(
+            summary: summary,
+            anySuccess: anySuccess,
+            cognitiveTraceId: cognitiveTraceId,
+            partialMixedSteps: partialMixedSteps
+        )
         schedulePostActionClarityClear()
         pendingUndoRecordID = ledger.recentEntries(limit: 1).first?.id
         response = nil
@@ -615,24 +639,40 @@ final class EmailCommandBarViewModel {
         }
     }
 
-    /// After a successful command run: headline + how to open log / decision trace.
-    private func applyPostActionClarityAfterExecute(summary: String, anySuccess: Bool, cognitiveTraceId: UUID?) {
-        let headline = anySuccess ? (summary.isEmpty ? "Command finished" : summary) : "No emails were affected"
+    /// After a command run: headline + how to open log / decision trace.
+    private func applyPostActionClarityAfterExecute(summary: String, anySuccess: Bool, cognitiveTraceId: UUID?, partialMixedSteps: Bool) {
         let routeWord = lastRouteType.rawValue.capitalized
         let conf = Self.confidenceBandLabel(for: lastConfidence)
+        let outcome: EmailPostActionClarityHint.Outcome
+        let headline: String
         let detail: String
-        if cognitiveTraceId != nil {
-            detail = "Cognitive routing (\(routeWord), \(conf) confidence). Use Activity log for mailbox changes; Decision trace for model routing and quality when recorded."
-        } else if lastRouteType == .skill {
-            detail = "Skill shortcut matched your command. Activity log lists what changed."
+
+        if partialMixedSteps {
+            outcome = .partial
+            headline = summary.isEmpty ? "Partly completed" : summary
+            detail = "Some steps applied and some did not. Activity log shows each row; Decision trace explains routing when available."
+        } else if anySuccess {
+            outcome = .success
+            headline = summary.isEmpty ? "Command finished" : summary
+            if cognitiveTraceId != nil {
+                detail = "Cognitive routing (\(routeWord), \(conf) confidence). Activity log: mailbox changes. Decision trace: model routing and quality when recorded."
+            } else if lastRouteType == .skill {
+                detail = "Skill shortcut matched your command. Activity log lists what changed."
+            } else {
+                detail = "Route: \(routeWord) · \(conf) confidence. Open Activity log to review this run."
+            }
         } else {
-            detail = "Route: \(routeWord) · \(conf) confidence. Open Activity log to review this run."
+            outcome = .noChange
+            headline = "Nothing changed"
+            detail = "No messages were affected. If you expected moves or deletes, check the folder scope and try again. Activity log still lists this run."
         }
+
         let canTrace = cognitiveTraceId != nil && cognitiveSettings.useCognitiveLayerForEmail
         postActionClarityHint = EmailPostActionClarityHint(
             headline: headline,
             detail: detail,
-            canOpenDecisionTrace: canTrace
+            canOpenDecisionTrace: canTrace,
+            outcome: outcome
         )
     }
 
@@ -640,9 +680,12 @@ final class EmailCommandBarViewModel {
         lastTraceDecisionRecordID = decisionRecord.id
         postActionClarityHint = EmailPostActionClarityHint(
             headline: headline,
-            detail: "\(detailSuffix) Nothing was applied to the mailbox. Open Decision trace for the full record.",
-            canOpenDecisionTrace: true
+            detail: "\(detailSuffix) Nothing was applied to the mailbox. Decision trace has the full record.",
+            canOpenDecisionTrace: true,
+            outcome: .blocked
         )
+        let shortToast = headline.count > 72 ? String(headline.prefix(69)) + "…" : headline
+        toastMessage = "Not applied — \(shortToast)"
         schedulePostActionClarityClear()
     }
 
