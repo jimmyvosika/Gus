@@ -237,6 +237,14 @@ final class CognitiveEngine: @unchecked Sendable {
             retryCount: interpretationResult.record.retryCount,
             actualTokensUsed: interpretationResult.record.actualTokensUsed
         )
+        // Preserve quality-gate / execution trace from interpretation (trust UX + learning consumers).
+        decisionRecord = decisionRecord.with(
+            qualityGrade: interpretationResult.record.qualityGrade,
+            refinementScore: interpretationResult.record.refinementScore,
+            qualityIssues: interpretationResult.record.qualityIssues,
+            qualitySource: interpretationResult.record.qualitySource,
+            verifierOutcome: interpretationResult.record.verifierOutcome
+        )
         
         logger.info("CognitiveEngine: INTENT EXTRACTION complete - \(intents.count) intent(s) parsed")
         
@@ -525,9 +533,16 @@ final class CognitiveEngine: @unchecked Sendable {
                 fallbackUsed: execution.record.fallbackUsed,
                 fallbackPath: execution.record.fallbackPath,
                 retryCount: execution.record.retryCount,
-                executionOutcome: .succeeded,
+                executionOutcome: execution.record.executionOutcome,
                 affectedResourceIDs: affected,
                 actualTokensUsed: execution.record.actualTokensUsed
+            )
+            decisionRecord = decisionRecord.with(
+                qualityGrade: execution.record.qualityGrade,
+                refinementScore: execution.record.refinementScore,
+                qualityIssues: execution.record.qualityIssues,
+                qualitySource: execution.record.qualitySource,
+                verifierOutcome: execution.record.verifierOutcome
             )
             let shouldPersist = decisionPersistence.shouldPersist(decisionRecord)
             decisionRecord = decisionRecord.with(shouldPersist: shouldPersist)
@@ -668,9 +683,16 @@ final class CognitiveEngine: @unchecked Sendable {
                 fallbackUsed: execution.record.fallbackUsed,
                 fallbackPath: execution.record.fallbackPath,
                 retryCount: execution.record.retryCount,
-                executionOutcome: .succeeded,
+                executionOutcome: execution.record.executionOutcome,
                 affectedResourceIDs: affected,
                 actualTokensUsed: execution.record.actualTokensUsed
+            )
+            decisionRecord = decisionRecord.with(
+                qualityGrade: execution.record.qualityGrade,
+                refinementScore: execution.record.refinementScore,
+                qualityIssues: execution.record.qualityIssues,
+                qualitySource: execution.record.qualitySource,
+                verifierOutcome: execution.record.verifierOutcome
             )
             let shouldPersist = decisionPersistence.shouldPersist(decisionRecord)
             decisionRecord = decisionRecord.with(shouldPersist: shouldPersist)
@@ -856,9 +878,16 @@ final class CognitiveEngine: @unchecked Sendable {
                 fallbackUsed: execution.record.fallbackUsed,
                 fallbackPath: execution.record.fallbackPath,
                 retryCount: execution.record.retryCount,
-                executionOutcome: .succeeded,
+                executionOutcome: execution.record.executionOutcome,
                 affectedResourceIDs: affected,
                 actualTokensUsed: execution.record.actualTokensUsed
+            )
+            decisionRecord = decisionRecord.with(
+                qualityGrade: execution.record.qualityGrade,
+                refinementScore: execution.record.refinementScore,
+                qualityIssues: execution.record.qualityIssues,
+                qualitySource: execution.record.qualitySource,
+                verifierOutcome: execution.record.verifierOutcome
             )
             let shouldPersist = decisionPersistence.shouldPersist(decisionRecord)
             decisionRecord = decisionRecord.with(shouldPersist: shouldPersist)
