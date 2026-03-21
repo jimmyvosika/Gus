@@ -239,11 +239,15 @@ struct MorningReviewViewModelTests {
 
     @Test func markReviewedUpdatesLastReviewedAt() throws {
         let (vm, _) = try makeViewModel()
-        let before = Date()
+        // lastReviewedAt round-trips through UserDefaults as TimeInterval (Double); comparing to a
+        // Date() captured immediately before markReviewed() can fail (lr < before) due to precision loss.
+        let old = Date().addingTimeInterval(-86_400)
+        vm.lastReviewedAt = old
         vm.markReviewed()
-        let after = Date()
         let lr = vm.lastReviewedAt
-        #expect(lr >= before && lr <= after)
+        let after = Date()
+        #expect(lr > old)
+        #expect(lr <= after)
     }
 
     // MARK: - isLoading
