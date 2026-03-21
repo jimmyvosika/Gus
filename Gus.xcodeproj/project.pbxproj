@@ -392,6 +392,7 @@
 		CBC710949BC9C17DEEB28635 /* UtilitiesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B494655A5C262D545617031A /* UtilitiesTests.swift */; };
 		CC801F1023B14C7065D371D8 /* DeltaSyncTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 75CA1364A29C8061147500CD /* DeltaSyncTests.swift */; };
 		CDDC488B421CF175069C43D5 /* EmailTriageReadUnreadConsistencyTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 91E98B7DC646D5D2AFA3C339 /* EmailTriageReadUnreadConsistencyTests.swift */; };
+		M3A1B2C3D4E5F60718293A4B /* EmailListDetailFocusCohesionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = M3A1B2C3D4E5F60718293A4C /* EmailListDetailFocusCohesionTests.swift */; };
 		CEC04225080E371A916ECCEF /* IntakeProgressBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9F3D3E16335A543CB880A45A /* IntakeProgressBar.swift */; };
 		CEF66C347B5C20D7A161B32A /* WorkbenchManagerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 71444DD96F82D8BE14201BD6 /* WorkbenchManagerTests.swift */; };
 		CF17A19BF3CF72D7DA622149 /* AgentRoleTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D9E61105CF5836B517C591FE /* AgentRoleTests.swift */; };
@@ -773,6 +774,7 @@
 		90FADBBD8024F409589F7628 /* APIRouter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = APIRouter.swift; sourceTree = "<group>"; };
 		9114FD07E88D4701EE26A69C /* PolicyRuleEditor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PolicyRuleEditor.swift; sourceTree = "<group>"; };
 		91E98B7DC646D5D2AFA3C339 /* EmailTriageReadUnreadConsistencyTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EmailTriageReadUnreadConsistencyTests.swift; sourceTree = "<group>"; };
+		M3A1B2C3D4E5F60718293A4C /* EmailListDetailFocusCohesionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EmailListDetailFocusCohesionTests.swift; sourceTree = "<group>"; };
 		91EDB1AFD88BE3141A79C5B9 /* TaskScorerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TaskScorerTests.swift; sourceTree = "<group>"; };
 		92273D8768BF78DC81B8C2E9 /* AttachmentDropZone.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AttachmentDropZone.swift; sourceTree = "<group>"; };
 		92BC63527D29C11337602334 /* EmailComposeService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EmailComposeService.swift; sourceTree = "<group>"; };
@@ -1192,6 +1194,7 @@
 				D4F2096A40B637A39CB4C270 /* EmailSmartFolderTests.swift */,
 				BD19CCE6FB0EDD76E8D5AA31 /* EmailSyncTests.swift */,
 				91E98B7DC646D5D2AFA3C339 /* EmailTriageReadUnreadConsistencyTests.swift */,
+				M3A1B2C3D4E5F60718293A4C /* EmailListDetailFocusCohesionTests.swift */,
 				7FA5680DD0909FBB27085FED /* EnumsTests.swift */,
 				B7BB3AD07EB8C68FE6BA3BEF /* GmailMIMEBuilderTests.swift */,
 				7F4B92555F1A1153DEF9750F /* GUSEmailFilterTests.swift */,
@@ -1855,6 +1858,7 @@
 				443CEF5C8EE3C26F151AA5C2 /* EmailSmartFolderTests.swift in Sources */,
 				83DAD62621D0D72CB5D3C790 /* EmailSyncTests.swift in Sources */,
 				CDDC488B421CF175069C43D5 /* EmailTriageReadUnreadConsistencyTests.swift in Sources */,
+				M3A1B2C3D4E5F60718293A4B /* EmailListDetailFocusCohesionTests.swift in Sources */,
 				AD7897120836F3AEA14D3EB7 /* EnumsTests.swift in Sources */,
 				9E7773908763F572B6804DBA /* GUSEmailFilterTests.swift in Sources */,
 				7678A9EDC9FCA846831177A3 /* GmailMIMEBuilderTests.swift in Sources */,

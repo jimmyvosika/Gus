@@ -401,6 +401,35 @@ final class EmailInboxViewModel {
         }
     }
 
+    // MARK: - Post-Action Focus Policy
+
+    /// Deterministic focus advancement after triage actions that remove rows from the visible list.
+    /// Call *after* `refresh()` so `messages` reflects the updated list.
+    ///
+    /// Policy:
+    ///  - If the removed message was at index `i`, select the row now at `i` (next message).
+    ///  - If `i` is past the end, select the last row (previous).
+    ///  - If no rows remain, clear selection entirely (intentional empty state).
+    @MainActor
+    func advanceFocusAfterRemoval(of removedIDs: Set<UUID>, priorList: [EmailMessage]) {
+        let removedOrdered = priorList.filter { removedIDs.contains($0.id) }
+        guard let firstRemoved = removedOrdered.first,
+              let removedIndex = priorList.firstIndex(where: { $0.id == firstRemoved.id }) else {
+            if messages.isEmpty {
+                selectedMessageIDs = []
+            }
+            return
+        }
+
+        if messages.isEmpty {
+            selectedMessageIDs = []
+            return
+        }
+
+        let targetIndex = min(removedIndex, messages.count - 1)
+        selectedMessageIDs = [messages[targetIndex].id]
+    }
+
     // MARK: - Actions
 
     @MainActor
@@ -491,9 +520,13 @@ final class EmailInboxViewModel {
     @MainActor
     func archive(_ message: EmailMessage) {
         let priorArchived = message.isArchived
+        let priorList = messages
+        let removedID = message.id
         message.isArchived = true
         selectedMessageIDs.remove(message.id)
         try? modelContext.save()
+        refresh()
+        advanceFocusAfterRemoval(of: [removedID], priorList: priorList)
         Task { @MainActor in
             let outcome = await mutationPipeline.execute(
                 EmailMutationRequest(
@@ -516,11 +549,12 @@ final class EmailInboxViewModel {
             }
             refresh()
         }
-        refresh()
     }
 
     @MainActor
     func delete(_ message: EmailMessage) {
+        let priorList = messages
+        let removedID = message.id
         Task { @MainActor in
             let outcome = await mutationPipeline.execute(
                 EmailMutationRequest(
@@ -536,13 +570,15 @@ final class EmailInboxViewModel {
             )
             if outcome.succeeded {
                 modelContext.delete(message)
-                selectedMessageIDs.remove(message.id)
+                selectedMessageIDs.remove(removedID)
                 try? modelContext.save()
                 presentActionFeedback("User action: deleted via pipeline on \(accountLabel(message.accountID)).")
+                refresh()
+                advanceFocusAfterRemoval(of: [removedID], priorList: priorList)
             } else {
                 presentMutationFailure(outcome)
+                refresh()
             }
-            refresh()
         }
     }
 
@@ -552,6 +588,8 @@ final class EmailInboxViewModel {
     func archiveSelectedMessages() {
         let msgs = selectedMessagesInListOrder()
         guard !msgs.isEmpty else { return }
+        let priorList = messages
+        let removedIDs = Set(msgs.map(\.id))
         var priorArchived: [UUID: Bool] = [:]
         for m in msgs {
             priorArchived[m.id] = m.isArchived
@@ -560,6 +598,7 @@ final class EmailInboxViewModel {
         }
         try? modelContext.save()
         refresh()
+        advanceFocusAfterRemoval(of: removedIDs, priorList: priorList)
         Task { @MainActor in
             var anyFail = false
             var combinedError = ""
@@ -606,6 +645,8 @@ final class EmailInboxViewModel {
     func deleteSelectedMessages() {
         let msgs = selectedMessagesInListOrder()
         guard !msgs.isEmpty else { return }
+        let priorList = messages
+        let removedIDs = Set(msgs.map(\.id))
         Task { @MainActor in
             var deleted = 0
             var anyFail = false
@@ -654,6 +695,9 @@ final class EmailInboxViewModel {
                 scheduleMutationBannerClear()
             }
             refresh()
+            if deleted > 0 {
+                advanceFocusAfterRemoval(of: removedIDs, priorList: priorList)
+            }
         }
     }
 
@@ -751,10 +795,13 @@ final class EmailInboxViewModel {
 
     @MainActor
     func confirmJunk(_ message: EmailMessage) {
+        let priorList = messages
+        let removedID = message.id
         let svc = syncService
         Task { await svc.confirmJunk(message: message) }
         selectedMessageIDs.remove(message.id)
         refresh()
+        advanceFocusAfterRemoval(of: [removedID], priorList: priorList)
     }
 
     @MainActor
@@ -766,18 +813,24 @@ final class EmailInboxViewModel {
 
     @MainActor
     func confirmPhishing(_ message: EmailMessage) {
+        let priorList = messages
+        let removedID = message.id
         let svc = syncService
         Task { await svc.confirmPhishing(message: message) }
         selectedMessageIDs.remove(message.id)
         refresh()
+        advanceFocusAfterRemoval(of: [removedID], priorList: priorList)
     }
 
     @MainActor
     func blockSender(_ message: EmailMessage) {
+        let priorList = messages
+        let removedID = message.id
         let svc = syncService
         Task { await svc.blockSender(message: message) }
         selectedMessageIDs.remove(message.id)
         refresh()
+        advanceFocusAfterRemoval(of: [removedID], priorList: priorList)
     }
 
     @MainActor
