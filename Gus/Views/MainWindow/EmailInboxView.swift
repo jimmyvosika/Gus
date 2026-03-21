@@ -214,11 +214,12 @@ struct EmailInboxView: View {
 
     @ViewBuilder
     private func postActionClarityCard(_ hint: EmailPostActionClarityHint) -> some View {
-        let blockedMood = hint.detail.contains("Nothing was applied")
+        let accent = postActionOutcomeAccent(hint.outcome)
+        let icon = postActionOutcomeIcon(hint.outcome)
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .top, spacing: 8) {
-                Image(systemName: blockedMood ? "exclamationmark.triangle.fill" : "sparkles")
-                    .foregroundStyle(blockedMood ? Color.orange : Color.accentColor)
+                Image(systemName: icon.name)
+                    .foregroundStyle(icon.color)
                     .font(.system(size: 14))
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Last command")
@@ -246,6 +247,12 @@ struct EmailInboxView: View {
                     .buttonStyle(.borderedProminent)
                     .controlSize(.small)
                 }
+                Button("Dismiss") {
+                    commandBarViewModel?.clearPostActionClarityHint()
+                }
+                .buttonStyle(.borderless)
+                .controlSize(.small)
+                .foregroundStyle(.secondary)
             }
         }
         .padding(.horizontal, 14)
@@ -254,8 +261,26 @@ struct EmailInboxView: View {
         .clipShape(RoundedRectangle(cornerRadius: 10))
         .overlay(
             RoundedRectangle(cornerRadius: 10)
-                .strokeBorder(Color.accentColor.opacity(0.25), lineWidth: 1)
+                .strokeBorder(accent.opacity(0.35), lineWidth: 1)
         )
+    }
+
+    private func postActionOutcomeAccent(_ outcome: EmailPostActionClarityHint.Outcome) -> Color {
+        switch outcome {
+        case .success: Color.accentColor
+        case .noChange: Color.secondary
+        case .partial: Color.orange
+        case .blocked: Color.orange
+        }
+    }
+
+    private func postActionOutcomeIcon(_ outcome: EmailPostActionClarityHint.Outcome) -> (name: String, color: Color) {
+        switch outcome {
+        case .success: ("checkmark.circle.fill", Color.accentColor)
+        case .noChange: ("minus.circle.fill", Color.secondary)
+        case .partial: ("exclamationmark.triangle.fill", Color.orange)
+        case .blocked: ("hand.raised.fill", Color.orange)
+        }
     }
 
     @MainActor

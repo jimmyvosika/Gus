@@ -9,6 +9,8 @@ struct EmailActivityLogPanel: View {
 
     @State private var activeFilter: LogFilter = .all
     @State private var showClearConfirm = false
+    /// Scroll target for the activity list (latest command run rows).
+    @State private var scrollTargetID: UUID? = nil
     var highlightedRecordIDs: [UUID] = []
     var onClear: (() -> Void)? = nil
 
@@ -88,18 +90,45 @@ struct EmailActivityLogPanel: View {
 
             Divider()
 
+            if !highlightedRecordIDs.isEmpty {
+                HStack(alignment: .center, spacing: 6) {
+                    Image(systemName: "line.3.horizontal.decrease.circle")
+                        .font(.system(size: 11))
+                        .foregroundStyle(Color.accentColor.opacity(0.85))
+                    Text("Latest command: highlighted rows below.")
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 7)
+                .background(Color.accentColor.opacity(0.07))
+                Divider()
+            }
+
             if filteredRecords.isEmpty {
                 ContentUnavailableView("No activity yet", systemImage: "clock.arrow.trianglehead.counterclockwise.rotate.90")
                     .frame(maxHeight: .infinity)
             } else {
                 List(filteredRecords, id: \.id) { record in
                     logRow(record)
-                        .listRowBackground(highlightedRecordIDs.contains(record.id) ? Color.accentColor.opacity(0.1) : nil)
+                        .listRowBackground(logRowBackground(for: record))
                 }
                 .listStyle(.plain)
+                .scrollPosition(id: $scrollTargetID, anchor: .top)
             }
         }
         .frame(width: 340)
+        .onChange(of: isOpen) { _, open in
+            if open { syncScrollTargetToHighlights() }
+        }
+        .onChange(of: highlightedRecordIDs) { _, _ in
+            syncScrollTargetToHighlights()
+        }
+        .onChange(of: activeFilter) { _, _ in
+            syncScrollTargetToHighlights()
+        }
         .background(.regularMaterial)
         .overlay(alignment: .leading) {
             Divider()
@@ -114,10 +143,54 @@ struct EmailActivityLogPanel: View {
         }
     }
 
+    // MARK: - Latest run scroll + row chrome
+
+    private func highlightedSet() -> Set<UUID> {
+        Set(highlightedRecordIDs)
+    }
+
+    private func syncScrollTargetToHighlights() {
+        guard isOpen else { return }
+        let wanted = highlightedSet()
+        guard !wanted.isEmpty else {
+            scrollTargetID = nil
+            return
+        }
+        if let first = filteredRecords.first(where: { wanted.contains($0.id) }) {
+            scrollTargetID = first.id
+        } else {
+            scrollTargetID = nil
+        }
+    }
+
+    private func logRowBackground(for record: EmailActionRecord) -> Color? {
+        guard highlightedSet().contains(record.id) else { return nil }
+        if record.undoExecuted {
+            return Color.secondary.opacity(0.08)
+        }
+        return Color.accentColor.opacity(0.13)
+    }
+
     // MARK: - Log Row
 
     @ViewBuilder
     private func logRow(_ record: EmailActionRecord) -> some View {
+        let isRunHighlight = highlightedSet().contains(record.id)
+        let barColor: Color = {
+            guard isRunHighlight else { return .clear }
+            return record.undoExecuted ? Color.secondary.opacity(0.55) : Color.accentColor
+        }()
+        HStack(alignment: .top, spacing: 0) {
+            Rectangle()
+                .fill(barColor)
+                .frame(width: isRunHighlight ? 3 : 0)
+            logRowInner(record)
+                .padding(.leading, isRunHighlight ? 8 : 0)
+        }
+    }
+
+    @ViewBuilder
+    private func logRowInner(_ record: EmailActionRecord) -> some View {
         VStack(alignment: .leading, spacing: 5) {
             // Row 1: Badge + timestamp
             HStack {

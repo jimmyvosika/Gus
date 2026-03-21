@@ -262,8 +262,15 @@ struct EmailCommandBar: View {
         let showClarityDetail = viewModel.postActionClarityHint != nil
             && message != "Undone."
             && message != "Activity log cleared."
+        let outcome = viewModel.postActionClarityHint?.outcome
+        let toastBorder = toastOutcomeBorder(outcome)
+        let toastIcon = toastOutcomeIcon(outcome)
         return VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .top, spacing: 10) {
+                Image(systemName: toastIcon.name)
+                    .font(.system(size: 14))
+                    .foregroundStyle(toastIcon.color)
+                    .frame(width: 20, alignment: .top)
                 VStack(alignment: .leading, spacing: 4) {
                     Text(message)
                         .font(.system(size: 12))
@@ -311,12 +318,34 @@ struct EmailCommandBar: View {
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10))
-        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(.separator, lineWidth: 0.5))
+        .overlay(
+            RoundedRectangle(cornerRadius: 10)
+                .strokeBorder(toastBorder.color, lineWidth: toastBorder.lineWidth)
+        )
         .frame(maxWidth: 400)
         .shadow(color: .black.opacity(0.15), radius: 8, y: 2)
         .task(id: message) {
             try? await Task.sleep(for: .seconds(8))
             withAnimation { viewModel.dismissToast() }
+        }
+    }
+
+    private func toastOutcomeBorder(_ outcome: EmailPostActionClarityHint.Outcome?) -> (color: Color, lineWidth: CGFloat) {
+        guard let outcome else { return (Color.secondary.opacity(0.35), 0.5) }
+        switch outcome {
+        case .success: return (Color.accentColor.opacity(0.55), 1)
+        case .noChange: return (Color.secondary.opacity(0.5), 1)
+        case .partial, .blocked: return (Color.orange.opacity(0.65), 1)
+        }
+    }
+
+    private func toastOutcomeIcon(_ outcome: EmailPostActionClarityHint.Outcome?) -> (name: String, color: Color) {
+        guard let outcome else { return ("bell.fill", Color.secondary) }
+        switch outcome {
+        case .success: return ("checkmark.circle.fill", Color.accentColor)
+        case .noChange: return ("minus.circle.fill", Color.secondary)
+        case .partial: return ("exclamationmark.triangle.fill", Color.orange)
+        case .blocked: return ("hand.raised.fill", Color.orange)
         }
     }
 }
