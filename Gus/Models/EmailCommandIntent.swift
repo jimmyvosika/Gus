@@ -87,7 +87,7 @@ struct EmailActionResult {
     var sourceTag: String = ""
 }
 
-enum EmailExecutionActorType: String {
+enum EmailExecutionActorType: String, Sendable {
     case user
     case ui
     case aiSkill
@@ -95,7 +95,7 @@ enum EmailExecutionActorType: String {
     case automationEngine
 }
 
-enum EmailExecutionRouteType: String {
+enum EmailExecutionRouteType: String, Sendable {
     case skill
     case model
     case rule

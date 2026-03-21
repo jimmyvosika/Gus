@@ -6,17 +6,3 @@ struct EmailExecutionScope: Sendable {
     let visibleProviderMessageIDs: Set<String>
     let folderName: String
 }
-
-enum EmailExecutionActorType: String, Sendable {
-    case user
-    case aiSkill
-    case aiModel
-    case automationEngine
-}
-
-enum EmailExecutionRouteType: String, Sendable {
-    case skill
-    case model
-    case rule
-    case manual
-}

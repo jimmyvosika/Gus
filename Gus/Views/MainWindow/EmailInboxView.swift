@@ -359,15 +359,7 @@ struct EmailInboxView: View {
             Button(action: { if let message = viewModel.selectedMessage { viewModel.delete(message) } }) { EmptyView() }
                 .keyboardShortcut("#", modifiers: [.command])
                 .opacity(0.001)
-            Button(action: {
-                if let message = viewModel.selectedMessage {
-                    if message.isRead {
-                        viewModel.markAsUnread(message)
-                    } else {
-                        viewModel.markAsRead(message)
-                    }
-                }
-            }) { EmptyView() }
+            Button(action: { viewModel.toggleTriageReadState() }) { EmptyView() }
                 .keyboardShortcut("u", modifiers: [.command])
                 .opacity(0.001)
             Button(action: {
@@ -591,8 +583,11 @@ struct EmailInboxView: View {
                 }
                 .tag(message.id)
                 .contextMenu {
-                    Button("Mark as Read") { viewModel.markAsRead(message) }
-                    Button("Mark as Unread") { viewModel.markAsUnread(message) }
+                    if message.isRead {
+                        Button("Mark as Unread") { viewModel.markAsUnread(message) }
+                    } else {
+                        Button("Mark as Read") { viewModel.markAsRead(message) }
+                    }
                     Button(message.isStarred ? "Unstar" : "Star") { viewModel.toggleStar(message) }
                     Divider()
                     Button("Archive") { viewModel.archive(message) }
@@ -618,6 +613,7 @@ struct EmailInboxView: View {
                     onConfirmJunk: { viewModel.confirmJunk($0) },
                     onConfirmNotJunk: { viewModel.confirmNotJunk($0) },
                     onBlockSender: { viewModel.blockSender($0) },
+                    onMarkRead: { viewModel.markAsRead($0) },
                     onMarkUnread: { viewModel.markAsUnread($0) },
                     onReply: { startReplyMode(message: $0, replyAll: false, forward: false) },
                     onReplyAll: { startReplyMode(message: $0, replyAll: true, forward: false) },
@@ -748,13 +744,8 @@ struct EmailInboxView: View {
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.regular)
-                    Button("Mark read") {
-                        viewModel.markSelectedMessagesRead(true)
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.regular)
-                    Button("Mark unread") {
-                        viewModel.markSelectedMessagesRead(false)
+                    Button(viewModel.triageReadActionLabel) {
+                        viewModel.toggleTriageReadState()
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.regular)

@@ -359,6 +359,48 @@ final class EmailInboxViewModel {
         syncService.lastSyncAt != nil || accounts.contains { $0.lastSyncAt != nil }
     }
 
+    // MARK: - Triage Target (single vs multi-select)
+
+    /// The effective message set for direct triage actions.
+    /// Returns selected messages in list order when multi-selecting,
+    /// a single-element array for single selection, or empty when nothing is selected.
+    var triageTargetMessages: [EmailMessage] {
+        if selectedMessageIDs.count > 1 {
+            return selectedMessagesInListOrder()
+        } else if let msg = selectedMessage {
+            return [msg]
+        }
+        return []
+    }
+
+    /// Whether the read/unread toggle should present "Mark Read" (true, when any
+    /// target is unread) or "Mark Unread" (false, when every target is already read).
+    var triageReadActionIsMarkRead: Bool {
+        let targets = triageTargetMessages
+        guard !targets.isEmpty else { return false }
+        return targets.contains { !$0.isRead }
+    }
+
+    var triageReadActionLabel: String {
+        triageReadActionIsMarkRead ? "Mark read" : "Mark unread"
+    }
+
+    /// Execute the read/unread toggle on the current triage target set,
+    /// dispatching to single-message or bulk path as appropriate.
+    @MainActor
+    func toggleTriageReadState() {
+        let shouldMarkRead = triageReadActionIsMarkRead
+        if selectedMessageIDs.count > 1 {
+            markSelectedMessagesRead(shouldMarkRead)
+        } else if let msg = selectedMessage {
+            if shouldMarkRead {
+                markAsRead(msg)
+            } else {
+                markAsUnread(msg)
+            }
+        }
+    }
+
     // MARK: - Actions
 
     @MainActor

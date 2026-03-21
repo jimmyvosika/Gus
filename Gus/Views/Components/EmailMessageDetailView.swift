@@ -10,6 +10,7 @@ struct EmailMessageDetailView: View {
     var onConfirmJunk: ((EmailMessage) -> Void)? = nil
     var onConfirmNotJunk: ((EmailMessage) -> Void)? = nil
     var onBlockSender: ((EmailMessage) -> Void)? = nil
+    var onMarkRead: ((EmailMessage) -> Void)? = nil
     var onMarkUnread: ((EmailMessage) -> Void)? = nil
     var onReply: ((EmailMessage) -> Void)? = nil
     var onReplyAll: ((EmailMessage) -> Void)? = nil
@@ -194,13 +195,24 @@ struct EmailMessageDetailView: View {
                             }
                             .buttonStyle(.plain)
 
-                            if let onMarkUnread, displayedMessage.isRead {
-                                Button { onMarkUnread(displayedMessage) } label: {
-                                    Image(systemName: "envelope.badge")
-                                        .foregroundStyle(.secondary)
+                            if displayedMessage.isRead {
+                                if let onMarkUnread {
+                                    Button { onMarkUnread(displayedMessage) } label: {
+                                        Image(systemName: "envelope.badge")
+                                            .foregroundStyle(.secondary)
+                                    }
+                                    .buttonStyle(.plain)
+                                    .help("Mark as Unread")
                                 }
-                                .buttonStyle(.plain)
-                                .help("Mark as Unread")
+                            } else {
+                                if let onMarkRead {
+                                    Button { onMarkRead(displayedMessage) } label: {
+                                        Image(systemName: "envelope.open")
+                                            .foregroundStyle(.secondary)
+                                    }
+                                    .buttonStyle(.plain)
+                                    .help("Mark as Read")
+                                }
                             }
 
                             Button { onArchive(displayedMessage) } label: {

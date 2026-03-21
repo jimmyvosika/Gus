@@ -3,13 +3,6 @@ import Foundation
 import SwiftData
 import OSLog
 
-struct EmailExecutionScope {
-    let accountIDs: Set<UUID>
-    let selectedProviderMessageID: String?
-    let visibleProviderMessageIDs: Set<String>
-    let folderName: String
-}
-
 @MainActor
 final class EmailActionExecutor: @unchecked Sendable {
     private let modelContext: ModelContext
