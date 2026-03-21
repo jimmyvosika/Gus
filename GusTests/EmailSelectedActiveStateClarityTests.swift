@@ -218,4 +218,58 @@ final class EmailSelectedActiveStateClarityTests: XCTestCase {
         XCTAssertTrue(msg2.isRead,
                       "Read state must be set synchronously (optimistic UI), not deferred to async pipeline")
     }
+
+    // MARK: - M3b: selected vs active consistency immediately after optimistic removal
+
+    func testSelectedActiveConsistency_afterOptimisticSingleRemoval() {
+        let msg1 = makeMessage(subject: "A", isRead: true)
+        let msg2 = makeMessage(subject: "B", isRead: false)
+        let msg3 = makeMessage(subject: "C", isRead: false)
+        viewModel.messages = [msg1, msg2, msg3]
+        viewModel.selectedMessageIDs = [msg2.id]
+
+        let priorList = viewModel.messages
+        viewModel.selectedMessageIDs.remove(msg2.id)
+        viewModel.messages.removeAll { $0.id == msg2.id }
+        viewModel.advanceFocusAfterRemoval(of: [msg2.id], priorList: priorList)
+
+        XCTAssertEqual(viewModel.selectedMessageIDs.count, 1,
+                       "M3b: exactly one message must be selected after removal")
+        let activeMsg = viewModel.selectedMessage
+        XCTAssertNotNil(activeMsg,
+                        "M3b: active message must be non-nil immediately after removal")
+        XCTAssertEqual(viewModel.selectedMessageIDs.first, activeMsg?.id,
+                       "M3b: selected ID must match active/detail message ID")
+        XCTAssertTrue(activeMsg?.isRead == true,
+                      "M3b: newly focused message must already be marked read")
+    }
+
+    // MARK: - M3b: multi-select removal yields single coherent active state
+
+    func testMultiSelectRemoval_yieldsSingleActiveState() {
+        let msg1 = makeMessage(subject: "A", isRead: true)
+        let msg2 = makeMessage(subject: "B", isRead: true)
+        let msg3 = makeMessage(subject: "C", isRead: false)
+        let msg4 = makeMessage(subject: "D", isRead: false)
+        viewModel.messages = [msg1, msg2, msg3, msg4]
+        viewModel.selectedMessageIDs = [msg1.id, msg2.id, msg3.id]
+
+        let priorList = viewModel.messages
+        let removedIDs: Set<UUID> = [msg1.id, msg2.id, msg3.id]
+        for id in removedIDs { viewModel.selectedMessageIDs.remove(id) }
+        viewModel.messages.removeAll { removedIDs.contains($0.id) }
+        viewModel.advanceFocusAfterRemoval(of: removedIDs, priorList: priorList)
+
+        XCTAssertEqual(viewModel.selectedMessageIDs.count, 1,
+                       "M3b: multi-select removal must collapse to single focus")
+        XCTAssertEqual(viewModel.selectedMessageIDs.first, msg4.id,
+                       "M3b: focus must land on the sole surviving row")
+        let detail = viewModel.selectedMessage
+        XCTAssertNotNil(detail,
+                        "M3b: detail pane must show the surviving message")
+        XCTAssertEqual(detail?.id, msg4.id,
+                       "M3b: detail message must match the focused selection")
+        XCTAssertTrue(detail?.isRead == true,
+                      "M3b: newly focused message must be auto-read")
+    }
 }

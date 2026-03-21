@@ -410,6 +410,8 @@ final class EmailInboxViewModel {
     ///  - If the removed message was at index `i`, select the row now at `i` (next message).
     ///  - If `i` is past the end, select the last row (previous).
     ///  - If no rows remain, clear selection entirely (intentional empty state).
+    ///  - Auto-read uses `refreshList: false` to prevent cascading removals in
+    ///    filtered views (e.g. Unread filter where marking read would re-remove the row).
     @MainActor
     func advanceFocusAfterRemoval(of removedIDs: Set<UUID>, priorList: [EmailMessage]) {
         let removedOrdered = priorList.filter { removedIDs.contains($0.id) }
@@ -431,7 +433,7 @@ final class EmailInboxViewModel {
         selectedMessageIDs = [nextMessage.id]
 
         if !nextMessage.isRead {
-            markAsRead(nextMessage)
+            markAsRead(nextMessage, refreshList: false)
         }
     }
 
@@ -582,6 +584,12 @@ final class EmailInboxViewModel {
     func delete(_ message: EmailMessage) {
         let priorList = messages
         let removedID = message.id
+
+        // M3b: optimistic visual removal + immediate deterministic focus advance
+        selectedMessageIDs.remove(removedID)
+        messages.removeAll { $0.id == removedID }
+        advanceFocusAfterRemoval(of: [removedID], priorList: priorList)
+
         Task { @MainActor in
             let outcome = await mutationPipeline.execute(
                 EmailMutationRequest(
@@ -597,15 +605,12 @@ final class EmailInboxViewModel {
             )
             if outcome.succeeded {
                 modelContext.delete(message)
-                selectedMessageIDs.remove(removedID)
                 try? modelContext.save()
                 presentActionFeedback("User action: deleted via pipeline on \(accountLabel(message.accountID)).")
-                refresh()
-                advanceFocusAfterRemoval(of: [removedID], priorList: priorList)
             } else {
                 presentMutationFailure(outcome)
-                refresh()
             }
+            refresh()
         }
     }
 
@@ -674,6 +679,12 @@ final class EmailInboxViewModel {
         guard !msgs.isEmpty else { return }
         let priorList = messages
         let removedIDs = Set(msgs.map(\.id))
+
+        // M3b: optimistic visual removal + immediate deterministic focus advance
+        for m in msgs { selectedMessageIDs.remove(m.id) }
+        messages.removeAll { removedIDs.contains($0.id) }
+        advanceFocusAfterRemoval(of: removedIDs, priorList: priorList)
+
         Task { @MainActor in
             var deleted = 0
             var anyFail = false
@@ -695,7 +706,6 @@ final class EmailInboxViewModel {
                 for pid in outcome.affectedMessageIDs {
                     if let m = batch.first(where: { $0.providerMessageID == pid }) {
                         modelContext.delete(m)
-                        selectedMessageIDs.remove(m.id)
                         deleted += 1
                     }
                 }
@@ -722,9 +732,6 @@ final class EmailInboxViewModel {
                 scheduleMutationBannerClear()
             }
             refresh()
-            if deleted > 0 {
-                advanceFocusAfterRemoval(of: removedIDs, priorList: priorList)
-            }
         }
     }
 

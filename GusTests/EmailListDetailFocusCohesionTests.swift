@@ -5,12 +5,18 @@ import SwiftData
 /// M3 (batch 5) tests: post-action focus must advance predictably when triage
 /// actions remove the active row from the visible list.
 ///
-/// Covers:
+/// Covers (M3a):
 ///  - Focus advances to next row when active message is archived/deleted
 ///  - Focus wraps to previous row when active is the last in the list
 ///  - Focus clears intentionally when the list becomes empty
 ///  - Multi-select removal advances focus to the correct surviving row
 ///  - Selection and displayed detail stay aligned after action
+///
+/// Covers (M3b — deterministic post-triage focus):
+///  - Auto-read on focus advance uses refreshList: false (no cascade)
+///  - Multi-select triage removal leaves stable active/detail state
+///  - Empty-list outcome clears active/detail/selection completely
+///  - Selected vs active state consistent immediately after action
 @MainActor
 final class EmailListDetailFocusCohesionTests: XCTestCase {
 
@@ -205,5 +211,232 @@ final class EmailListDetailFocusCohesionTests: XCTestCase {
                       "Selection must be empty when all rows removed")
         XCTAssertNil(viewModel.selectedMessage,
                      "No ghost active message should exist after clearing all rows")
+    }
+
+    // MARK: - M3b: consecutive removals maintain deterministic focus chain
+
+    func testConsecutiveRemovals_focusChainIsDeterministic() {
+        let msg1 = makeMessage(subject: "A")
+        let msg2 = makeMessage(subject: "B")
+        let msg3 = makeMessage(subject: "C")
+        let msg4 = makeMessage(subject: "D")
+        viewModel.messages = [msg1, msg2, msg3, msg4]
+        viewModel.selectedMessageIDs = [msg1.id]
+
+        // Remove first → focus should advance to B
+        var priorList = viewModel.messages
+        viewModel.messages = [msg2, msg3, msg4]
+        viewModel.selectedMessageIDs.remove(msg1.id)
+        viewModel.advanceFocusAfterRemoval(of: [msg1.id], priorList: priorList)
+
+        XCTAssertEqual(viewModel.selectedMessageIDs, [msg2.id],
+                       "First removal: focus must land on B")
+
+        // Remove B → focus should advance to C
+        priorList = viewModel.messages
+        viewModel.messages = [msg3, msg4]
+        viewModel.selectedMessageIDs.remove(msg2.id)
+        viewModel.advanceFocusAfterRemoval(of: [msg2.id], priorList: priorList)
+
+        XCTAssertEqual(viewModel.selectedMessageIDs, [msg3.id],
+                       "Second removal: focus must land on C")
+
+        // Remove C → focus should advance to D
+        priorList = viewModel.messages
+        viewModel.messages = [msg4]
+        viewModel.selectedMessageIDs.remove(msg3.id)
+        viewModel.advanceFocusAfterRemoval(of: [msg3.id], priorList: priorList)
+
+        XCTAssertEqual(viewModel.selectedMessageIDs, [msg4.id],
+                       "Third removal: focus must land on D (last remaining)")
+        XCTAssertNotNil(viewModel.selectedMessage,
+                        "M3b: active/detail must be non-nil when rows remain")
+    }
+
+    // MARK: - M3b: optimistic removal pattern (delete-style)
+
+    func testOptimisticRemoval_advancesFocus_singleDelete() {
+        let msg1 = makeMessage(subject: "A")
+        let msg2 = makeMessage(subject: "B")
+        let msg3 = makeMessage(subject: "C")
+        viewModel.messages = [msg1, msg2, msg3]
+        viewModel.selectedMessageIDs = [msg2.id]
+
+        let priorList = viewModel.messages
+        viewModel.selectedMessageIDs.remove(msg2.id)
+        viewModel.messages.removeAll { $0.id == msg2.id }
+        viewModel.advanceFocusAfterRemoval(of: [msg2.id], priorList: priorList)
+
+        XCTAssertEqual(viewModel.selectedMessageIDs, [msg3.id],
+                       "M3b: optimistic removal must advance focus to next row")
+        XCTAssertEqual(viewModel.selectedMessage?.id, msg3.id,
+                       "M3b: active/detail must point to the focused row")
+        XCTAssertFalse(viewModel.selectedMessageIDs.contains(msg2.id),
+                       "M3b: removed message must not remain in selection")
+    }
+
+    // MARK: - M3b: optimistic multi-select removal (bulk delete-style)
+
+    func testOptimisticRemoval_advancesFocus_multiDelete() {
+        let msg1 = makeMessage(subject: "A")
+        let msg2 = makeMessage(subject: "B")
+        let msg3 = makeMessage(subject: "C")
+        let msg4 = makeMessage(subject: "D")
+        viewModel.messages = [msg1, msg2, msg3, msg4]
+        viewModel.selectedMessageIDs = [msg2.id, msg3.id]
+
+        let priorList = viewModel.messages
+        let removedIDs: Set<UUID> = [msg2.id, msg3.id]
+        for id in removedIDs { viewModel.selectedMessageIDs.remove(id) }
+        viewModel.messages.removeAll { removedIDs.contains($0.id) }
+        viewModel.advanceFocusAfterRemoval(of: removedIDs, priorList: priorList)
+
+        XCTAssertEqual(viewModel.selectedMessageIDs.count, 1,
+                       "M3b: exactly one row must be focused after multi-delete")
+        XCTAssertTrue(viewModel.selectedMessageIDs.contains(msg4.id),
+                      "M3b: focus should land on row D (position of first removed)")
+        XCTAssertNotNil(viewModel.selectedMessage,
+                        "M3b: active/detail must be non-nil when rows remain")
+        XCTAssertTrue(viewModel.messages.contains(where: { $0.id == viewModel.selectedMessage?.id }),
+                      "M3b: active message must be present in the visible list")
+    }
+
+    // MARK: - M3b: optimistic removal empties list
+
+    func testOptimisticRemoval_clearsState_whenListBecomesEmpty() {
+        let msg1 = makeMessage(subject: "A")
+        let msg2 = makeMessage(subject: "B")
+        viewModel.messages = [msg1, msg2]
+        viewModel.selectedMessageIDs = [msg1.id, msg2.id]
+
+        let priorList = viewModel.messages
+        let removedIDs: Set<UUID> = [msg1.id, msg2.id]
+        for id in removedIDs { viewModel.selectedMessageIDs.remove(id) }
+        viewModel.messages.removeAll { removedIDs.contains($0.id) }
+        viewModel.advanceFocusAfterRemoval(of: removedIDs, priorList: priorList)
+
+        XCTAssertTrue(viewModel.selectedMessageIDs.isEmpty,
+                      "M3b: selection must be empty when list becomes empty")
+        XCTAssertNil(viewModel.selectedMessage,
+                     "M3b: active/detail must be nil (no ghost state) when list is empty")
+    }
+
+    // MARK: - M3b: auto-read on focus advance does not cascade-remove the row
+
+    func testFocusAdvance_autoReadNoCascade_rowStaysInList() {
+        let msg1 = makeMessage(subject: "Removed", isRead: false)
+        let msg2 = makeMessage(subject: "Next", isRead: false)
+        let msg3 = makeMessage(subject: "After", isRead: false)
+        viewModel.messages = [msg1, msg2, msg3]
+        viewModel.selectedMessageIDs = [msg1.id]
+
+        XCTAssertFalse(msg2.isRead, "Precondition: next message is unread")
+
+        let priorList = viewModel.messages
+        viewModel.messages = [msg2, msg3]
+        viewModel.advanceFocusAfterRemoval(of: [msg1.id], priorList: priorList)
+
+        XCTAssertEqual(viewModel.selectedMessageIDs, [msg2.id],
+                       "Focus must advance to msg2")
+        XCTAssertTrue(msg2.isRead,
+                      "M3b: auto-read must mark the focused message as read")
+        XCTAssertTrue(viewModel.messages.contains(where: { $0.id == msg2.id }),
+                      "M3b: auto-read must NOT cascade-remove the row from the list")
+        XCTAssertEqual(viewModel.messages.count, 2,
+                       "M3b: list count must not shrink from auto-read cascade")
+    }
+
+    func testFocusAdvance_autoReadNoCascade_multipleUnreadSurvive() {
+        let msg1 = makeMessage(subject: "Removed")
+        let msg2 = makeMessage(subject: "B", isRead: false)
+        let msg3 = makeMessage(subject: "C", isRead: false)
+        let msg4 = makeMessage(subject: "D", isRead: false)
+        viewModel.messages = [msg1, msg2, msg3, msg4]
+        viewModel.selectedMessageIDs = [msg1.id]
+
+        let priorList = viewModel.messages
+        viewModel.messages = [msg2, msg3, msg4]
+        viewModel.advanceFocusAfterRemoval(of: [msg1.id], priorList: priorList)
+
+        XCTAssertEqual(viewModel.selectedMessageIDs, [msg2.id],
+                       "Focus must advance to msg2")
+        XCTAssertTrue(msg2.isRead,
+                      "Auto-read applies to newly focused message")
+        XCTAssertEqual(viewModel.messages.count, 3,
+                       "M3b: remaining unread messages must survive (no cascade)")
+        XCTAssertFalse(msg3.isRead, "Non-focused unread message must stay unread")
+        XCTAssertFalse(msg4.isRead, "Non-focused unread message must stay unread")
+    }
+
+    // MARK: - M3b: selected vs active consistent immediately after triage
+
+    func testSelectedAndActive_consistent_afterSingleTriageRemoval() {
+        let msg1 = makeMessage(subject: "A", isRead: true)
+        let msg2 = makeMessage(subject: "B", isRead: false)
+        let msg3 = makeMessage(subject: "C", isRead: false)
+        viewModel.messages = [msg1, msg2, msg3]
+        viewModel.selectedMessageIDs = [msg2.id]
+
+        let priorList = viewModel.messages
+        viewModel.messages = [msg1, msg3]
+        viewModel.advanceFocusAfterRemoval(of: [msg2.id], priorList: priorList)
+
+        let selectedIDs = viewModel.selectedMessageIDs
+        let activeMessage = viewModel.selectedMessage
+
+        XCTAssertEqual(selectedIDs.count, 1, "Exactly one message selected")
+        XCTAssertNotNil(activeMessage, "Active message must exist")
+        XCTAssertEqual(selectedIDs.first, activeMessage?.id,
+                       "M3b: selectedMessageIDs and selectedMessage must agree")
+        XCTAssertTrue(viewModel.messages.contains(where: { $0.id == activeMessage?.id }),
+                      "M3b: active message must be in the visible list")
+    }
+
+    func testSelectedAndActive_consistent_afterMultiSelectTriageRemoval() {
+        let msg1 = makeMessage(subject: "A")
+        let msg2 = makeMessage(subject: "B")
+        let msg3 = makeMessage(subject: "C", isRead: false)
+        let msg4 = makeMessage(subject: "D", isRead: false)
+        viewModel.messages = [msg1, msg2, msg3, msg4]
+        viewModel.selectedMessageIDs = [msg1.id, msg2.id]
+
+        let priorList = viewModel.messages
+        viewModel.messages = [msg3, msg4]
+        viewModel.selectedMessageIDs = []
+        viewModel.advanceFocusAfterRemoval(of: [msg1.id, msg2.id], priorList: priorList)
+
+        let selectedIDs = viewModel.selectedMessageIDs
+        let activeMessage = viewModel.selectedMessage
+
+        XCTAssertEqual(selectedIDs.count, 1,
+                       "M3b: exactly one message must be focused after multi-select removal")
+        XCTAssertNotNil(activeMessage,
+                        "M3b: detail pane must show a message when rows exist")
+        XCTAssertEqual(selectedIDs.first, activeMessage?.id,
+                       "M3b: selection set and active message must be in sync")
+        XCTAssertTrue(viewModel.messages.contains(where: { $0.id == activeMessage?.id }),
+                      "M3b: active message must be present in the visible list")
+    }
+
+    // MARK: - M3b: multi-select triage empties list — complete state reset
+
+    func testMultiSelectTriage_allRemoved_clearsAllState() {
+        let msg1 = makeMessage(subject: "A")
+        let msg2 = makeMessage(subject: "B")
+        let msg3 = makeMessage(subject: "C")
+        viewModel.messages = [msg1, msg2, msg3]
+        viewModel.selectedMessageIDs = [msg1.id, msg2.id, msg3.id]
+
+        let priorList = viewModel.messages
+        viewModel.messages = []
+        viewModel.selectedMessageIDs = []
+        viewModel.advanceFocusAfterRemoval(of: [msg1.id, msg2.id, msg3.id], priorList: priorList)
+
+        XCTAssertTrue(viewModel.selectedMessageIDs.isEmpty,
+                      "M3b: selection must be empty when all messages removed")
+        XCTAssertNil(viewModel.selectedMessage,
+                     "M3b: no ghost detail after complete removal")
+        XCTAssertEqual(viewModel.messages.count, 0,
+                       "List must be empty")
     }
 }
