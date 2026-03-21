@@ -427,7 +427,12 @@ final class EmailInboxViewModel {
         }
 
         let targetIndex = min(removedIndex, messages.count - 1)
-        selectedMessageIDs = [messages[targetIndex].id]
+        let nextMessage = messages[targetIndex]
+        selectedMessageIDs = [nextMessage.id]
+
+        if !nextMessage.isRead {
+            markAsRead(nextMessage)
+        }
     }
 
     // MARK: - Actions
