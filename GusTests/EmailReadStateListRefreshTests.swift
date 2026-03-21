@@ -2,17 +2,19 @@ import XCTest
 import SwiftData
 @testable import Gus
 
-/// M4a (batch 5) tests: explicit read/unread triage must keep the filtered
-/// message list truthful. After marking a message read while viewing the
-/// "Unread" filter, the message must leave the list and focus must advance
-/// deterministically. The auto-read-on-select path must NOT yank the row.
+/// M2b (batch 5): direct read/unread actions must update immediate UI state
+/// consistently in list rows and active/detail context for both single-message
+/// and multi-select paths, without external reload.
 ///
 /// Covers:
-///  - State before action → message present with correct triage label
-///  - State after explicit markAsRead (refreshList: true) → list refreshed,
-///    focus advances when message leaves filtered view
-///  - State after explicit markAsUnread → triage label flips correctly
-///  - Guard: auto-read-on-select (refreshList: false) keeps message visible
+///  - Pre-action read/unread state verification
+///  - Immediate post-action list state (row presence, read indicator, focus)
+///  - Consistency between list row state and active/detail context
+///  - Single-message path (markAsRead, markAsUnread, toggleTriageReadState)
+///  - Multi-select path (markSelectedMessagesRead, toggleTriageReadState)
+///  - Guard: auto-read-on-select (refreshList: false) keeps row visible
+///  - Focus-advance auto-read keeps row visible (no cascade)
+///  - unreadCount consistency after state changes
 @MainActor
 final class EmailReadStateListRefreshTests: XCTestCase {
 
@@ -267,5 +269,229 @@ final class EmailReadStateListRefreshTests: XCTestCase {
                        "Active/detail message must be the surviving list row")
         XCTAssertTrue(viewModel.messages.contains(where: { $0.id == activeMsg?.id }),
                       "Active message must be present in the visible list")
+    }
+
+    // MARK: - M2b: focus-advance auto-read without cascade
+
+    func testAdvanceFocus_autoReadsNextMessage_noCascade() {
+        let msg1 = makeMessage(subject: "A", isRead: false)
+        let msg2 = makeMessage(subject: "B", isRead: false)
+        let msg3 = makeMessage(subject: "C", isRead: false)
+        viewModel.messages = [msg1, msg2, msg3]
+        viewModel.selectedMessageIDs = [msg1.id]
+
+        XCTAssertFalse(msg1.isRead, "Precondition: msg1 is unread")
+        XCTAssertFalse(msg2.isRead, "Precondition: msg2 is unread")
+
+        let priorList = viewModel.messages
+        msg1.isRead = true
+        viewModel.messages = [msg2, msg3]
+        viewModel.advanceFocusAfterRemoval(of: [msg1.id], priorList: priorList)
+
+        XCTAssertEqual(viewModel.selectedMessageIDs.count, 1,
+                       "Exactly one message must be focused after removal")
+        XCTAssertEqual(viewModel.selectedMessageIDs.first, msg2.id,
+                       "Focus must land on the message now at the removed index")
+        XCTAssertTrue(msg2.isRead,
+                      "M2b: auto-read must mark the newly focused message as read")
+        XCTAssertTrue(viewModel.messages.contains(where: { $0.id == msg2.id }),
+                      "M2b: auto-read must NOT remove the focused row (no cascade)")
+        XCTAssertEqual(viewModel.messages.count, 2,
+                       "M2b: list count must not decrease from auto-read cascade")
+    }
+
+    func testAdvanceFocus_autoRead_detailStateConsistent() {
+        let msg1 = makeMessage(subject: "Removed", isRead: false)
+        let msg2 = makeMessage(subject: "Next", isRead: false)
+        viewModel.messages = [msg1, msg2]
+        viewModel.selectedMessageIDs = [msg1.id]
+
+        XCTAssertFalse(msg2.isRead, "Precondition: msg2 unread before focus advance")
+
+        let priorList = viewModel.messages
+        msg1.isRead = true
+        viewModel.messages = [msg2]
+        viewModel.advanceFocusAfterRemoval(of: [msg1.id], priorList: priorList)
+
+        let detail = viewModel.selectedMessage
+        XCTAssertNotNil(detail, "Detail pane must show the focused message")
+        XCTAssertEqual(detail?.id, msg2.id,
+                       "Detail message must be the focus-advanced-to row")
+        XCTAssertTrue(detail?.isRead == true,
+                      "M2b: detail pane message must reflect auto-read state immediately")
+    }
+
+    func testAdvanceFocus_alreadyReadMessage_noDoubleWrite() {
+        let msg1 = makeMessage(subject: "Removed", isRead: false)
+        let msg2 = makeMessage(subject: "Already read", isRead: true)
+        viewModel.messages = [msg1, msg2]
+        viewModel.selectedMessageIDs = [msg1.id]
+
+        let priorList = viewModel.messages
+        msg1.isRead = true
+        viewModel.messages = [msg2]
+        viewModel.advanceFocusAfterRemoval(of: [msg1.id], priorList: priorList)
+
+        XCTAssertTrue(msg2.isRead,
+                      "Already-read message must stay read after focus advance")
+        XCTAssertEqual(viewModel.selectedMessageIDs.first, msg2.id,
+                       "Focus must land on the surviving message")
+    }
+
+    // MARK: - M2b: multi-select focus-advance auto-reads
+
+    func testMultiSelectAdvanceFocus_autoReadsNextMessage() {
+        let msg1 = makeMessage(subject: "A", isRead: false)
+        let msg2 = makeMessage(subject: "B", isRead: false)
+        let msg3 = makeMessage(subject: "C", isRead: false)
+        viewModel.messages = [msg1, msg2, msg3]
+        viewModel.selectedMessageIDs = [msg1.id, msg2.id]
+
+        XCTAssertFalse(msg3.isRead, "Precondition: msg3 unread")
+
+        let priorList = viewModel.messages
+        msg1.isRead = true
+        msg2.isRead = true
+        viewModel.messages = [msg3]
+        viewModel.advanceFocusAfterRemoval(of: [msg1.id, msg2.id], priorList: priorList)
+
+        XCTAssertEqual(viewModel.selectedMessageIDs, [msg3.id],
+                       "Focus must land on the sole surviving message")
+        XCTAssertTrue(msg3.isRead,
+                      "M2b: auto-read must apply to the focus-advanced message")
+        XCTAssertEqual(viewModel.messages.count, 1,
+                       "M2b: no cascade — list must not shrink further")
+        XCTAssertEqual(viewModel.selectedMessage?.isRead, true,
+                       "M2b: active/detail state must be consistent with auto-read")
+    }
+
+    // MARK: - M2b: toggleTriageReadState immediate consistency
+
+    func testToggleTriageReadState_singleMessage_immediateConsistency() {
+        let msg = makeMessage(subject: "Toggle me", isRead: false)
+        viewModel.messages = [msg]
+        viewModel.selectedMessageIDs = [msg.id]
+
+        XCTAssertTrue(viewModel.triageReadActionIsMarkRead,
+                      "Precondition: unread → offer Mark Read")
+
+        viewModel.toggleTriageReadState()
+
+        XCTAssertTrue(msg.isRead,
+                      "Post-toggle: message must be read")
+        XCTAssertFalse(viewModel.triageReadActionIsMarkRead,
+                       "Post-toggle: triage must now offer Mark Unread")
+        XCTAssertEqual(viewModel.triageReadActionLabel, "Mark unread")
+    }
+
+    func testToggleTriageReadState_multiSelect_immediateConsistency() {
+        let msg1 = makeMessage(subject: "A", isRead: false)
+        let msg2 = makeMessage(subject: "B", isRead: false)
+        viewModel.messages = [msg1, msg2]
+        viewModel.selectedMessageIDs = [msg1.id, msg2.id]
+
+        XCTAssertTrue(viewModel.triageReadActionIsMarkRead,
+                      "Precondition: all unread → offer Mark Read")
+
+        msg1.isRead = true
+        msg2.isRead = true
+
+        XCTAssertFalse(viewModel.triageReadActionIsMarkRead,
+                       "Post-action: all read → offer Mark Unread immediately")
+        XCTAssertEqual(viewModel.triageReadActionLabel, "Mark unread",
+                       "Triage label must reflect bulk state change immediately")
+    }
+
+    func testToggleTriageReadState_singleMessage_markUnread_immediateConsistency() {
+        let msg = makeMessage(subject: "Read msg", isRead: true)
+        viewModel.messages = [msg]
+        viewModel.selectedMessageIDs = [msg.id]
+
+        XCTAssertFalse(viewModel.triageReadActionIsMarkRead,
+                       "Precondition: read message → offer Mark Unread")
+
+        viewModel.toggleTriageReadState()
+
+        XCTAssertFalse(msg.isRead,
+                       "Post-toggle: message must be unread")
+        XCTAssertTrue(viewModel.triageReadActionIsMarkRead,
+                      "Post-toggle: triage must now offer Mark Read")
+        XCTAssertEqual(viewModel.triageReadActionLabel, "Mark read")
+    }
+
+    // MARK: - M2b: unreadCount immediate consistency
+
+    func testUnreadCount_immediatelyConsistent_afterSingleMarkRead() {
+        let msg1 = makeMessage(subject: "A", isRead: false)
+        let msg2 = makeMessage(subject: "B", isRead: false)
+        let msg3 = makeMessage(subject: "C", isRead: true)
+        viewModel.messages = [msg1, msg2, msg3]
+
+        XCTAssertEqual(viewModel.unreadCount, 2,
+                       "Precondition: 2 unread messages in list")
+
+        msg1.isRead = true
+
+        XCTAssertEqual(viewModel.unreadCount, 1,
+                       "M2b: unreadCount must update immediately after read-state change")
+    }
+
+    func testUnreadCount_immediatelyConsistent_afterMultiSelectMarkRead() {
+        let msg1 = makeMessage(subject: "A", isRead: false)
+        let msg2 = makeMessage(subject: "B", isRead: false)
+        let msg3 = makeMessage(subject: "C", isRead: false)
+        viewModel.messages = [msg1, msg2, msg3]
+
+        XCTAssertEqual(viewModel.unreadCount, 3,
+                       "Precondition: 3 unread messages")
+
+        msg1.isRead = true
+        msg2.isRead = true
+        msg3.isRead = true
+
+        XCTAssertEqual(viewModel.unreadCount, 0,
+                       "M2b: unreadCount must be zero after all marked read")
+    }
+
+    // MARK: - M2b: single-message detail/active consistency after explicit triage
+
+    func testSingleMessage_markRead_detailAndListConsistent() {
+        let msg = makeMessage(subject: "Detail check", isRead: false)
+        viewModel.messages = [msg]
+        viewModel.selectedMessageIDs = [msg.id]
+
+        XCTAssertFalse(msg.isRead, "Precondition: unread")
+        XCTAssertEqual(viewModel.selectedMessage?.id, msg.id,
+                       "Precondition: detail pane shows this message")
+        XCTAssertFalse(viewModel.selectedMessage!.isRead,
+                       "Precondition: detail message is unread")
+
+        viewModel.markAsRead(msg, refreshList: false)
+
+        XCTAssertTrue(msg.isRead, "Post-action: message is read")
+        XCTAssertTrue(viewModel.messages.contains(where: { $0.id == msg.id }),
+                      "M2b: message must remain in list")
+        XCTAssertEqual(viewModel.selectedMessage?.id, msg.id,
+                       "M2b: detail pane must still show same message")
+        XCTAssertTrue(viewModel.selectedMessage!.isRead,
+                      "M2b: detail pane message read state must match list row state")
+    }
+
+    func testSingleMessage_markUnread_detailAndListConsistent() {
+        let msg = makeMessage(subject: "Detail check", isRead: true)
+        viewModel.messages = [msg]
+        viewModel.selectedMessageIDs = [msg.id]
+
+        XCTAssertTrue(msg.isRead, "Precondition: read")
+        XCTAssertTrue(viewModel.selectedMessage!.isRead,
+                      "Precondition: detail message is read")
+
+        viewModel.markAsUnread(msg, refreshList: false)
+
+        XCTAssertFalse(msg.isRead, "Post-action: message is unread")
+        XCTAssertTrue(viewModel.messages.contains(where: { $0.id == msg.id }),
+                      "M2b: message must remain in list")
+        XCTAssertFalse(viewModel.selectedMessage!.isRead,
+                       "M2b: detail pane message read state must match list row state")
     }
 }

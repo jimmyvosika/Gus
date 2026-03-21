@@ -385,11 +385,16 @@ final class EmailInboxViewModel {
         triageReadActionIsMarkRead ? "Mark read" : "Mark unread"
     }
 
-    /// Execute the read/unread toggle on the current triage target set,
-    /// dispatching to single-message or bulk path as appropriate.
+    /// Execute the read/unread toggle on the current triage target set.
+    /// M2b guarantee: after this method returns, every affected row still visible
+    /// in `messages` has the correct `isRead` value and the triage label reflects
+    /// the new state — no external reload required. A defensive consistency pass
+    /// catches any stale rows that survived the optimistic mutation and refresh.
     @MainActor
     func toggleTriageReadState() {
         let shouldMarkRead = triageReadActionIsMarkRead
+        let targetIDs = Set(triageTargetMessages.map(\.id))
+
         if selectedMessageIDs.count > 1 {
             markSelectedMessagesRead(shouldMarkRead)
         } else if let msg = selectedMessage {
@@ -398,6 +403,18 @@ final class EmailInboxViewModel {
             } else {
                 markAsUnread(msg)
             }
+        }
+
+        var corrected = false
+        for msg in messages where targetIDs.contains(msg.id) {
+            if msg.isRead != shouldMarkRead {
+                msg.isRead = shouldMarkRead
+                corrected = true
+            }
+        }
+        if corrected {
+            try? modelContext.save()
+            refresh()
         }
     }
 
