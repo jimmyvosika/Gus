@@ -55,6 +55,14 @@ final class EmailCommandBarViewModel {
     var selectedEmailSubject: String? = nil
     var visibleEmails: [EmailSummaryItem] = []
 
+    /// When 2+, the context chip includes a selection count (commands prioritize selection).
+    var multiSelectMessageCount: Int = 0
+    /// Honest, concise note about which messages natural-language commands can see (list cap, selection, load more).
+    var commandScopeFootnote: String = ""
+
+    /// Max messages passed into command interpretation context (performance / prompt bounds).
+    static let maxCommandContextEmails = 200
+
     // MARK: - Settings
     var confirmBeforeActing: Bool {
         get { UserDefaults.standard.bool(forKey: "email.confirmBeforeExecuting") }
@@ -695,6 +703,34 @@ final class EmailCommandBarViewModel {
     }
 
     // MARK: - Context
+
+    /// Updates `visibleEmails`, selection chip count, and footnote from inbox list + selection (call when list or selection changes).
+    func applyListSelectionContext(messages: [EmailMessage], selectedIDs: Set<UUID>, listMayHaveMore: Bool) {
+        let cap = Self.maxCommandContextEmails
+        if selectedIDs.count > 1 {
+            multiSelectMessageCount = selectedIDs.count
+            let selected = messages.filter { selectedIDs.contains($0.id) }
+            let capped = Array(selected.prefix(cap))
+            visibleEmails = capped.map { EmailSummaryItem(id: $0.providerMessageID, sender: $0.fromName, subject: $0.subject) }
+            if selected.count > cap {
+                commandScopeFootnote = "Commands include \(cap) of \(selected.count) selected messages (context cap)."
+            } else {
+                commandScopeFootnote = "Commands apply to all \(selected.count) selected messages."
+            }
+        } else {
+            multiSelectMessageCount = 0
+            let capped = Array(messages.prefix(cap))
+            visibleEmails = capped.map { EmailSummaryItem(id: $0.providerMessageID, sender: $0.fromName, subject: $0.subject) }
+            var parts: [String] = []
+            if messages.count > cap {
+                parts.append("Commands use the first \(cap) of \(messages.count) messages in this list, not the whole loaded set.")
+            }
+            if listMayHaveMore {
+                parts.append("More messages may exist locally — use Load more in the list.")
+            }
+            commandScopeFootnote = parts.joined(separator: " ")
+        }
+    }
 
     private func buildContext() -> EmailCommandContext {
         EmailCommandContext(

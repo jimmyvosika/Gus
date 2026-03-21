@@ -13,6 +13,18 @@ struct EmailCommandBar: View {
             }
 
             inputRow
+
+            if !viewModel.commandScopeFootnote.isEmpty {
+                Text(viewModel.commandScopeFootnote)
+                    .font(.system(size: 10))
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 14)
+                    .padding(.top, 2)
+                    .padding(.bottom, 8)
+            }
         }
         .background(.regularMaterial)
         .clipShape(RoundedRectangle(cornerRadius: 22))
@@ -26,6 +38,7 @@ struct EmailCommandBar: View {
         }
         .animation(.easeInOut(duration: 0.2), value: viewModel.response != nil)
         .animation(.easeInOut(duration: 0.2), value: viewModel.toastMessage)
+        .animation(.easeInOut(duration: 0.15), value: viewModel.commandScopeFootnote)
     }
 
     // MARK: - Input Row
@@ -84,8 +97,8 @@ struct EmailCommandBar: View {
             Text(chipLabel)
                 .font(.system(size: 11))
 
-            // X button to clear selected email context
-            if viewModel.selectedEmailSender != nil {
+            // X button to clear selected email context (single-message only; multi-select clears from the list)
+            if viewModel.selectedEmailSender != nil, viewModel.multiSelectMessageCount <= 1 {
                 Button {
                     viewModel.selectedEmailSender = nil
                     viewModel.selectedEmailID = nil
@@ -106,7 +119,9 @@ struct EmailCommandBar: View {
 
     private var chipLabel: String {
         var parts = [viewModel.currentFolderName]
-        if let sender = viewModel.selectedEmailSender {
+        if viewModel.multiSelectMessageCount > 1 {
+            parts.append("\(viewModel.multiSelectMessageCount) selected")
+        } else if let sender = viewModel.selectedEmailSender {
             parts.append(sender)
         }
         return parts.joined(separator: " · ")
