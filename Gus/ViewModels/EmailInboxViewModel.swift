@@ -385,6 +385,39 @@ final class EmailInboxViewModel {
         triageReadActionIsMarkRead ? "Mark read" : "Mark unread"
     }
 
+    // MARK: - Triage State Clarity Helpers
+
+    var triageSelectionCount: Int {
+        triageTargetMessages.count
+    }
+
+    var triageUnreadCount: Int {
+        triageTargetMessages.filter { !$0.isRead }.count
+    }
+
+    var triageActionsAvailable: Bool {
+        !triageTargetMessages.isEmpty
+    }
+
+    var triageSummary: String {
+        let targets = triageTargetMessages
+        guard !targets.isEmpty else { return "No selection" }
+        let total = targets.count
+        let unread = targets.filter { !$0.isRead }.count
+        if total == 1 {
+            let msg = targets[0]
+            let sender = msg.fromName.isEmpty ? msg.fromAddress : msg.fromName
+            let state = msg.isRead ? "read" : "unread"
+            return "\(sender) · \(state)"
+        }
+        if unread == 0 {
+            return "\(total) selected · all read"
+        } else if unread == total {
+            return "\(total) selected · all unread"
+        }
+        return "\(total) selected · \(unread) unread"
+    }
+
     /// Execute the read/unread toggle on the current triage target set.
     /// M2b guarantee: after this method returns, every affected row still visible
     /// in `messages` has the correct `isRead` value and the triage label reflects

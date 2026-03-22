@@ -187,6 +187,74 @@ final class EmailTriageReadUnreadConsistencyTests: XCTestCase {
         XCTAssertFalse(viewModel.triageReadActionIsMarkRead)
     }
 
+    // MARK: - Triage clarity helpers
+
+    func testSingleUnreadSelection_triageSummaryShowsSenderAndState() {
+        let msg = makeMessage(isRead: false, subject: "Hello")
+        msg.fromName = "Alice"
+        msg.fromAddress = "alice@example.com"
+        viewModel.messages = [msg]
+        viewModel.selectedMessageIDs = [msg.id]
+
+        XCTAssertEqual(viewModel.triageSelectionCount, 1)
+        XCTAssertEqual(viewModel.triageUnreadCount, 1)
+        XCTAssertTrue(viewModel.triageActionsAvailable)
+        XCTAssertEqual(viewModel.triageSummary, "Alice · unread")
+    }
+
+    func testSingleReadSelection_triageSummaryShowsSenderAndState() {
+        let msg = makeMessage(isRead: true, subject: "Hello")
+        msg.fromName = ""
+        msg.fromAddress = "bob@example.com"
+        viewModel.messages = [msg]
+        viewModel.selectedMessageIDs = [msg.id]
+
+        XCTAssertEqual(viewModel.triageSummary, "bob@example.com · read",
+                       "When fromName is empty, summary should fall back to fromAddress")
+    }
+
+    func testMultiSelectMixed_triageSummaryShowsUnreadCount() {
+        let read1 = makeMessage(isRead: true, subject: "A")
+        let read2 = makeMessage(isRead: true, subject: "B")
+        let unread1 = makeMessage(isRead: false, subject: "C")
+        viewModel.messages = [read1, read2, unread1]
+        viewModel.selectedMessageIDs = [read1.id, read2.id, unread1.id]
+
+        XCTAssertEqual(viewModel.triageSelectionCount, 3)
+        XCTAssertEqual(viewModel.triageUnreadCount, 1)
+        XCTAssertTrue(viewModel.triageActionsAvailable)
+        XCTAssertEqual(viewModel.triageSummary, "3 selected · 1 unread")
+    }
+
+    func testMultiSelectAllRead_triageSummaryShowsAllRead() {
+        let r1 = makeMessage(isRead: true, subject: "A")
+        let r2 = makeMessage(isRead: true, subject: "B")
+        viewModel.messages = [r1, r2]
+        viewModel.selectedMessageIDs = [r1.id, r2.id]
+
+        XCTAssertEqual(viewModel.triageSummary, "2 selected · all read")
+    }
+
+    func testMultiSelectAllUnread_triageSummaryShowsAllUnread() {
+        let u1 = makeMessage(isRead: false, subject: "A")
+        let u2 = makeMessage(isRead: false, subject: "B")
+        viewModel.messages = [u1, u2]
+        viewModel.selectedMessageIDs = [u1.id, u2.id]
+
+        XCTAssertEqual(viewModel.triageSummary, "2 selected · all unread")
+    }
+
+    func testEmptySelection_triageClarityDefaults() {
+        let msg = makeMessage()
+        viewModel.messages = [msg]
+        viewModel.selectedMessageIDs = []
+
+        XCTAssertEqual(viewModel.triageSelectionCount, 0)
+        XCTAssertEqual(viewModel.triageUnreadCount, 0)
+        XCTAssertFalse(viewModel.triageActionsAvailable)
+        XCTAssertEqual(viewModel.triageSummary, "No selection")
+    }
+
     // MARK: - Detail view read/unread button consistency
 
     func testDetailView_readMessage_showsUnreadButton() {

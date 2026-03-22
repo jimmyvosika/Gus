@@ -383,11 +383,80 @@ struct EmailInboxView: View {
     private var messageListPane: some View {
         VStack(spacing: 0) {
             messageListToolbar
+            if viewModel.triageActionsAvailable {
+                triageContextChip
+            }
             syncErrorBanner
             listTruncationBanner
             Divider()
             messageListContent
         }
+    }
+
+    private var triageContextChip: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "checkmark.circle.fill")
+                .font(.caption)
+                .foregroundColor(.accentColor)
+            Text(viewModel.triageSummary)
+                .font(.caption)
+                .lineLimit(1)
+
+            Spacer(minLength: 4)
+
+            HStack(spacing: 4) {
+                Button {
+                    viewModel.toggleTriageReadState()
+                } label: {
+                    Image(systemName: viewModel.triageReadActionIsMarkRead ? "envelope.open" : "envelope.badge")
+                }
+                .buttonStyle(.borderless)
+                .controlSize(.small)
+                .help(viewModel.triageReadActionLabel)
+
+                Button {
+                    if viewModel.selectedMessageIDs.count > 1 {
+                        viewModel.archiveSelectedMessages()
+                    } else if let msg = viewModel.selectedMessage {
+                        viewModel.archive(msg)
+                    }
+                } label: {
+                    Image(systemName: "archivebox")
+                }
+                .buttonStyle(.borderless)
+                .controlSize(.small)
+                .help("Archive")
+
+                Button {
+                    if viewModel.selectedMessageIDs.count > 1 {
+                        viewModel.deleteSelectedMessages()
+                    } else if let msg = viewModel.selectedMessage {
+                        viewModel.delete(msg)
+                    }
+                } label: {
+                    Image(systemName: "trash")
+                        .foregroundStyle(.red)
+                }
+                .buttonStyle(.borderless)
+                .controlSize(.small)
+                .help("Delete")
+
+                Divider().frame(height: 14)
+
+                Button {
+                    viewModel.selectedMessageIDs = []
+                } label: {
+                    Image(systemName: "xmark.circle")
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.borderless)
+                .controlSize(.small)
+                .help("Clear selection")
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6)
+        .background(.quaternary.opacity(0.35))
     }
 
     private var messageListToolbar: some View {

@@ -72,11 +72,21 @@ struct EmailMessageDetailView: View {
 
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
-                        HStack(spacing: 4) {
-                            Text("From:")
-                                .foregroundStyle(.secondary)
-                            Text(displayedMessage.fromName.isEmpty ? displayedMessage.fromAddress : "\(displayedMessage.fromName) <\(displayedMessage.fromAddress)>")
-                                .textSelection(.enabled)
+                        HStack(spacing: 6) {
+                            HStack(spacing: 4) {
+                                Text("From:")
+                                    .foregroundStyle(.secondary)
+                                Text(displayedMessage.fromName.isEmpty ? displayedMessage.fromAddress : "\(displayedMessage.fromName) <\(displayedMessage.fromAddress)>")
+                                    .textSelection(.enabled)
+                            }
+
+                            Text(displayedMessage.isRead ? "Read" : "Unread")
+                                .font(.caption2.weight(.medium))
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(displayedMessage.isRead ? Color.secondary.opacity(0.12) : Color.blue.opacity(0.15))
+                                .foregroundColor(displayedMessage.isRead ? Color.secondary : Color.blue)
+                                .clipShape(Capsule())
                         }
                         .font(.subheadline)
 
