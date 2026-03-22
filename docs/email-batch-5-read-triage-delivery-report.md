@@ -1,8 +1,11 @@
 # Batch 5: Read / Triage Experience — Delivery Report
 
-**Branch:** `stew/gus/1e2b9646`
-**Base:** `7d96742` (test/docs: command context tests and batch-3 verification checklist)
-**Head SHA:** `0531909`
+> **Merge pointer (2026-03-22):** The same read/triage implementation stack was **merged to `main` from** **`stew/gus/5245b29e`** as the **Batch 5 read/triage checkpoint** (includes triage context chip commit `b40974b` and tests).  
+> **Batch 5 Slice 2** (command bar + reading flow cohesion) is **still pending** — see [`email-batch-5-slice-2-pending.md`](email-batch-5-slice-2-pending.md).
+
+**Original report branch:** `stew/gus/1e2b9646`  
+**Base:** `7d96742` (test/docs: command context tests and batch-3 verification checklist)  
+**Original head SHA:** `0531909`  
 **Date:** 2026-03-21
 
 ---
@@ -124,9 +127,9 @@ All commands executed on `2026-03-21` against branch `stew/gus/1e2b9646` at HEAD
 
 ## Remaining Gaps
 
-- **None.** All six verification commands pass with exit code 0. All five Batch 5 test suites pass. Build is clean. All acceptance criteria are satisfied.
-- Integration-level testing (full inbox flow with a live IMAP backend) is outside the scope of this batch and relies on manual QA.
-- No product code changes were needed; verification confirms behavioral contracts hold.
+- **Batch 5 read/triage milestones (M1–M5 in this document):** As of the original verification date, behavioral contracts for this slice were satisfied; re-run tests after merges from other work.
+- **Batch 5 Slice 2 (command bar + reading flow cohesion):** **Still open.** Not covered by this report’s code paths. See [`email-batch-5-slice-2-pending.md`](email-batch-5-slice-2-pending.md).
+- Integration-level testing (full inbox flow with a live IMAP backend) remains manual QA.
 
 ---
 

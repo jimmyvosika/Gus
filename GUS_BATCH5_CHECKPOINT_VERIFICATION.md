@@ -1,5 +1,7 @@
 # Gus Batch 5 Checkpoint Verification
 
+> **Update (2026-03-22):** This checkpoint was **merged to `main` from `stew/gus/5245b29e`** as the **Batch 5 read/triage** merge, **not** as “Slice 2” (command bar). Slice 2 backlog: `docs/email-batch-5-slice-2-pending.md`. The table below still reflects the **original** verification branch naming.
+
 **Verifier:** Automated read-only pass (diff inspection + local `xcodebuild`)  
 **Date:** 2026-03-22  
 
