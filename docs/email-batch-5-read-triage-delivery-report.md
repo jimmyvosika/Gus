@@ -85,7 +85,7 @@
 
 ### M5 — Verification & Delivery (Lightweight Polish)
 
-**Status:** Implemented as refinement. No new feature code was added. Verification confirms all behavioral contracts from M1–M4 hold. Lightweight polish consists of documentation updates, evidence capture, and branch normalization to the required stream branch `stew/gus/1e2b9646`. All acceptance criteria are satisfied by the existing implementation.
+**Status:** Implemented as refinement. No new feature code was added. Verification confirms all behavioral contracts from M1–M4 hold. Lightweight polish consists of documentation updates, evidence capture, and branch normalization to the required stream branch `stew/gus/1e2b9646`. Acceptance criteria for read/triage milestones M1–M4 are satisfied; **Batch 5 Slice 2 (command bar + reading flow cohesion) remains pending.**
 
 ---
 

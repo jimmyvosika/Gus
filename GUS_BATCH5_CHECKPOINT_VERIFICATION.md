@@ -141,11 +141,11 @@ Caveat: the checked-in delivery report still names branch `stew/gus/1e2b9646` an
 
 ## 9. Recommendation
 
-**Merge as Batch 5 Slice 1** (after **full** `xcodebuild test` on your integration branch and a **short manual pass** using the five checks above).
+**Merge as Batch 5 Read/Triage Checkpoint (Slice 1.5)** (after **full** `xcodebuild test` on your integration branch and a **short manual pass** using the five checks above). **This is not Slice 2 closure.**
 
-Rationale: Implementation is **real**, **scoped**, and **green** on the focused suites plus build. Remaining work is **documentation sync** (delivery report header), optional **command-bar** slice for stricter Batch 5 completeness, and **full test matrix** before production merge.
+Rationale: Implementation is **real**, **scoped**, and **green** on the focused suites plus build. Remaining work is **documentation sync** (delivery report header), **pending command-bar slice** (required for Batch 5 Slice 2 completion), and **full test matrix** before production merge.
 
-**Not recommended:** Rework before continuing — no evidence from diff or tests that core approach is wrong; iterate forward on `main` or a follow-up branch for M5/command-bar polish.
+**Not recommended:** Rework before continuing — no evidence from diff or tests that core approach is wrong; iterate forward on `main` or a follow-up branch for Slice 2 command-bar work.
 
 ---
 
