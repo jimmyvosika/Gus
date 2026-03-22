@@ -796,6 +796,13 @@ final class TaskIntakeViewModel: @unchecked Sendable {
         activityLog.append(entry)
     }
 
+    /// Audio cues may be invoked from pipeline async work; `NSSound` must run on the main actor.
+    private func playSoundCue(_ event: SoundCueEvent) {
+        Task { @MainActor in
+            SoundCuePlayer.play(event)
+        }
+    }
+
     /// Convenience reference for PipelineObserver conformance
     private var observer: PipelineObserver? { self }
 }
@@ -821,6 +828,19 @@ extension TaskIntakeViewModel: PipelineObserver {
         case .waitingOnSubtasks: "Waiting for subtasks..."
         }
         appendActivity(.milestone, friendlyName, devDetail: "Phase: \(phase.rawValue)")
+
+        switch phase {
+        case .handoff:
+            playSoundCue(.agentHandoff)
+        case .awaitingHuman:
+            playSoundCue(.humanNeeded)
+        case .completed:
+            playSoundCue(.taskComplete)
+        case .failed:
+            playSoundCue(.pipelineError)
+        default:
+            break
+        }
     }
 
     func pipelineDidSendAPIRequest(provider: LLMProvider, model: String, promptTokens: Int, taskID: UUID) {
@@ -856,6 +876,7 @@ extension TaskIntakeViewModel: PipelineObserver {
 
     func pipelineDidEncounterError(_ error: String, taskID: UUID) {
         appendActivity(.error, error)
+        playSoundCue(.pipelineError)
     }
 
     func pipelineDidRecordCost(taskCents: Double, dailyCents: Double, taskID: UUID) {
@@ -873,6 +894,9 @@ extension TaskIntakeViewModel: PipelineObserver {
 
     func intakeDidGenerateQuestions(_ count: Int, round: Int, taskID: UUID) {
         appendActivity(.dev, "Generated \(count) questions (round \(round))")
+        if count > 0 {
+            playSoundCue(.humanNeeded)
+        }
     }
 
     func intakeDidReceiveAnswer(question: String, answer: String, taskID: UUID) {

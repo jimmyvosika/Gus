@@ -9,7 +9,12 @@ final class AgentPipeline: @unchecked Sendable {
     private let questionRouter: QuestionRouter
     private let logger = Logger(subsystem: "com.gus", category: "AgentPipeline")
 
-    private(set) var phase: Phase = .intelligence
+    private(set) var phase: Phase = .intelligence {
+        didSet {
+            guard oldValue != phase, phase == .failed else { return }
+            observer?.pipelineDidChangePhase(.failed, taskID: taskID)
+        }
+    }
     var isPaused: Bool = false
     var costGuard: CostGuard = CostGuard()
     var circuitBreaker: CircuitBreaker = CircuitBreaker()
