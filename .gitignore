@@ -1,4 +1,8 @@
 .DS_Store
+
+# Stew / local orchestrator (runtime only)
+.claw-orchestrator/
+
 build/
 *.xcodeproj/xcuserdata/
 *.xcodeproj/project.xcworkspace/xcuserdata/
