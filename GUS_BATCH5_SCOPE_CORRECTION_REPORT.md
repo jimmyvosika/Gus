@@ -2,7 +2,7 @@
 
 **Date:** 2026-03-22  
 **Branch:** `stew/gus/e7ea9d97` (created from `main` at `f2b1ca2`)  
-**Current HEAD:** `4ac11e3`  
+**Current HEAD:** `79e6288`  
 **Truthful checkpoint label:** **Batch 5 Read/Triage Checkpoint (Slice 1.5)**
 
 ---
@@ -84,7 +84,7 @@ See `docs/email-batch-5-slice-2-pending.md` for the full Slice 2 backlog.
 |------|-------|
 | Current branch | `stew/gus/e7ea9d97` |
 | Created from | `main` at `f2b1ca2` |
-| Commits on this branch | `f2b1ca2` — initial relabel; `4ac11e3` — scope correction relabel; this commit — finalization |
+| Commits on this branch | `f2b1ca2` — initial relabel; `4ac11e3` — scope correction relabel; `79e6288` — finalization |
 | Merge status | Clean — no conflicts (branched from current `main` HEAD) |
 | Conflict risk | Minimal — only markdown files changed |
 | Merge recommendation | Merge as Batch 5 checkpoint/partial progress; Slice 2 (command bar + reading flow cohesion) remains pending |
