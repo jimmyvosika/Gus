@@ -71,6 +71,15 @@ final class EmailCommandBarViewModel {
     /// Downstream UI uses these to preserve reading continuity when acted-on rows disappear.
     private(set) var lastAffectedProviderMessageIDs: [String] = []
 
+    /// Reading-state context for the active message (set by parent when selection changes).
+    var isActiveMessageRead: Bool = true
+    var isActiveMessageStarred: Bool = false
+
+    /// Ephemeral note shown after a command moves focus (e.g. "Focus advanced to next message").
+    /// Auto-cleared after a short delay so it doesn't persist across unrelated actions.
+    var postCommandContinuityNote: String?
+    private var continuityNoteClearTask: Task<Void, Never>?
+
     /// Max messages passed into command interpretation context (performance / prompt bounds).
     static let maxCommandContextEmails = 200
 
@@ -208,6 +217,7 @@ final class EmailCommandBarViewModel {
     func submit() {
         guard !inputText.trimmingCharacters(in: .whitespaces).isEmpty else { return }
         clearPostActionClarityHint()
+        clearPostCommandContinuityNote()
         let command = inputText
         inputText = ""
         isProcessing = true
@@ -777,7 +787,9 @@ final class EmailCommandBarViewModel {
             } else {
                 commandScopeSummary = "From: \(truncSender) — \(truncSubject)"
             }
-            commandScopeDetail = "Commands act on the active message unless you select multiple."
+            let readState = isActiveMessageRead ? "read" : "unread"
+            let starNote = isActiveMessageStarred ? ", starred" : ""
+            commandScopeDetail = "Commands act on the active message (\(readState)\(starNote)) unless you select multiple."
         } else {
             let folderLabel = currentFolderName
             if currentFolderCount > 0 {
@@ -786,6 +798,47 @@ final class EmailCommandBarViewModel {
                 commandScopeSummary = folderLabel
             }
             commandScopeDetail = "Commands apply to all visible messages in \(folderLabel)."
+        }
+    }
+
+    /// Placeholder text that reflects current command scope so the user knows what a command will target.
+    var dynamicPlaceholder: String {
+        if multiSelectMessageCount > 1 {
+            return "Act on \(multiSelectMessageCount) selected messages, or type a command\u{2026}"
+        } else if let sender = selectedEmailSender {
+            let truncSender = Self.safeTruncate(sender, limit: 20)
+            return "Act on \(truncSender)\u{2019}s message, or type a command\u{2026}"
+        }
+        return "Triage, search, or ask anything about your email\u{2026}"
+    }
+
+    /// Called by inbox after post-command focus preservation to surface where reading landed.
+    func applyPostCommandContinuityNote(advancedToSender: String?, removedCount: Int) {
+        guard removedCount > 0 else {
+            postCommandContinuityNote = nil
+            return
+        }
+        if let sender = advancedToSender {
+            let truncSender = Self.safeTruncate(sender, limit: 24)
+            postCommandContinuityNote = "Focus advanced to \(truncSender) after \(removedCount) message\(removedCount == 1 ? "" : "s") removed."
+        } else {
+            postCommandContinuityNote = "All acted-on messages removed. Selection cleared."
+        }
+        scheduleContinuityNoteClear()
+    }
+
+    func clearPostCommandContinuityNote() {
+        continuityNoteClearTask?.cancel()
+        continuityNoteClearTask = nil
+        postCommandContinuityNote = nil
+    }
+
+    private func scheduleContinuityNoteClear() {
+        continuityNoteClearTask?.cancel()
+        continuityNoteClearTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(6))
+            guard let self, !Task.isCancelled else { return }
+            self.postCommandContinuityNote = nil
         }
     }
 

@@ -120,18 +120,7 @@ struct EmailInboxView: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: .emailCommandDidExecute)) { _ in
             Task { @MainActor in
-                let priorMessages = viewModel.messages
-                let affectedIDs = commandBarViewModel?.lastAffectedProviderMessageIDs ?? []
-                viewModel.refresh()
-                if !affectedIDs.isEmpty {
-                    viewModel.preserveReadingContinuity(
-                        affectedProviderMessageIDs: affectedIDs,
-                        priorMessages: priorMessages
-                    )
-                    syncCommandBarSelection(ids: viewModel.selectedMessageIDs)
-                }
-                syncCommandBarListContext()
-                Task { await viewModel.syncService.syncAllAccounts() }
+                handlePostCommandExecution()
             }
         }
         .onChange(of: viewModel.messages) { _, newMessages in
@@ -329,6 +318,8 @@ struct EmailInboxView: View {
             commandBarViewModel?.selectedEmailID = selected.providerMessageID
             commandBarViewModel?.selectedEmailSender = selected.fromName
             commandBarViewModel?.selectedEmailSubject = selected.subject
+            commandBarViewModel?.isActiveMessageRead = selected.isRead
+            commandBarViewModel?.isActiveMessageStarred = selected.isStarred
         }
         syncCommandBarListContext()
     }
@@ -346,6 +337,8 @@ struct EmailInboxView: View {
         commandBarViewModel?.selectedEmailID = msg?.providerMessageID
         commandBarViewModel?.selectedEmailSender = msg?.fromName
         commandBarViewModel?.selectedEmailSubject = msg?.subject
+        commandBarViewModel?.isActiveMessageRead = msg?.isRead ?? true
+        commandBarViewModel?.isActiveMessageStarred = msg?.isStarred ?? false
         // Avoid recreating the command bar on every row click — only when the active account must change.
         if let msg {
             if commandBarViewModel?.activeAccountID != msg.accountID {
@@ -359,6 +352,34 @@ struct EmailInboxView: View {
             }
         }
         syncCommandBarListContext()
+    }
+
+    @MainActor
+    private func handlePostCommandExecution() {
+        let priorMessages = viewModel.messages
+        let affectedIDs = commandBarViewModel?.lastAffectedProviderMessageIDs ?? []
+        viewModel.refresh()
+        if !affectedIDs.isEmpty {
+            let affectedSet = Set(affectedIDs)
+            let removedCount = priorMessages
+                .filter { affectedSet.contains($0.providerMessageID) }
+                .filter { msg in !viewModel.messages.contains(where: { $0.id == msg.id }) }
+                .count
+            viewModel.preserveReadingContinuity(
+                affectedProviderMessageIDs: affectedIDs,
+                priorMessages: priorMessages
+            )
+            syncCommandBarSelection(ids: viewModel.selectedMessageIDs)
+            if removedCount > 0 {
+                let newFocusSender = viewModel.selectedMessage?.fromName
+                commandBarViewModel?.applyPostCommandContinuityNote(
+                    advancedToSender: viewModel.selectedMessageIDs.isEmpty ? nil : newFocusSender,
+                    removedCount: removedCount
+                )
+            }
+        }
+        syncCommandBarListContext()
+        Task { await viewModel.syncService.syncAllAccounts() }
     }
 
     private var keyboardShortcutsLayer: some View {

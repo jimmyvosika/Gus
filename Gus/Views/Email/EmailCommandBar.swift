@@ -18,6 +18,23 @@ struct EmailCommandBar: View {
                 scopePresentationRow
             }
 
+            if let continuityNote = viewModel.postCommandContinuityNote {
+                HStack(spacing: 6) {
+                    Image(systemName: "arrow.right.circle.fill")
+                        .font(.system(size: 9))
+                        .foregroundStyle(Color.accentColor.opacity(0.7))
+                    Text(continuityNote)
+                        .font(.system(size: 10))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 14)
+                .padding(.top, 2)
+                .padding(.bottom, 2)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+
             if !viewModel.commandScopeFootnote.isEmpty {
                 Text(viewModel.commandScopeFootnote)
                     .font(.system(size: 10))
@@ -44,6 +61,7 @@ struct EmailCommandBar: View {
         .animation(.easeInOut(duration: 0.2), value: viewModel.toastMessage)
         .animation(.easeInOut(duration: 0.15), value: viewModel.commandScopeFootnote)
         .animation(.easeInOut(duration: 0.15), value: viewModel.commandScopeSummary)
+        .animation(.easeInOut(duration: 0.2), value: viewModel.postCommandContinuityNote)
     }
 
     // MARK: - Input Row
@@ -51,7 +69,7 @@ struct EmailCommandBar: View {
     private var inputRow: some View {
         HStack(alignment: .bottom, spacing: 8) {
             contextChip
-            TextField("Triage, search, or ask anything about your email…", text: $viewModel.inputText, axis: .vertical)
+            TextField(viewModel.dynamicPlaceholder, text: $viewModel.inputText, axis: .vertical)
                 .textFieldStyle(.plain)
                 .font(.system(size: 13))
                 .lineLimit(1...5)

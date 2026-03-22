@@ -184,4 +184,129 @@ final class EmailCommandBarContextTests: XCTestCase {
         XCTAssertTrue(vm.lastAffectedProviderMessageIDs.isEmpty,
                       "Affected IDs should start empty")
     }
+
+    // MARK: - Slice 2: Reading-State-Aware Scope Detail
+
+    func testScopeDetail_includesReadState_whenActiveMessageUnread() throws {
+        let (vm, ctx) = try makeViewModelWithMessageSchema()
+        let aid = UUID()
+        let m = EmailMessage(providerMessageID: "id-unread", accountID: aid)
+        m.fromName = "Bob"
+        m.subject = "Urgent"
+        ctx.insert(m)
+        try ctx.save()
+
+        vm.selectedEmailSender = "Bob"
+        vm.selectedEmailSubject = "Urgent"
+        vm.isActiveMessageRead = false
+        vm.isActiveMessageStarred = false
+        vm.applyListSelectionContext(messages: [m], selectedIDs: [], listMayHaveMore: false)
+
+        XCTAssertTrue(vm.commandScopeDetail.contains("unread"),
+                      "Scope detail must include 'unread' for unread active message; got: \(vm.commandScopeDetail)")
+    }
+
+    func testScopeDetail_includesReadState_whenActiveMessageRead() throws {
+        let (vm, ctx) = try makeViewModelWithMessageSchema()
+        let aid = UUID()
+        let m = EmailMessage(providerMessageID: "id-read", accountID: aid)
+        m.fromName = "Carol"
+        m.subject = "FYI"
+        ctx.insert(m)
+        try ctx.save()
+
+        vm.selectedEmailSender = "Carol"
+        vm.selectedEmailSubject = "FYI"
+        vm.isActiveMessageRead = true
+        vm.isActiveMessageStarred = false
+        vm.applyListSelectionContext(messages: [m], selectedIDs: [], listMayHaveMore: false)
+
+        XCTAssertTrue(vm.commandScopeDetail.contains("read"),
+                      "Scope detail must include 'read' for read active message; got: \(vm.commandScopeDetail)")
+        XCTAssertFalse(vm.commandScopeDetail.contains("starred"),
+                       "Scope detail should not mention 'starred' when not starred; got: \(vm.commandScopeDetail)")
+    }
+
+    func testScopeDetail_includesStarredNote_whenActiveMessageStarred() throws {
+        let (vm, ctx) = try makeViewModelWithMessageSchema()
+        let aid = UUID()
+        let m = EmailMessage(providerMessageID: "id-starred", accountID: aid)
+        m.fromName = "Dave"
+        m.subject = "Important"
+        ctx.insert(m)
+        try ctx.save()
+
+        vm.selectedEmailSender = "Dave"
+        vm.selectedEmailSubject = "Important"
+        vm.isActiveMessageRead = true
+        vm.isActiveMessageStarred = true
+        vm.applyListSelectionContext(messages: [m], selectedIDs: [], listMayHaveMore: false)
+
+        XCTAssertTrue(vm.commandScopeDetail.contains("starred"),
+                      "Scope detail must include 'starred' for starred active message; got: \(vm.commandScopeDetail)")
+    }
+
+    // MARK: - Slice 2: Dynamic Placeholder
+
+    func testDynamicPlaceholder_defaultWhenNoSelection() throws {
+        let (vm, _) = try makeViewModelWithMessageSchema()
+        vm.selectedEmailSender = nil
+        vm.multiSelectMessageCount = 0
+        XCTAssertTrue(vm.dynamicPlaceholder.contains("Triage"),
+                      "Default placeholder should mention triage; got: \(vm.dynamicPlaceholder)")
+    }
+
+    func testDynamicPlaceholder_reflectsActiveMessage() throws {
+        let (vm, _) = try makeViewModelWithMessageSchema()
+        vm.selectedEmailSender = "Alice"
+        vm.multiSelectMessageCount = 0
+        XCTAssertTrue(vm.dynamicPlaceholder.contains("Alice"),
+                      "Placeholder should include active sender; got: \(vm.dynamicPlaceholder)")
+    }
+
+    func testDynamicPlaceholder_reflectsMultiSelect() throws {
+        let (vm, _) = try makeViewModelWithMessageSchema()
+        vm.selectedEmailSender = "Alice"
+        vm.multiSelectMessageCount = 5
+        XCTAssertTrue(vm.dynamicPlaceholder.contains("5"),
+                      "Placeholder should include multi-select count; got: \(vm.dynamicPlaceholder)")
+        XCTAssertFalse(vm.dynamicPlaceholder.contains("Alice"),
+                       "Multi-select placeholder should not include sender; got: \(vm.dynamicPlaceholder)")
+    }
+
+    // MARK: - Slice 2: Post-Command Continuity Note
+
+    func testPostCommandContinuityNote_setsWhenAdvanced() throws {
+        let (vm, _) = try makeViewModelWithMessageSchema()
+        vm.applyPostCommandContinuityNote(advancedToSender: "Eve", removedCount: 3)
+        XCTAssertNotNil(vm.postCommandContinuityNote)
+        XCTAssertTrue(vm.postCommandContinuityNote?.contains("Eve") == true,
+                      "Continuity note should reference new focus sender; got: \(vm.postCommandContinuityNote ?? "nil")")
+        XCTAssertTrue(vm.postCommandContinuityNote?.contains("3") == true,
+                      "Continuity note should include removed count; got: \(vm.postCommandContinuityNote ?? "nil")")
+    }
+
+    func testPostCommandContinuityNote_setsWhenNoFocusRemains() throws {
+        let (vm, _) = try makeViewModelWithMessageSchema()
+        vm.applyPostCommandContinuityNote(advancedToSender: nil, removedCount: 2)
+        XCTAssertNotNil(vm.postCommandContinuityNote)
+        XCTAssertTrue(vm.postCommandContinuityNote?.lowercased().contains("cleared") == true,
+                      "Continuity note should say selection cleared; got: \(vm.postCommandContinuityNote ?? "nil")")
+    }
+
+    func testPostCommandContinuityNote_nilWhenNothingRemoved() throws {
+        let (vm, _) = try makeViewModelWithMessageSchema()
+        vm.applyPostCommandContinuityNote(advancedToSender: "Frank", removedCount: 0)
+        XCTAssertNil(vm.postCommandContinuityNote,
+                     "Continuity note should be nil when nothing was removed")
+    }
+
+    func testPostCommandContinuityNote_clearedOnSubmit() throws {
+        let (vm, _) = try makeViewModelWithMessageSchema()
+        vm.applyPostCommandContinuityNote(advancedToSender: "Gina", removedCount: 1)
+        XCTAssertNotNil(vm.postCommandContinuityNote)
+        vm.clearPostCommandContinuityNote()
+        XCTAssertNil(vm.postCommandContinuityNote,
+                     "Continuity note must be nil after clearPostCommandContinuityNote()")
+    }
 }
