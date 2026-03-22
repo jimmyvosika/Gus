@@ -14,6 +14,10 @@ struct EmailCommandBar: View {
 
             inputRow
 
+            if !viewModel.commandScopeSummary.isEmpty {
+                scopePresentationRow
+            }
+
             if !viewModel.commandScopeFootnote.isEmpty {
                 Text(viewModel.commandScopeFootnote)
                     .font(.system(size: 10))
@@ -39,6 +43,7 @@ struct EmailCommandBar: View {
         .animation(.easeInOut(duration: 0.2), value: viewModel.response != nil)
         .animation(.easeInOut(duration: 0.2), value: viewModel.toastMessage)
         .animation(.easeInOut(duration: 0.15), value: viewModel.commandScopeFootnote)
+        .animation(.easeInOut(duration: 0.15), value: viewModel.commandScopeSummary)
     }
 
     // MARK: - Input Row
@@ -115,6 +120,39 @@ struct EmailCommandBar: View {
         .padding(.horizontal, 8)
         .padding(.vertical, 4)
         .background(.quaternary, in: Capsule())
+    }
+
+    private var scopePresentationRow: some View {
+        HStack(spacing: 6) {
+            Image(systemName: scopeIcon)
+                .font(.system(size: 9))
+                .foregroundStyle(.tertiary)
+            Text(viewModel.commandScopeSummary)
+                .font(.system(size: 10, weight: .medium))
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+            Text("·")
+                .font(.system(size: 10))
+                .foregroundStyle(.quaternary)
+            Text(viewModel.commandScopeDetail)
+                .font(.system(size: 10))
+                .foregroundStyle(.tertiary)
+                .lineLimit(1)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 14)
+        .padding(.top, 2)
+        .padding(.bottom, 4)
+    }
+
+    private var scopeIcon: String {
+        if viewModel.multiSelectMessageCount > 1 {
+            return "checklist"
+        } else if viewModel.selectedEmailSender != nil {
+            return "envelope.open.fill"
+        } else {
+            return "tray.fill"
+        }
     }
 
     private var chipLabel: String {

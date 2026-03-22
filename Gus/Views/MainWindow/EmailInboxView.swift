@@ -120,7 +120,17 @@ struct EmailInboxView: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: .emailCommandDidExecute)) { _ in
             Task { @MainActor in
+                let priorMessages = viewModel.messages
+                let affectedIDs = commandBarViewModel?.lastAffectedProviderMessageIDs ?? []
                 viewModel.refresh()
+                if !affectedIDs.isEmpty {
+                    viewModel.preserveReadingContinuity(
+                        affectedProviderMessageIDs: affectedIDs,
+                        priorMessages: priorMessages
+                    )
+                    syncCommandBarSelection(ids: viewModel.selectedMessageIDs)
+                }
+                syncCommandBarListContext()
                 Task { await viewModel.syncService.syncAllAccounts() }
             }
         }

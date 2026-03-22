@@ -60,6 +60,17 @@ final class EmailCommandBarViewModel {
     /// Honest, concise note about which messages natural-language commands can see (list cap, selection, load more).
     var commandScopeFootnote: String = ""
 
+    // MARK: - Command Scope Presentation (Slice 2)
+
+    /// Truth-based primary scope label: "3 selected", "From: Alice — Re: Hello", or "Inbox (42 messages)".
+    var commandScopeSummary: String = ""
+    /// Concise secondary detail explaining precedence or what the command will act on.
+    var commandScopeDetail: String = ""
+
+    /// Provider message IDs affected by the last `executeAll` run.
+    /// Downstream UI uses these to preserve reading continuity when acted-on rows disappear.
+    private(set) var lastAffectedProviderMessageIDs: [String] = []
+
     /// Max messages passed into command interpretation context (performance / prompt bounds).
     static let maxCommandContextEmails = 200
 
@@ -456,6 +467,7 @@ final class EmailCommandBarViewModel {
         guard let executor else { return }
         lastPostActionLedgerRecordIDs = []
         lastTraceDecisionRecordID = nil
+        lastAffectedProviderMessageIDs = []
         var ledgerIDsThisRun: [UUID] = []
         var anySuccess = false
         var affectedResourceIDs: [String] = []
@@ -501,6 +513,7 @@ final class EmailCommandBarViewModel {
         let partialMixedSteps = multiStep && ledgerResults.contains(where: \.succeeded) && ledgerResults.contains(where: { !$0.succeeded })
         
         lastPostActionLedgerRecordIDs = ledgerIDsThisRun
+        lastAffectedProviderMessageIDs = affectedResourceIDs
 
         // Update decision record with actual execution outcome and affected resources
         if var record = decisionRecord, let persistence = decisionPersistence {
@@ -647,10 +660,23 @@ final class EmailCommandBarViewModel {
         }
     }
 
+    /// Describes what the command actually acted on for post-action clarity.
+    private var postActionScopeClause: String {
+        if multiSelectMessageCount > 1 {
+            return "Acted on \(multiSelectMessageCount) selected messages"
+        } else if let sender = selectedEmailSender {
+            let truncSender = Self.safeTruncate(sender, limit: 24)
+            return "Acted on active message from \(truncSender)"
+        } else {
+            return "Acted on \(currentFolderName) list"
+        }
+    }
+
     /// After a command run: headline + how to open log / decision trace.
     private func applyPostActionClarityAfterExecute(summary: String, anySuccess: Bool, cognitiveTraceId: UUID?, partialMixedSteps: Bool) {
         let routeWord = lastRouteType.rawValue.capitalized
         let conf = Self.confidenceBandLabel(for: lastConfidence)
+        let scopeClause = postActionScopeClause
         let outcome: EmailPostActionClarityHint.Outcome
         let headline: String
         let detail: String
@@ -658,21 +684,21 @@ final class EmailCommandBarViewModel {
         if partialMixedSteps {
             outcome = .partial
             headline = summary.isEmpty ? "Partly completed" : summary
-            detail = "Some steps applied and some did not. Activity log shows each row; Decision trace explains routing when available."
+            detail = "\(scopeClause). Some steps applied and some did not. Activity log shows each row."
         } else if anySuccess {
             outcome = .success
             headline = summary.isEmpty ? "Command finished" : summary
             if cognitiveTraceId != nil {
-                detail = "Cognitive routing (\(routeWord), \(conf) confidence). Activity log: mailbox changes. Decision trace: model routing and quality when recorded."
+                detail = "\(scopeClause) via cognitive routing (\(routeWord), \(conf) confidence). Activity log: mailbox changes."
             } else if lastRouteType == .skill {
-                detail = "Skill shortcut matched your command. Activity log lists what changed."
+                detail = "\(scopeClause). Skill shortcut matched your command."
             } else {
-                detail = "Route: \(routeWord) · \(conf) confidence. Open Activity log to review this run."
+                detail = "\(scopeClause). Route: \(routeWord) · \(conf) confidence."
             }
         } else {
             outcome = .noChange
             headline = "Nothing changed"
-            detail = "No messages were affected. If you expected moves or deletes, check the folder scope and try again. Activity log still lists this run."
+            detail = "\(scopeClause), but no messages were affected. Check the folder scope and try again."
         }
 
         let canTrace = cognitiveTraceId != nil && cognitiveSettings.useCognitiveLayerForEmail
@@ -730,6 +756,42 @@ final class EmailCommandBarViewModel {
             }
             commandScopeFootnote = parts.joined(separator: " ")
         }
+        recomputeScopePresentation()
+    }
+
+    /// Recomputes `commandScopeSummary` and `commandScopeDetail` from current context.
+    /// Precedence: multi-select selection > active message > list context.
+    func recomputeScopePresentation() {
+        if multiSelectMessageCount > 1 {
+            commandScopeSummary = "\(multiSelectMessageCount) selected"
+            if let sender = selectedEmailSender {
+                commandScopeDetail = "Selection overrides active message (\(Self.safeTruncate(sender, limit: 28)))"
+            } else {
+                commandScopeDetail = "Commands apply to your selection, not the full list."
+            }
+        } else if let sender = selectedEmailSender {
+            let truncSender = Self.safeTruncate(sender, limit: 30)
+            let truncSubject = Self.safeTruncate(selectedEmailSubject ?? "", limit: 36)
+            if truncSubject.isEmpty {
+                commandScopeSummary = "From: \(truncSender)"
+            } else {
+                commandScopeSummary = "From: \(truncSender) — \(truncSubject)"
+            }
+            commandScopeDetail = "Commands act on the active message unless you select multiple."
+        } else {
+            let folderLabel = currentFolderName
+            if currentFolderCount > 0 {
+                commandScopeSummary = "\(folderLabel) (\(currentFolderCount) messages)"
+            } else {
+                commandScopeSummary = folderLabel
+            }
+            commandScopeDetail = "Commands apply to all visible messages in \(folderLabel)."
+        }
+    }
+
+    private static func safeTruncate(_ text: String, limit: Int) -> String {
+        guard text.count > limit else { return text }
+        return String(text.prefix(limit - 1)) + "…"
     }
 
     private func buildContext() -> EmailCommandContext {

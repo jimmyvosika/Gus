@@ -487,6 +487,32 @@ final class EmailInboxViewModel {
         }
     }
 
+    // MARK: - Post-Command Reading Continuity
+
+    /// Preserves reading continuity after command mutations by advancing focus when
+    /// acted-on rows disappear from the list after a refresh.
+    ///
+    /// Call after `refresh()` when command-bar actions have removed messages.
+    /// Reuses `advanceFocusAfterRemoval` semantics so the user's reading flow
+    /// continues at the next natural row rather than dead-ending.
+    @MainActor
+    func preserveReadingContinuity(affectedProviderMessageIDs: [String], priorMessages: [EmailMessage]) {
+        guard !affectedProviderMessageIDs.isEmpty else { return }
+        let affectedSet = Set(affectedProviderMessageIDs)
+        let removedIDs = Set(
+            priorMessages
+                .filter { affectedSet.contains($0.providerMessageID) }
+                .filter { msg in !messages.contains(where: { $0.id == msg.id }) }
+                .map(\.id)
+        )
+        guard !removedIDs.isEmpty else { return }
+
+        for id in removedIDs {
+            selectedMessageIDs.remove(id)
+        }
+        advanceFocusAfterRemoval(of: removedIDs, priorList: priorMessages)
+    }
+
     // MARK: - Actions
 
     /// - Parameter refreshList: When `true` (default), re-queries the database so

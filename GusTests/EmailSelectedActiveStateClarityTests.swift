@@ -199,6 +199,30 @@ final class EmailSelectedActiveStateClarityTests: XCTestCase {
                       "Newly focused message must be read (regression guard)")
     }
 
+    // MARK: - Slice 2: Post-command continuity auto-reads focused message
+
+    func testPreserveReadingContinuity_autoReadsNewlyFocusedMessage() {
+        let msg1 = makeMessage(providerID: "prov-1", subject: "A", isRead: true)
+        let msg2 = makeMessage(providerID: "prov-2", subject: "B", isRead: false)
+        let msg3 = makeMessage(providerID: "prov-3", subject: "C", isRead: false)
+        viewModel.messages = [msg1, msg2, msg3]
+        viewModel.selectedMessageIDs = [msg2.id]
+
+        let priorMessages = viewModel.messages
+
+        viewModel.messages = [msg1, msg3]
+
+        viewModel.preserveReadingContinuity(
+            affectedProviderMessageIDs: ["prov-2"],
+            priorMessages: priorMessages
+        )
+
+        XCTAssertEqual(viewModel.selectedMessageIDs, [msg3.id],
+                       "Focus must advance to msg3")
+        XCTAssertTrue(msg3.isRead,
+                      "Newly focused message must be auto-marked read (reading continuity)")
+    }
+
     // MARK: - Read state is synchronous (optimistic)
 
     func testReadStateIsSetSynchronously() {

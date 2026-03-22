@@ -418,6 +418,108 @@ final class EmailListDetailFocusCohesionTests: XCTestCase {
                       "M3b: active message must be present in the visible list")
     }
 
+    // MARK: - Slice 2: preserveReadingContinuity after command mutations
+
+    func testPreserveReadingContinuity_advancesFocus_whenActedOnRowDisappears() {
+        let msg1 = makeMessage(providerID: "prov-1", subject: "A")
+        let msg2 = makeMessage(providerID: "prov-2", subject: "B")
+        let msg3 = makeMessage(providerID: "prov-3", subject: "C")
+        viewModel.messages = [msg1, msg2, msg3]
+        viewModel.selectedMessageIDs = [msg2.id]
+
+        let priorMessages = viewModel.messages
+
+        viewModel.messages = [msg1, msg3]
+
+        viewModel.preserveReadingContinuity(
+            affectedProviderMessageIDs: ["prov-2"],
+            priorMessages: priorMessages
+        )
+
+        XCTAssertEqual(viewModel.selectedMessageIDs.count, 1,
+                       "Exactly one row should be focused after continuity")
+        XCTAssertTrue(viewModel.selectedMessageIDs.contains(msg3.id),
+                      "Focus should advance to the next row (C)")
+        XCTAssertFalse(viewModel.selectedMessageIDs.contains(msg2.id),
+                       "Removed message must not remain in selection")
+    }
+
+    func testPreserveReadingContinuity_noOp_whenActedOnRowStillPresent() {
+        let msg1 = makeMessage(providerID: "prov-1", subject: "A")
+        let msg2 = makeMessage(providerID: "prov-2", subject: "B")
+        viewModel.messages = [msg1, msg2]
+        viewModel.selectedMessageIDs = [msg1.id]
+
+        let priorMessages = viewModel.messages
+
+        viewModel.preserveReadingContinuity(
+            affectedProviderMessageIDs: ["prov-1"],
+            priorMessages: priorMessages
+        )
+
+        XCTAssertEqual(viewModel.selectedMessageIDs, [msg1.id],
+                       "When acted-on row still exists, selection should not change")
+    }
+
+    func testPreserveReadingContinuity_emptyAffectedIDs_noOp() {
+        let msg1 = makeMessage(providerID: "prov-1", subject: "A")
+        viewModel.messages = [msg1]
+        viewModel.selectedMessageIDs = [msg1.id]
+
+        let priorMessages = viewModel.messages
+
+        viewModel.preserveReadingContinuity(
+            affectedProviderMessageIDs: [],
+            priorMessages: priorMessages
+        )
+
+        XCTAssertEqual(viewModel.selectedMessageIDs, [msg1.id],
+                       "Empty affected IDs should be a no-op")
+    }
+
+    func testPreserveReadingContinuity_multipleRemovals_advancesToCorrectRow() {
+        let msg1 = makeMessage(providerID: "prov-1", subject: "A")
+        let msg2 = makeMessage(providerID: "prov-2", subject: "B")
+        let msg3 = makeMessage(providerID: "prov-3", subject: "C")
+        let msg4 = makeMessage(providerID: "prov-4", subject: "D")
+        viewModel.messages = [msg1, msg2, msg3, msg4]
+        viewModel.selectedMessageIDs = [msg2.id]
+
+        let priorMessages = viewModel.messages
+
+        viewModel.messages = [msg1, msg4]
+
+        viewModel.preserveReadingContinuity(
+            affectedProviderMessageIDs: ["prov-2", "prov-3"],
+            priorMessages: priorMessages
+        )
+
+        XCTAssertEqual(viewModel.selectedMessageIDs.count, 1)
+        XCTAssertTrue(viewModel.selectedMessageIDs.contains(msg4.id),
+                      "Focus should land on the row occupying the position of first removed")
+    }
+
+    func testPreserveReadingContinuity_allRemoved_clearsSelection() {
+        let msg1 = makeMessage(providerID: "prov-1", subject: "A")
+        let msg2 = makeMessage(providerID: "prov-2", subject: "B")
+        viewModel.messages = [msg1, msg2]
+        viewModel.selectedMessageIDs = [msg1.id]
+
+        let priorMessages = viewModel.messages
+
+        viewModel.messages = []
+
+        viewModel.preserveReadingContinuity(
+            affectedProviderMessageIDs: ["prov-1", "prov-2"],
+            priorMessages: priorMessages
+        )
+
+        XCTAssertTrue(viewModel.selectedMessageIDs.isEmpty,
+                      "Selection must clear when all messages are removed")
+        XCTAssertNil(viewModel.selectedMessage,
+                     "No ghost active message when list is empty")
+    }
+
     // MARK: - M3b: multi-select triage empties list — complete state reset
 
     func testMultiSelectTriage_allRemoved_clearsAllState() {
