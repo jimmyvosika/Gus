@@ -1,0 +1,35 @@
+{
+  "files" : [
+    {
+      "description" : "This index",
+      "filename" : "manifest.json"
+    },
+    {
+      "description" : "Role-calibration scenario prompts (stableId + TestPromptCodable fields)",
+      "filename" : "role-calibration-prompts.json"
+    },
+    {
+      "description" : "Pipeline AgentRole seeds: system prompts and metadata for candidate generation",
+      "filename" : "agent-roles.json"
+    },
+    {
+      "description" : "Built-in AgentPersonality definitions (Codable)",
+      "filename" : "personalities.json"
+    },
+    {
+      "description" : "Shared user prompt + per-personality judge system prompts",
+      "filename" : "personality-calibration-prompts.json"
+    },
+    {
+      "description" : "Role-calibration judge rubric, weights, JSON keys, composite formula",
+      "filename" : "role-judge-contract.json"
+    },
+    {
+      "description" : "Human import instructions for Krogi",
+      "filename" : "KROGI_IMPORT.md"
+    }
+  ],
+  "generatedAt" : "2026-03-22T22:07:17Z",
+  "gusExportVersion" : 1,
+  "note" : "Gus has two calibration tracks: role (many prompts × AgentRole, 5-dim judge → 0–100) and personality (one user prompt × AgentPersonality, 1–10 judge). See KROGI_IMPORT.md."
+}

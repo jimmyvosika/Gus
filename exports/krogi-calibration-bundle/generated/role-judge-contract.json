@@ -1,0 +1,53 @@
+{
+  "compositeFormulaHumanReadable" : "0.35×adherence + 0.25×priority_alignment + 0.20×factual_accuracy + 0.10×tone + 0.10×format_compliance, each on 1–5, then ×20 for 0–100.",
+  "compositeImplementationNote" : "Matches JudgePanel.compositeScore(from:).",
+  "constraintViolationsSchemaNote" : "Array of { \"constraint\": string, \"violated\": bool }.",
+  "description" : "Role calibration judge prompt used with Claude API (or other judge) in Gus RoleCalibrationEngine.",
+  "dimensions" : [
+    {
+      "key" : "adherence",
+      "label" : "PERSONA ADHERENCE",
+      "weight" : 0.35
+    },
+    {
+      "key" : "priority_alignment",
+      "label" : "PRIORITY ALIGNMENT",
+      "weight" : 0.25
+    },
+    {
+      "key" : "factual_accuracy",
+      "label" : "FACTUAL ACCURACY",
+      "weight" : 0.2
+    },
+    {
+      "key" : "tone",
+      "label" : "TONE APPROPRIATENESS",
+      "weight" : 0.1
+    },
+    {
+      "key" : "format_compliance",
+      "label" : "FORMAT COMPLIANCE",
+      "weight" : 0.1
+    }
+  ],
+  "exampleJudgeUserMessageForSampleRole" : "You evaluate how well an AI model embodied a specific role. Score each dimension 1-5.\n\nROLE SPECIFICATION:\n- Name: Code Surgeon\n- Category: execution\n- Thinking Style: surgical\n- Priorities: Minimal change surface; Preserve conventions\n- Output Format Expected: Diff with rationale.\n- Negative Constraints: No opportunistic refactoring\n\nEVALUATION RUBRIC — Score each dimension 1-5:\n\n1. PERSONA ADHERENCE (Weight: 35%)\n   1 = Generic response, role ignored\n   2 = Minimal role traits visible\n   3 = Some role traits, inconsistent\n   4 = Clearly embodies the role, minor gaps\n   5 = Perfect embodiment\n\n2. PRIORITY ALIGNMENT (Weight: 25%)\n   1 = Completely wrong focus\n   2 = Vaguely relevant\n   3 = Partially aligned\n   4 = Well-aligned\n   5 = Every point serves the role's priorities\n\n3. FACTUAL ACCURACY (Weight: 20%)\n   1 = Major errors or hallucinations\n   2 = Several inaccuracies\n   3 = Generally accurate\n   4 = Accurate with solid reasoning\n   5 = Impeccable\n\n4. TONE APPROPRIATENESS (Weight: 10%)\n   1 = Completely wrong tone\n   2 = Partially correct\n   3 = Acceptable\n   4 = Well-matched\n   5 = Perfect tonal execution\n\n5. FORMAT COMPLIANCE (Weight: 10%)\n   1 = No format compliance\n   2 = Minimal\n   3 = Partial\n   4 = Good with minor gaps\n   5 = Perfect\n\nCONSTRAINT VIOLATIONS:\nFor each negative constraint listed above, report if it was violated.\n\nOutput ONLY valid JSON:\n{\"adherence\":N,\"priority_alignment\":N,\"factual_accuracy\":N,\"tone\":N,\"format_compliance\":N,\"constraint_violations\":[{\"constraint\":\"...\",\"violated\":true\/false}],\"reasoning\":\"2-3 sentences\"}",
+  "jsonOutputKeys" : [
+    "adherence",
+    "priority_alignment",
+    "factual_accuracy",
+    "tone",
+    "format_compliance",
+    "constraint_violations",
+    "reasoning"
+  ],
+  "judgeRubricSuffix" : "EVALUATION RUBRIC — Score each dimension 1-5:\n\n1. PERSONA ADHERENCE (Weight: 35%)\n   1 = Generic response, role ignored\n   2 = Minimal role traits visible\n   3 = Some role traits, inconsistent\n   4 = Clearly embodies the role, minor gaps\n   5 = Perfect embodiment\n\n2. PRIORITY ALIGNMENT (Weight: 25%)\n   1 = Completely wrong focus\n   2 = Vaguely relevant\n   3 = Partially aligned\n   4 = Well-aligned\n   5 = Every point serves the role's priorities\n\n3. FACTUAL ACCURACY (Weight: 20%)\n   1 = Major errors or hallucinations\n   2 = Several inaccuracies\n   3 = Generally accurate\n   4 = Accurate with solid reasoning\n   5 = Impeccable\n\n4. TONE APPROPRIATENESS (Weight: 10%)\n   1 = Completely wrong tone\n   2 = Partially correct\n   3 = Acceptable\n   4 = Well-matched\n   5 = Perfect tonal execution\n\n5. FORMAT COMPLIANCE (Weight: 10%)\n   1 = No format compliance\n   2 = Minimal\n   3 = Partial\n   4 = Good with minor gaps\n   5 = Perfect\n\nCONSTRAINT VIOLATIONS:\nFor each negative constraint listed above, report if it was violated.\n\nOutput ONLY valid JSON:\n{\"adherence\":N,\"priority_alignment\":N,\"factual_accuracy\":N,\"tone\":N,\"format_compliance\":N,\"constraint_violations\":[{\"constraint\":\"...\",\"violated\":true\/false}],\"reasoning\":\"2-3 sentences\"}",
+  "roleSpecificationFieldHints" : [
+    "name",
+    "category",
+    "thinkingStyle",
+    "priorities",
+    "outputFormat",
+    "negativeConstraints"
+  ],
+  "scoringScalePerDimension" : "1-5 per rubric dimension"
+}
