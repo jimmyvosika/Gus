@@ -183,6 +183,11 @@
 		5A0015471F37114E40DAA86D /* PersonalityRegistry.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00620A0312F6C587D34F5F3B /* PersonalityRegistry.swift */; };
 		5A20D1C2FD562D7D7109E0E6 /* AgentRoleGalleryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7F68023CB52E2107ED60176B /* AgentRoleGalleryView.swift */; };
 		5A264C885CC2700585EDF019 /* PersonalityCalibrationEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 64B07C0192778A5190C442C8 /* PersonalityCalibrationEngine.swift */; };
+		E99A1B2C3D4E5F60718293A5 /* KrogiCalibrationExportModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = E99A1B2C3D4E5F60718293A4 /* KrogiCalibrationExportModels.swift */; };
+		E99A1B2C3D4E5F60718293A7 /* KrogiCalibrationExportBuilder.swift in Sources */ = {isa = PBXBuildFile; fileRef = E99A1B2C3D4E5F60718293A6 /* KrogiCalibrationExportBuilder.swift */; };
+		E99A1B2C3D4E5F60718293A9 /* PersonalityCalibrationPrompts.swift in Sources */ = {isa = PBXBuildFile; fileRef = E99A1B2C3D4E5F60718293A8 /* PersonalityCalibrationPrompts.swift */; };
+		E99A1B2C3D4E5F60718293AB /* KrogiCalibrationImportMarkdown.swift in Sources */ = {isa = PBXBuildFile; fileRef = E99A1B2C3D4E5F60718293AA /* KrogiCalibrationImportMarkdown.swift */; };
+		E99A1B2C3D4E5F60718293AD /* KrogiCalibrationExportTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E99A1B2C3D4E5F60718293AC /* KrogiCalibrationExportTests.swift */; };
 		5AB2A0B884158102DA50CEBA /* BlastRadiusGuardTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9651CD637C0A5A914C640005 /* BlastRadiusGuardTests.swift */; };
 		5AC5A9C7CADC85F2482D5E2E /* TaskChatHeaderView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B848FB810AC843DEAFE45DC4 /* TaskChatHeaderView.swift */; };
 		5CB4744695019AA94A27F089 /* MCPConfigLoader.swift in Sources */ = {isa = PBXBuildFile; fileRef = 209CBECD75480881D903A28E /* MCPConfigLoader.swift */; };
@@ -665,6 +670,11 @@
 		619277BB40F195585017D42B /* AgentRoleSeeder+BrightPink.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AgentRoleSeeder+BrightPink.swift"; sourceTree = "<group>"; };
 		6489668F623DA93E0FACFD4A /* WorkGraphTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkGraphTests.swift; sourceTree = "<group>"; };
 		64B07C0192778A5190C442C8 /* PersonalityCalibrationEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PersonalityCalibrationEngine.swift; sourceTree = "<group>"; };
+		E99A1B2C3D4E5F60718293A4 /* KrogiCalibrationExportModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KrogiCalibrationExportModels.swift; sourceTree = "<group>"; };
+		E99A1B2C3D4E5F60718293A6 /* KrogiCalibrationExportBuilder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KrogiCalibrationExportBuilder.swift; sourceTree = "<group>"; };
+		E99A1B2C3D4E5F60718293A8 /* PersonalityCalibrationPrompts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PersonalityCalibrationPrompts.swift; sourceTree = "<group>"; };
+		E99A1B2C3D4E5F60718293AA /* KrogiCalibrationImportMarkdown.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KrogiCalibrationImportMarkdown.swift; sourceTree = "<group>"; };
+		E99A1B2C3D4E5F60718293AC /* KrogiCalibrationExportTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KrogiCalibrationExportTests.swift; sourceTree = "<group>"; };
 		655504356F4D9743426AAFA6 /* EmailDragLearnSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EmailDragLearnSheet.swift; sourceTree = "<group>"; };
 		66A82789E1FC573B53C73155 /* DraftAttachmentMetadata.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DraftAttachmentMetadata.swift; sourceTree = "<group>"; };
 		66E8BB28610E34D203951C54 /* MCPServerManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MCPServerManager.swift; sourceTree = "<group>"; };
@@ -1232,6 +1242,7 @@
 				136BDFCE344CF2C5B754A791 /* QuestionRouterTests.swift */,
 				76321C49353043B95E19FFE8 /* RefinementTests.swift */,
 				2365288749341E66CB8BA6A6 /* RoleCalibrationTests.swift */,
+				E99A1B2C3D4E5F60718293AC /* KrogiCalibrationExportTests.swift */,
 				271D852A2221716ADDD7ED75 /* RoleRecruitmentServiceTests.swift */,
 				CCDB9EBC51E8FCCEE7E935D7 /* RuleConflictTests.swift */,
 				E293241F6859ED03C2AAB5FF /* RuleTemplateTests.swift */,
@@ -1366,6 +1377,7 @@
 				CFAB1A41A3CABE5A349F37E9 /* CalibrationRun.swift */,
 				0EFAD11487C51BD0C525306E /* CalibrationScore.swift */,
 				EF9D2ABD828F8CAC401E5895 /* CalibrationTestPrompt.swift */,
+				E99A1B2C3D4E5F60718293A4 /* KrogiCalibrationExportModels.swift */,
 				19CCB9EA1D349E8C43E5D877 /* ChannelMessage.swift */,
 				DCDA1EB05692A804C6E41459 /* ComposeAttachment.swift */,
 				7A997EBE67BC4BACFA6CC7F0 /* ConfirmationPattern.swift */,
@@ -1592,6 +1604,7 @@
 				061DEC0307BC4B080076FDA0 /* OllamaService.swift */,
 				335B4869E06B012CB5A5610E /* OutcomeTracker.swift */,
 				64B07C0192778A5190C442C8 /* PersonalityCalibrationEngine.swift */,
+				E99A1B2C3D4E5F60718293A8 /* PersonalityCalibrationPrompts.swift */,
 				CCB97187EC56CD46E41C0F49 /* PersonalityDiscovery.swift */,
 				00620A0312F6C587D34F5F3B /* PersonalityRegistry.swift */,
 				F40FD70590137B1BBD3C68F2 /* PipelineObserver.swift */,
@@ -1610,6 +1623,8 @@
 				35758CC47EAAA7AE147BD1CD /* ReminderService.swift */,
 				59824929F892C9EEB1B4CA59 /* RoleCalibrationEngine.swift */,
 				E073AEB0BCFA985D7B37AB2B /* RoleRecruitmentService.swift */,
+				E99A1B2C3D4E5F60718293A6 /* KrogiCalibrationExportBuilder.swift */,
+				E99A1B2C3D4E5F60718293AA /* KrogiCalibrationImportMarkdown.swift */,
 				D19A3406E17C39F7E1694CC2 /* RuleTemplateProvider.swift */,
 				88D338F5B96996D9B6D9AB2A /* RunnerService.swift */,
 				8FB10DAE715060BCF3CDDAA0 /* ScheduleService.swift */,
@@ -1898,6 +1913,7 @@
 				FDACD1A3852DEDFB8F1B5564 /* QuestionRouterTests.swift in Sources */,
 				FDFBC7EB07F803E7BF62AAED /* RefinementTests.swift in Sources */,
 				BA336562C29DAFADDD797F51 /* RoleCalibrationTests.swift in Sources */,
+				E99A1B2C3D4E5F60718293AD /* KrogiCalibrationExportTests.swift in Sources */,
 				5073814FC7853EBF40D05A00 /* RoleRecruitmentServiceTests.swift in Sources */,
 				FFC54DCFE51FE2B1191D49C7 /* RuleConflictTests.swift in Sources */,
 				57625D61B5B6347B0943FBCA /* RuleTemplateTests.swift in Sources */,
@@ -2003,6 +2019,7 @@
 				E2C9758AE76437D1A442416B /* CalibrationSettingsPane.swift in Sources */,
 				67B922C9B222270088CB1270 /* CalibrationTestBattery.swift in Sources */,
 				9F8A431A56BA090E65C8503D /* CalibrationTestPrompt.swift in Sources */,
+				E99A1B2C3D4E5F60718293A5 /* KrogiCalibrationExportModels.swift in Sources */,
 				B9B0F97C207A775160FBDB0C /* ChannelMessage.swift in Sources */,
 				10848D208B21596F6B9636D2 /* ChannelService.swift in Sources */,
 				23753F73FB59B2F53B3B1743 /* ChatMessageView.swift in Sources */,
@@ -2168,6 +2185,7 @@
 				3F850AF539B3B9FE27B2BF31 /* PersonalityBadgeView.swift in Sources */,
 				9E063FE92136B3CF241B1DB1 /* PersonalityBudget.swift in Sources */,
 				5A264C885CC2700585EDF019 /* PersonalityCalibrationEngine.swift in Sources */,
+				E99A1B2C3D4E5F60718293A9 /* PersonalityCalibrationPrompts.swift in Sources */,
 				70746545627B43EBFD229513 /* PersonalityDiscovery.swift in Sources */,
 				5A0015471F37114E40DAA86D /* PersonalityRegistry.swift in Sources */,
 				DF0377FF931FFC2ED4A4EB8C /* PhaseTransitionView.swift in Sources */,
@@ -2210,6 +2228,8 @@
 				AEB55F025935396400444C55 /* ReplyPreviewView.swift in Sources */,
 				2533DD4DC133E9358FF109D9 /* RoleCalibrationEngine.swift in Sources */,
 				9F28AE45460C9155C911B1B3 /* RoleRecruitmentService.swift in Sources */,
+				E99A1B2C3D4E5F60718293A7 /* KrogiCalibrationExportBuilder.swift in Sources */,
+				E99A1B2C3D4E5F60718293AB /* KrogiCalibrationImportMarkdown.swift in Sources */,
 				13CF8C7511670C774DF00598 /* RuleTemplateProvider.swift in Sources */,
 				32FC8E9D3C0A87B5590EAA5F /* RuleTemplateSheet.swift in Sources */,
 				B36B50730F1355F7A37A7350 /* RunnerService.swift in Sources */,

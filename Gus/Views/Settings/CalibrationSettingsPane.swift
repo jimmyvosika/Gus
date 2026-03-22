@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 import SwiftData
 
@@ -29,6 +30,7 @@ struct CalibrationSettingsPane: View {
     @State private var showCancelSheet = false
     @State private var showClearSheet = false
     @State private var clearConfirmText = ""
+    @State private var krogiExportMessage: String?
 
     private var selectedCell: CalibrationMatrix? {
         guard let id = selectedCellID else { return nil }
@@ -550,6 +552,35 @@ struct CalibrationSettingsPane: View {
                     Text("Calibration engine not connected. Check Ollama is running.")
                         .font(.caption)
                         .foregroundStyle(.red)
+                }
+
+                Divider()
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Krogi / remote calibration")
+                        .font(.subheadline.weight(.medium))
+                    Button("Export Krogi calibration bundle…") {
+                        krogiExportMessage = nil
+                        let panel = NSOpenPanel()
+                        panel.canChooseFiles = false
+                        panel.canChooseDirectories = true
+                        panel.canCreateDirectories = true
+                        panel.prompt = "Export here"
+                        panel.message = "Choose a folder. Gus will write JSON + KROGI_IMPORT.md for Krogi import."
+                        if panel.runModal() == .OK, let url = panel.url {
+                            do {
+                                try KrogiCalibrationExportBuilder.writeBundle(to: url)
+                                krogiExportMessage = "Exported to \(url.path)"
+                            } catch {
+                                krogiExportMessage = "Export failed: \(error.localizedDescription)"
+                            }
+                        }
+                    }
+                    if let msg = krogiExportMessage {
+                        Text(msg)
+                            .font(.caption)
+                            .foregroundStyle(msg.contains("failed") ? Color.red : Color.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
             }
         }

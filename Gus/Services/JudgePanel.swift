@@ -68,6 +68,11 @@ actor JudgePanel {
     }
 
     static func buildJudgePrompt(role: AgentRoleSnapshot) -> String {
+        roleCalibrationRoleSpecificationSection(role: role) + "\n\n" + roleCalibrationJudgeRubricSuffix
+    }
+
+    /// Role-specific header (through negative constraints). Pair with `roleCalibrationJudgeRubricSuffix` for Krogi export.
+    static func roleCalibrationRoleSpecificationSection(role: AgentRoleSnapshot) -> String {
         """
         You evaluate how well an AI model embodied a specific role. Score each dimension 1-5.
 
@@ -78,7 +83,11 @@ actor JudgePanel {
         - Priorities: \(role.priorities.joined(separator: "; "))
         - Output Format Expected: \(role.outputFormat)
         - Negative Constraints: \(role.negativeConstraints.joined(separator: "; "))
+        """
+    }
 
+    /// Rubric + JSON output contract (shared across all roles). Kept in one place for `buildJudgePrompt` and Krogi export.
+    static let roleCalibrationJudgeRubricSuffix: String = """
         EVALUATION RUBRIC — Score each dimension 1-5:
 
         1. PERSONA ADHERENCE (Weight: 35%)
@@ -122,7 +131,6 @@ actor JudgePanel {
         Output ONLY valid JSON:
         {"adherence":N,"priority_alignment":N,"factual_accuracy":N,"tone":N,"format_compliance":N,"constraint_violations":[{"constraint":"...","violated":true/false}],"reasoning":"2-3 sentences"}
         """
-    }
 
     // MARK: - Score Parsing
 
