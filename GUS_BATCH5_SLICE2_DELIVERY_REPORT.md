@@ -3,8 +3,8 @@
 ## Delivery Report
 
 Generated: 2026-03-22T19:26 CDT
-Branch: stew/gus/cd12fea8-evidence-fix
-Commit: 4cac2e3abec40fb2440cf0a37f668e3826d1626f
+Branch: main (merged from stew/gus/cd12fea8-evidence-fix)
+Commit: 5d860b58384a8f11f1394d3815af11f4bc281bcc
 
 ---
 
@@ -140,8 +140,12 @@ Test Suite 'GusTests.xctest' passed at 2026-03-22 19:26:50.666.
 ```
 
 ### Evidence-Fix Commit
-This report rewritten with truthful build/test evidence on branch `stew/gus/cd12fea8-evidence-fix`, then merged to `main`.
+| SHA | Message |
+|-----|---------|
+| `5d860b58384a8f11f1394d3815af11f4bc281bcc` | docs: refresh Batch 5 Slice 2 delivery report with truthful build/test evidence |
 
 ### Final Merge
-- Merge method: (populated after merge below)
-- Final main HEAD: (populated after merge below)
+- Merge method: fast-forward
+- Branch: `stew/gus/cd12fea8-evidence-fix` → `main`
+- Final main HEAD: `5d860b58384a8f11f1394d3815af11f4bc281bcc`
+- Working tree: clean
