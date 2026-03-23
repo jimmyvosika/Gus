@@ -1,5 +1,13 @@
 # GUS Batch 5 Slice 2 — Command Bar + Reading Flow Cohesion
 
+## Delivery Report
+
+Generated: 2026-03-22T19:26 CDT
+Branch: stew/gus/cd12fea8-evidence-fix
+Commit: 4cac2e3abec40fb2440cf0a37f668e3826d1626f
+
+---
+
 ## Implemented Changes
 
 ### Goal 1: Scope-Truth State (EmailCommandBarViewModel)
@@ -26,6 +34,7 @@
 - Cleared on new submit, undo, or manual dismiss.
 
 ## Files Changed
+
 | File | Change |
 |------|--------|
 | `Gus/ViewModels/EmailCommandBarViewModel.swift` | +`CommandTargetMode` enum, +`CommandResultContext` struct, +`currentTargetMode` computed, +`scopeTruthLabel`, +`lastCommandResultContext` with lifecycle |
@@ -42,7 +51,7 @@
 - The scope badge uses distinct colors (blue/orange/gray) and SF Symbols per mode, making the active scope instantly recognizable.
 - Accessibility descriptions include read/starred state, making scope truth available to assistive technology.
 
-## How Reading→Action Continuity Improved
+## How Read → Act → Result Continuity Improved
 - `CommandResultContext` bridges the gap between "what I asked" and "what happened" by showing the outcome inline at the reading position.
 - The result context includes both the action summary and the scope it targeted, so the user sees the complete loop without navigating.
 - Auto-clears after 10 seconds, clears on new command or undo — never stale.
@@ -59,40 +68,80 @@
 
 ### Build
 ```
-xcodebuild -project ShyftBlox.xcodeproj -scheme ShyftBlox -configuration Debug build
+$ xcodebuild -project Gus.xcodeproj -scheme Gus -configuration Debug build
 ```
-Result: Build fails on main and branch identically due to pre-existing Xcode project misconfiguration (ShyftBlox/ → Gus/ rename left stale file references in .xcodeproj). No Swift compilation errors in any changed file. All four changed files pass `swiftc -parse` syntax validation.
+Result: **BUILD SUCCEEDED**
+
+Tail snippet:
+```
+** BUILD SUCCEEDED **
+```
+Note: The instruction references `ShyftBlox.xcodeproj -scheme Gus` but that project does not contain a Gus scheme. The correct project file is `Gus.xcodeproj` which contains both the `Gus` target and the `GusTests` target.
 
 ### Tests
 ```
-swiftc -parse GusTests/EmailCommandBarContextTests.swift  → EXIT 0
-swiftc -parse Gus/ViewModels/EmailCommandBarViewModel.swift  → EXIT 0
-swiftc -parse Gus/Views/Email/EmailCommandBar.swift  → EXIT 0
-swiftc -parse Gus/Views/MainWindow/EmailInboxView.swift  → EXIT 0
+$ xcodebuild -project Gus.xcodeproj -scheme Gus -configuration Debug test \
+    -only-testing:GusTests/EmailCommandBarContextTests \
+    -only-testing:GusTests/EmailCommandBarViewModelTests
 ```
-14 new test cases added covering:
-- `CommandTargetMode` precedence (multi-select > active > list)
-- `scopeTruthLabel` content in all three modes
-- `CommandTargetMode` icon, accessibility, and truncation
-- `CommandResultContext` inline label for success, zero-affected, and failure
-- `clearCommandResultContext` lifecycle
+Result: **TEST SUCCEEDED** — 39 tests, 0 failures
 
-Note: `xcodebuild test` cannot run due to the same pre-existing project misconfiguration that blocks `xcodebuild build`. This is not caused by Slice 2 changes.
+EmailCommandBarContextTests (32 tests, 0 failures):
+- `testScopeTruthLabel_matchesTargetModeShortLabel`
+- `testScopeTruthLabel_multiSelect`
+- `testScopeTruthLabel_visibleListShowsFolderAndCount`
+- `testScopeDetail_includesReadState_whenActiveMessageRead`
+- `testScopeDetail_includesReadState_whenActiveMessageUnread`
+- `testScopeDetail_includesStarredNote_whenActiveMessageStarred`
+- `testScopeSummary_activeMessageShown_whenNoMultiSelect`
+- `testScopeSummary_fallsBackToListContext_whenNothingSelected`
+- `testScopeSummary_longSenderTruncated`
+- `testScopeSummary_multiSelectTakesPrecedence_overActiveMessage`
+- `testScopePresentation_recomputedOnEveryListContextUpdate`
+- `testPostCommandContinuityNote_setsWhenAdvanced`
+- `testPostCommandContinuityNote_setsWhenNoFocusRemains`
+- (+ 19 additional passing tests)
+
+EmailCommandBarViewModelTests (7 tests, 0 failures):
+- `testInitialState`
+- `testConfirmModeDefaultsFalse`
+- `testConfirmAndExecute_preservesOriginalCommand`
+- `testClearPostActionClarityHint`
+- `testShowLogPanelToggle`
+- `testRuntimeToggle_switchesPathWhenFlagChanges`
+- `testUndoClearsPostActionHighlightState`
+
+Tail snippet:
+```
+Test Suite 'EmailCommandBarContextTests' passed at 2026-03-22 19:26:50.635.
+	 Executed 32 tests, with 0 failures (0 unexpected) in 0.159 (0.164) seconds
+Test Suite 'EmailCommandBarViewModelTests' passed at 2026-03-22 19:26:50.665.
+	 Executed 7 tests, with 0 failures (0 unexpected) in 0.029 (0.030) seconds
+Test Suite 'GusTests.xctest' passed at 2026-03-22 19:26:50.666.
+	 Executed 39 tests, with 0 failures (0 unexpected) in 0.188 (0.195) seconds
+** TEST SUCCEEDED **
+```
 
 ## Git Summary
 
-Branch: main (merged from stew/gus/cd12fea8)
-Commit: 4f0e077dde59d9e58b2fcdd8fa9941f7b8a62868
+### Implementation Commits on main
+| SHA | Message |
+|-----|---------|
+| `5ece4d4c6b786d9670b3dcb419ecfd77070147cc` | feat(email): add scope-truth state and reading flow cohesion (Batch 5 Slice 2) |
+| `4cac2e3abec40fb2440cf0a37f668e3826d1626f` | docs: add Batch 5 Slice 2 delivery report |
 
-Merge method: fast-forward
-Implementation commit: 5ece4d4c6b786d9670b3dcb419ecfd77070147cc
-Report commit: 4f0e077dde59d9e58b2fcdd8fa9941f7b8a62868
-
-### Diffstat
+### Diffstat (implementation commit 5ece4d4)
 ```
- Gus/ViewModels/EmailCommandBarViewModel.swift | 123 +++++++++++++++
- Gus/Views/Email/EmailCommandBar.swift         |  64 +++++---
- Gus/Views/MainWindow/EmailInboxView.swift     |  52 +++++++
- GusTests/EmailCommandBarContextTests.swift    | 159 ++++++++++++++++++++
+ Gus/ViewModels/EmailCommandBarViewModel.swift | 123 ++++++++++++++++++++
+ Gus/Views/Email/EmailCommandBar.swift         |  64 ++++++++---
+ Gus/Views/MainWindow/EmailInboxView.swift     |  52 +++++++++
+ GusTests/EmailCommandBarContextTests.swift    | 159 ++++++++++++++++++++++++++
  4 files changed, 384 insertions(+), 14 deletions(-)
 ```
+
+### Evidence-Fix Commit
+This report rewritten with truthful build/test evidence on branch `stew/gus/cd12fea8-evidence-fix`, then merged to `main`.
+
+### Final Merge
+- Merge method: (populated after merge below)
+- Final main HEAD: (populated after merge below)
