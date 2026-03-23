@@ -3,6 +3,67 @@ import Foundation
 import SwiftData
 import OSLog
 
+/// Explicit, user-facing representation of what commands will target.
+/// Three mutually exclusive modes determined by selection and context state.
+enum CommandTargetMode: Equatable {
+    /// Single active message is the command target.
+    case activeMessage(sender: String, subject: String, isRead: Bool, isStarred: Bool)
+    /// Multiple messages selected — commands act on the selection.
+    case multiSelection(count: Int)
+    /// No specific selection — commands act on the visible list.
+    case visibleList(folderName: String, messageCount: Int)
+
+    var shortLabel: String {
+        switch self {
+        case .activeMessage(let sender, _, _, _):
+            let truncated = sender.count > 20 ? String(sender.prefix(19)) + "…" : sender
+            return "Active: \(truncated)"
+        case .multiSelection(let count):
+            return "\(count) selected"
+        case .visibleList(let folder, let count):
+            return count > 0 ? "\(folder) (\(count))" : folder
+        }
+    }
+
+    var accessibilityDescription: String {
+        switch self {
+        case .activeMessage(let sender, let subject, let isRead, let isStarred):
+            let readState = isRead ? "read" : "unread"
+            let star = isStarred ? ", starred" : ""
+            return "Commands target the active message from \(sender) — \(subject) (\(readState)\(star))"
+        case .multiSelection(let count):
+            return "Commands target \(count) selected messages"
+        case .visibleList(let folder, let count):
+            return "Commands target all \(count) visible messages in \(folder)"
+        }
+    }
+
+    var iconName: String {
+        switch self {
+        case .activeMessage: return "envelope.open.fill"
+        case .multiSelection: return "checklist"
+        case .visibleList: return "tray.fill"
+        }
+    }
+}
+
+/// Captures what a command did and what scope it targeted, for inline display near the reading surface.
+struct CommandResultContext: Equatable {
+    let summary: String
+    let targetDescription: String
+    let affectedCount: Int
+    let succeeded: Bool
+
+    var inlineLabel: String {
+        if succeeded {
+            return affectedCount > 0
+                ? "\(summary) · \(targetDescription)"
+                : "No messages affected · \(targetDescription)"
+        }
+        return "Command did not apply · \(targetDescription)"
+    }
+}
+
 /// Bounded post-action clarity for the email command loop (inbox overlay + trace affordances).
 struct EmailPostActionClarityHint: Equatable {
     /// Drives icon, border tone, and copy emphasis across inbox card + toast.
@@ -67,6 +128,29 @@ final class EmailCommandBarViewModel {
     /// Concise secondary detail explaining precedence or what the command will act on.
     var commandScopeDetail: String = ""
 
+    /// Resolved target mode — the single source of truth for what commands will act on.
+    /// UI surfaces this directly so the user always knows the exact scope before typing.
+    var currentTargetMode: CommandTargetMode {
+        if multiSelectMessageCount > 1 {
+            return .multiSelection(count: multiSelectMessageCount)
+        } else if let sender = selectedEmailSender {
+            return .activeMessage(
+                sender: sender,
+                subject: selectedEmailSubject ?? "",
+                isRead: isActiveMessageRead,
+                isStarred: isActiveMessageStarred
+            )
+        } else {
+            return .visibleList(folderName: currentFolderName, messageCount: currentFolderCount)
+        }
+    }
+
+    /// Single-line truth label: what exactly will commands act on right now.
+    /// Designed to be shown inline in the command bar without opening any inspector.
+    var scopeTruthLabel: String {
+        currentTargetMode.shortLabel
+    }
+
     /// Provider message IDs affected by the last `executeAll` run.
     /// Downstream UI uses these to preserve reading continuity when acted-on rows disappear.
     private(set) var lastAffectedProviderMessageIDs: [String] = []
@@ -79,6 +163,12 @@ final class EmailCommandBarViewModel {
     /// Auto-cleared after a short delay so it doesn't persist across unrelated actions.
     var postCommandContinuityNote: String?
     private var continuityNoteClearTask: Task<Void, Never>?
+
+    /// Brief result context shown near the reading surface after command execution.
+    /// Captures what happened and what the target mode was, so the user sees
+    /// the outcome without looking away from their reading position.
+    var lastCommandResultContext: CommandResultContext?
+    private var resultContextClearTask: Task<Void, Never>?
 
     /// Max messages passed into command interpretation context (performance / prompt bounds).
     static let maxCommandContextEmails = 200
@@ -218,6 +308,7 @@ final class EmailCommandBarViewModel {
         guard !inputText.trimmingCharacters(in: .whitespaces).isEmpty else { return }
         clearPostActionClarityHint()
         clearPostCommandContinuityNote()
+        clearCommandResultContext()
         let command = inputText
         inputText = ""
         isProcessing = true
@@ -559,6 +650,11 @@ final class EmailCommandBarViewModel {
             cognitiveTraceId: cognitiveTraceId,
             partialMixedSteps: partialMixedSteps
         )
+        applyCommandResultContext(
+            summary: summary,
+            anySuccess: anySuccess,
+            affectedCount: affectedResourceIDs.count
+        )
         schedulePostActionClarityClear()
         pendingUndoRecordID = ledger.recentEntries(limit: 1).first?.id
         response = nil
@@ -647,6 +743,7 @@ final class EmailCommandBarViewModel {
         ledger.markUndone(recordID: id)
         pendingUndoRecordID = nil
         clearPostActionClarityHint()
+        clearCommandResultContext()
         lastTraceDecisionRecordID = nil
         lastPostActionLedgerRecordIDs = []
         toastMessage = "Undone."
@@ -831,6 +928,32 @@ final class EmailCommandBarViewModel {
         continuityNoteClearTask?.cancel()
         continuityNoteClearTask = nil
         postCommandContinuityNote = nil
+    }
+
+    /// Populates result context for the reading surface after command execution.
+    private func applyCommandResultContext(summary: String, anySuccess: Bool, affectedCount: Int) {
+        lastCommandResultContext = CommandResultContext(
+            summary: summary.isEmpty ? "Command finished" : summary,
+            targetDescription: currentTargetMode.shortLabel,
+            affectedCount: affectedCount,
+            succeeded: anySuccess
+        )
+        scheduleResultContextClear()
+    }
+
+    func clearCommandResultContext() {
+        resultContextClearTask?.cancel()
+        resultContextClearTask = nil
+        lastCommandResultContext = nil
+    }
+
+    private func scheduleResultContextClear() {
+        resultContextClearTask?.cancel()
+        resultContextClearTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(10))
+            guard let self, !Task.isCancelled else { return }
+            self.lastCommandResultContext = nil
+        }
     }
 
     private func scheduleContinuityNoteClear() {

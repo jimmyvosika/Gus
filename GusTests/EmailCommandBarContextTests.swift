@@ -309,4 +309,163 @@ final class EmailCommandBarContextTests: XCTestCase {
         XCTAssertNil(vm.postCommandContinuityNote,
                      "Continuity note must be nil after clearPostCommandContinuityNote()")
     }
+
+    // MARK: - Slice 2 Batch 5: CommandTargetMode Scope Truth
+
+    func testCurrentTargetMode_multiSelectTakesPrecedence() throws {
+        let (vm, _) = try makeViewModelWithMessageSchema()
+        vm.selectedEmailSender = "Alice"
+        vm.selectedEmailSubject = "Hello"
+        vm.multiSelectMessageCount = 4
+        let mode = vm.currentTargetMode
+        if case .multiSelection(let count) = mode {
+            XCTAssertEqual(count, 4)
+        } else {
+            XCTFail("Expected .multiSelection, got \(mode)")
+        }
+    }
+
+    func testCurrentTargetMode_activeMessage_whenNoMultiSelect() throws {
+        let (vm, _) = try makeViewModelWithMessageSchema()
+        vm.selectedEmailSender = "Bob"
+        vm.selectedEmailSubject = "Update"
+        vm.isActiveMessageRead = false
+        vm.isActiveMessageStarred = true
+        vm.multiSelectMessageCount = 0
+        let mode = vm.currentTargetMode
+        if case .activeMessage(let sender, let subject, let isRead, let isStarred) = mode {
+            XCTAssertEqual(sender, "Bob")
+            XCTAssertEqual(subject, "Update")
+            XCTAssertFalse(isRead)
+            XCTAssertTrue(isStarred)
+        } else {
+            XCTFail("Expected .activeMessage, got \(mode)")
+        }
+    }
+
+    func testCurrentTargetMode_visibleList_whenNothingSelected() throws {
+        let (vm, _) = try makeViewModelWithMessageSchema()
+        vm.selectedEmailSender = nil
+        vm.selectedEmailSubject = nil
+        vm.multiSelectMessageCount = 0
+        vm.currentFolderName = "Archive"
+        vm.currentFolderCount = 17
+        let mode = vm.currentTargetMode
+        if case .visibleList(let folder, let count) = mode {
+            XCTAssertEqual(folder, "Archive")
+            XCTAssertEqual(count, 17)
+        } else {
+            XCTFail("Expected .visibleList, got \(mode)")
+        }
+    }
+
+    func testScopeTruthLabel_matchesTargetModeShortLabel() throws {
+        let (vm, _) = try makeViewModelWithMessageSchema()
+        vm.selectedEmailSender = "Carol"
+        vm.selectedEmailSubject = "Re: Project"
+        vm.multiSelectMessageCount = 0
+        XCTAssertTrue(vm.scopeTruthLabel.contains("Carol"),
+                      "scopeTruthLabel should contain sender; got: \(vm.scopeTruthLabel)")
+    }
+
+    func testScopeTruthLabel_multiSelect() throws {
+        let (vm, _) = try makeViewModelWithMessageSchema()
+        vm.multiSelectMessageCount = 7
+        XCTAssertEqual(vm.scopeTruthLabel, "7 selected")
+    }
+
+    func testScopeTruthLabel_visibleListShowsFolderAndCount() throws {
+        let (vm, _) = try makeViewModelWithMessageSchema()
+        vm.selectedEmailSender = nil
+        vm.multiSelectMessageCount = 0
+        vm.currentFolderName = "Sent"
+        vm.currentFolderCount = 33
+        XCTAssertTrue(vm.scopeTruthLabel.contains("Sent"),
+                      "scopeTruthLabel should show folder; got: \(vm.scopeTruthLabel)")
+        XCTAssertTrue(vm.scopeTruthLabel.contains("33"),
+                      "scopeTruthLabel should show count; got: \(vm.scopeTruthLabel)")
+    }
+
+    // MARK: - CommandTargetMode Computed Properties
+
+    func testCommandTargetMode_iconName_correctPerMode() {
+        XCTAssertEqual(
+            CommandTargetMode.activeMessage(sender: "A", subject: "B", isRead: true, isStarred: false).iconName,
+            "envelope.open.fill"
+        )
+        XCTAssertEqual(
+            CommandTargetMode.multiSelection(count: 3).iconName,
+            "checklist"
+        )
+        XCTAssertEqual(
+            CommandTargetMode.visibleList(folderName: "Inbox", messageCount: 10).iconName,
+            "tray.fill"
+        )
+    }
+
+    func testCommandTargetMode_accessibilityDescription_includesReadState() {
+        let mode = CommandTargetMode.activeMessage(sender: "Zoe", subject: "Hello", isRead: false, isStarred: true)
+        let desc = mode.accessibilityDescription
+        XCTAssertTrue(desc.contains("unread"), "Should include unread; got: \(desc)")
+        XCTAssertTrue(desc.contains("starred"), "Should include starred; got: \(desc)")
+        XCTAssertTrue(desc.contains("Zoe"), "Should include sender; got: \(desc)")
+    }
+
+    func testCommandTargetMode_shortLabel_truncatesLongSender() {
+        let longSender = String(repeating: "X", count: 40)
+        let mode = CommandTargetMode.activeMessage(sender: longSender, subject: "S", isRead: true, isStarred: false)
+        XCTAssertTrue(mode.shortLabel.contains("…"),
+                      "Long sender should be truncated; got: \(mode.shortLabel)")
+        XCTAssertTrue(mode.shortLabel.count < 35,
+                      "Short label should be compact; got \(mode.shortLabel.count) chars")
+    }
+
+    // MARK: - CommandResultContext
+
+    func testCommandResultContext_inlineLabel_success() {
+        let ctx = CommandResultContext(
+            summary: "Archived 3",
+            targetDescription: "3 selected",
+            affectedCount: 3,
+            succeeded: true
+        )
+        XCTAssertTrue(ctx.inlineLabel.contains("Archived 3"), "Should contain summary; got: \(ctx.inlineLabel)")
+        XCTAssertTrue(ctx.inlineLabel.contains("3 selected"), "Should contain target; got: \(ctx.inlineLabel)")
+    }
+
+    func testCommandResultContext_inlineLabel_noAffected() {
+        let ctx = CommandResultContext(
+            summary: "Archive",
+            targetDescription: "Inbox (5)",
+            affectedCount: 0,
+            succeeded: true
+        )
+        XCTAssertTrue(ctx.inlineLabel.contains("No messages affected"),
+                      "Zero affected should say so; got: \(ctx.inlineLabel)")
+    }
+
+    func testCommandResultContext_inlineLabel_failure() {
+        let ctx = CommandResultContext(
+            summary: "Delete",
+            targetDescription: "Active: Bob",
+            affectedCount: 0,
+            succeeded: false
+        )
+        XCTAssertTrue(ctx.inlineLabel.contains("did not apply"),
+                      "Failed result should say so; got: \(ctx.inlineLabel)")
+    }
+
+    func testClearCommandResultContext() throws {
+        let (vm, _) = try makeViewModelWithMessageSchema()
+        vm.lastCommandResultContext = CommandResultContext(
+            summary: "Test",
+            targetDescription: "Test",
+            affectedCount: 1,
+            succeeded: true
+        )
+        XCTAssertNotNil(vm.lastCommandResultContext)
+        vm.clearCommandResultContext()
+        XCTAssertNil(vm.lastCommandResultContext,
+                     "Result context must be nil after clear")
+    }
 }

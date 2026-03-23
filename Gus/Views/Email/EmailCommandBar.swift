@@ -35,6 +35,32 @@ struct EmailCommandBar: View {
                 .transition(.move(edge: .bottom).combined(with: .opacity))
             }
 
+            if let resultCtx = viewModel.lastCommandResultContext {
+                HStack(spacing: 6) {
+                    Image(systemName: resultCtx.succeeded ? "checkmark.circle.fill" : "minus.circle.fill")
+                        .font(.system(size: 9))
+                        .foregroundStyle(resultCtx.succeeded ? Color.accentColor.opacity(0.7) : Color.secondary)
+                    Text(resultCtx.inlineLabel)
+                        .font(.system(size: 10))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                    Spacer(minLength: 4)
+                    Button {
+                        viewModel.clearCommandResultContext()
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 8))
+                            .foregroundStyle(.tertiary)
+                    }
+                    .buttonStyle(.plain)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 14)
+                .padding(.top, 2)
+                .padding(.bottom, 2)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+
             if !viewModel.commandScopeFootnote.isEmpty {
                 Text(viewModel.commandScopeFootnote)
                     .font(.system(size: 10))
@@ -62,6 +88,7 @@ struct EmailCommandBar: View {
         .animation(.easeInOut(duration: 0.15), value: viewModel.commandScopeFootnote)
         .animation(.easeInOut(duration: 0.15), value: viewModel.commandScopeSummary)
         .animation(.easeInOut(duration: 0.2), value: viewModel.postCommandContinuityNote)
+        .animation(.easeInOut(duration: 0.2), value: viewModel.lastCommandResultContext)
     }
 
     // MARK: - Input Row
@@ -142,13 +169,7 @@ struct EmailCommandBar: View {
 
     private var scopePresentationRow: some View {
         HStack(spacing: 6) {
-            Image(systemName: scopeIcon)
-                .font(.system(size: 9))
-                .foregroundStyle(.tertiary)
-            Text(viewModel.commandScopeSummary)
-                .font(.system(size: 10, weight: .medium))
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
+            scopeTargetModeBadge
             Text("·")
                 .font(.system(size: 10))
                 .foregroundStyle(.quaternary)
@@ -163,13 +184,28 @@ struct EmailCommandBar: View {
         .padding(.bottom, 4)
     }
 
-    private var scopeIcon: String {
-        if viewModel.multiSelectMessageCount > 1 {
-            return "checklist"
-        } else if viewModel.selectedEmailSender != nil {
-            return "envelope.open.fill"
-        } else {
-            return "tray.fill"
+    private var scopeTargetModeBadge: some View {
+        let mode = viewModel.currentTargetMode
+        return HStack(spacing: 4) {
+            Image(systemName: mode.iconName)
+                .font(.system(size: 9))
+                .foregroundStyle(scopeTargetModeAccent)
+            Text(viewModel.scopeTruthLabel)
+                .font(.system(size: 10, weight: .medium))
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+        }
+        .padding(.horizontal, 6)
+        .padding(.vertical, 2)
+        .background(scopeTargetModeAccent.opacity(0.08), in: Capsule())
+        .accessibilityLabel(mode.accessibilityDescription)
+    }
+
+    private var scopeTargetModeAccent: Color {
+        switch viewModel.currentTargetMode {
+        case .activeMessage: return .blue
+        case .multiSelection: return .orange
+        case .visibleList: return .secondary
         }
     }
 

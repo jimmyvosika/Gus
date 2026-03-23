@@ -260,6 +260,55 @@ struct EmailInboxView: View {
         )
     }
 
+    @ViewBuilder
+    private func readingSurfaceScopeStrip(commandVM: EmailCommandBarViewModel) -> some View {
+        let mode = commandVM.currentTargetMode
+        let hasResult = commandVM.lastCommandResultContext != nil
+        HStack(spacing: 0) {
+            HStack(spacing: 5) {
+                Image(systemName: mode.iconName)
+                    .font(.system(size: 10))
+                    .foregroundStyle(readingScopeAccent(mode))
+                Text("Command target: \(commandVM.scopeTruthLabel)")
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 4)
+
+            if let result = commandVM.lastCommandResultContext {
+                Divider().frame(height: 12)
+                HStack(spacing: 5) {
+                    Image(systemName: result.succeeded ? "checkmark.circle.fill" : "minus.circle.fill")
+                        .font(.system(size: 9))
+                        .foregroundStyle(result.succeeded ? Color.accentColor : .secondary)
+                    Text(result.inlineLabel)
+                        .font(.system(size: 10))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+            }
+
+            Spacer(minLength: 0)
+        }
+        .background(.quaternary.opacity(0.25))
+        .animation(.easeInOut(duration: 0.15), value: mode)
+        .animation(.easeInOut(duration: 0.2), value: hasResult)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(mode.accessibilityDescription)
+    }
+
+    private func readingScopeAccent(_ mode: CommandTargetMode) -> Color {
+        switch mode {
+        case .activeMessage: return .blue
+        case .multiSelection: return .orange
+        case .visibleList: return .secondary
+        }
+    }
+
     private func postActionOutcomeAccent(_ outcome: EmailPostActionClarityHint.Outcome) -> Color {
         switch outcome {
         case .success: Color.accentColor
@@ -702,6 +751,9 @@ struct EmailInboxView: View {
 
     private var detailPane: some View {
         VStack(spacing: 0) {
+            if let commandVM = commandBarViewModel {
+                readingSurfaceScopeStrip(commandVM: commandVM)
+            }
             if viewModel.selectedMessageIDs.count > 1 {
                 multiSelectTriagePanel
             } else if let message = viewModel.selectedMessage {
